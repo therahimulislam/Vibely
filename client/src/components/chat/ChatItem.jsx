@@ -1,6 +1,9 @@
 // client/src/components/chat/ChatItem.jsx
 
 
+import { useEffect, useRef, useState } from 'react';
+import useLongPress from '../../hooks/useLongPress';
+import ChatActions from './ChatActions';
 import { formatTime, formatMessagePreview } from '../../utils/formatters';
 import { Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
@@ -39,6 +42,25 @@ export default function ChatItem({
     currentUserId,
     onClick,
 }) {
+    const [options,setOptions] = useState(false);
+    const clickTimer = useRef();
+    const showOptions = () => {
+        clearTimeout(clickTimer.current);
+        setOptions(true);
+    };
+    const press = useLongPress(showOptions);
+    useEffect(()=>()=>clearTimeout(clickTimer.current),[]);
+    const select = event => {
+        if (event.detail > 1) return showOptions();
+        // Touch and keyboard actions are immediate. Let a mouse double-click finish before opening an unread chat.
+        if (event.detail === 1 && event.nativeEvent.pointerType !== 'touch' && matchMedia('(pointer:fine)').matches) {
+            clearTimeout(clickTimer.current);
+            // Warm, already-read chats can open immediately without changing read receipts.
+            if (!unreadCount && !chat.requestedBy && !event.currentTarget.closest('.inbox')?.querySelector('input[type=search]')?.value) {
+                onClick();
+            } else clickTimer.current = setTimeout(onClick,230);
+        } else onClick();
+    };
     const lastMsg = chat.lastMessage;
     const requestedById = chat.requestedBy?._id || chat.requestedBy;
     const isIncomingRequest = chat.requestStatus === 'pending' && requestedById === displayUser._id;
@@ -46,7 +68,9 @@ export default function ChatItem({
         ? 'Your private notes & forwards'
         : displayUser.isGroup
             ? 'Group created'
-            : 'Say hello 👋';
+             : chat.acceptedAt
+                ? (chat.acceptedBy?._id || chat.acceptedBy) === displayUser._id ? 'Accepted your request' : 'Request accepted'
+                : 'Say hello 👋';
     const isArchived = chat.archivedBy?.includes(currentUserId);
     const hasDraft = !!draftText.trim() && chat.requestStatus !== 'pending';
     const isOwnLastMsg = lastMsg && (
@@ -58,6 +82,7 @@ export default function ChatItem({
         if (hasDraft) return draftText;
         if (!lastMsg) return emptyChatLabel;
         if (lastMsg.isDeleted) return 'Message deleted';
+        if (lastMsg.type === 'sealed') return 'Encrypted message';
         if (lastMsg.viewOnce?.enabled) return lastMsg.type === 'video' ? 'View once video' : 'View once photo';
         if (lastMsg.type === 'poll') return lastMsg.poll?.question || 'New poll';
         if ((lastMsg.type === 'image' || lastMsg.imageUrl) && !lastMsg.text) return 'Photo';
@@ -71,7 +96,11 @@ export default function ChatItem({
     const previewText = getPreviewText();
 
     return (
-        <button onClick={onClick} aria-current={isActive ? 'true' : undefined}
+        <>
+        <button {...press} onClick={select} onDoubleClick={showOptions}
+            onContextMenu={event=>{event.preventDefault();showOptions();}}
+            onKeyDown={event=>{if(event.key==='ContextMenu' || (event.shiftKey && event.key==='F10')){event.preventDefault();showOptions();}}}
+            aria-description="Hold, double-click or press Shift+F10 for chat options" aria-current={isActive ? 'true' : undefined}
             className="chat-row w-full flex items-center gap-3 text-left relative">
             <div className="relative flex-shrink-0">
                 <div className="w-12 h-12 rounded-full overflow-hidden">
@@ -142,7 +171,7 @@ export default function ChatItem({
                                 <span className="truncate opacity-80">{previewText}</span>
                             </span>
                         ) : chat.requestStatus === 'pending' ? (
-                            <span className="truncate">{isIncomingRequest ? '📩 Message request' : 'Awaiting acceptance…'}</span>
+                            <span className="request-label">{isIncomingRequest ? 'Message request' : 'Request sent'}</span>
                         ) : (
                             <span className="flex items-center gap-1 truncate">
                                 {previewText && <MessageTypeIcon lastMsg={lastMsg} />}
@@ -171,5 +200,7 @@ export default function ChatItem({
                 )}
             </div>
         </button>
+        {options && <ChatActions chat={chat} person={displayUser} open={onClick} close={()=>setOptions(false)}/>}
+        </>
     );
 }

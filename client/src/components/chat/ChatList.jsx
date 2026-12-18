@@ -37,7 +37,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
     const recap = safeChats.find(chat => chat._id === catchUpId && chat.plansEnabled);
     const filteredBySearch = searchQuery
         ? safeChats.filter((chat) => {
-            const normalizedQuery = searchQuery.toLowerCase();
+            const normalizedQuery = searchQuery.trim().replace(/^@/,'').toLowerCase();
             if (chat.isSavedMessages) {
                 return 'saved messages'.includes(normalizedQuery) || 'personal cloud'.includes(normalizedQuery);
             }
@@ -73,6 +73,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
         if (archived) {
             return false;
         }
+        if (filterMode === 'requests') return chat.requestStatus === 'pending';
         if (filterMode === 'unread') {
             return (chat.unreadCount?.[user._id] || 0) > 0;
         }
@@ -104,14 +105,13 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
     }
 
     if (sortedChats.length === 0) {
+        if (searchQuery.trim()) return null;
         return (
             <div className="flex flex-col items-center justify-center py-16 px-4">
                 <MessageCircle className="w-12 h-12 opacity-20 mb-3" />
                 <p className="text-sm muted text-center">
-                    {searchQuery
-                        ? 'No conversations found'
-                        : activeFolder
-                            ? `No chats in ${activeFolder.name} yet`
+                    {activeFolder
+                        ? `No chats in ${activeFolder.name} yet`
                             : filterMode === 'archived'
                                 ? 'No archived chats yet'
                                 : 'No conversations yet'}

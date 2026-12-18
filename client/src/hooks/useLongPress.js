@@ -22,7 +22,7 @@ export default function useLongPress(onHold, delay = 480, onReply) {
     };
     const down = e => {
         suppress.current = false;
-        if (!e.isPrimary || e.button !== 0 || e.target.closest('input, button:not(.message-image), audio, video, a, textarea')) return;
+        if (!e.isPrimary || e.button !== 0 || e.target.closest('input, button:not(.message-image):not(.chat-row), audio, video, a, textarea')) return;
         start.current = { x: e.clientX, y: e.clientY, distance: 0 };
         timer.current = setTimeout(() => {
             start.current = null;

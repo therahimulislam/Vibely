@@ -2,10 +2,16 @@
 // Left sidebar with header, search, chat list, and status shortcuts
 
 import { useState, useEffect } from 'react';
-import Modal from '../ui/Modal';
-import { Search, Plus, Settings, MoreHorizontal, CircleDashed, Folder, EyeOff, Eye, Library, Archive, PenLine, LogOut, MessageCircle, X, Users, Check, UserRoundPlus, UserRoundMinus, Sparkles, Bookmark, Trash2, BellRing, Link2 } from 'lucide-react';
+import { Phone, ArrowLeft, ChevronRight, Camera } from 'lucide-react';
+import CallHistory from '../call/CallHistory';
+import SignOutDialog from '../user/SignOutDialog';
+import usePrivacy from '../../store/usePrivacy';
+import { ShieldCheck, Search, Plus, Settings, MoreHorizontal, CircleDashed, Folder, EyeOff, Eye, Library, Archive, PenLine, LogOut, MessageCircle, X, Users, Check, Bookmark, Trash2, BellRing, Link2 } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
+import People from './People';
+import { RequestPreview } from '../chat/ChatRequest';
+import AvatarCropModal from '../user/AvatarCropModal';
 import useStatusStore from '../../store/useStatusStore';
 import useReminderStore from '../../store/useReminderStore';
 import ChatList from '../chat/ChatList';
@@ -24,7 +30,7 @@ export default function Sidebar({
     initialInvite,
     viewingStatus,
 }) {
-    const { user, logout, addContact, removeContact, saveChatFolders } = useAuthStore();
+    const { user, saveChatFolders } = useAuthStore();
     const {
         chats,
         searchQuery,
@@ -40,8 +46,9 @@ export default function Sidebar({
         joinGroupViaInvite,
         error,
     } = useChatStore();
-    const { fetchStatuses } = useStatusStore();
+    const freshStatus = useStatusStore(s=>s.statuses.some(group=>group.hasUnviewed));
     const { reminders, isLoadingReminders, fetchReminders, deleteReminder } = useReminderStore();
+    const [historyOpen,setHistoryOpen] = useState(false);
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showNewChat, setShowNewChat] = useState(false);
     const [showNewGroup, setShowNewGroup] = useState(false);
@@ -53,12 +60,13 @@ export default function Sidebar({
     const [groupAvatarFile, setGroupAvatarFile] = useState(null);
     const [groupAvatarPreview, setGroupAvatarPreview] = useState('');
     const [selectedUsers, setSelectedUsers] = useState([]);
-    const [searchUsers, setSearchUsers] = useState([]);
+    const [requestTo,setRequestTo] = useState(null);
+    const [creating,setCreating] = useState(false);
+    const [avatarCrop,setAvatarCrop] = useState(null);
     const [userSearchQuery, setUserSearchQuery] = useState('');
     const [inviteCodeInput, setInviteCodeInput] = useState(initialInvite || '');
     const [invitePreview, setInvitePreview] = useState(null);
     const [isLoadingInvitePreview, setIsLoadingInvitePreview] = useState(false);
-    const [isSearching, setIsSearching] = useState(false);
     const [chatFilter, setChatFilter] = useState('all');
     const [activeFolderId, setActiveFolderId] = useState('');
     const [newFolderName, setNewFolderName] = useState('');
@@ -66,16 +74,21 @@ export default function Sidebar({
     const [folderDraftName, setFolderDraftName] = useState('');
     const [folderDraftColor, setFolderDraftColor] = useState('#086954');
     const safeChats = Array.isArray(chats) ? chats : [];
-    const safeSearchUsers = Array.isArray(searchUsers) ? searchUsers : [];
     const safeBookmarkCollections = Array.isArray(bookmarkCollections) ? bookmarkCollections : [];
     const safeReminders = Array.isArray(reminders) ? reminders : [];
     const chatFolders = Array.isArray(user?.preferences?.chatFolders) ? user.preferences.chatFolders : [];
     const connected = useOutbox(state => state.connected);
     const [menu, setMenu] = useState(false);
+    const requests = safeChats.filter(c=>c.requestStatus==='pending' && !c.archivedBy?.includes(user._id));
+    const incoming = requests.filter(c=>(c.requestedBy?._id||c.requestedBy)!==user._id).length;
+    useEffect(()=>{
+        if(chatFilter==='requests' && !requests.length)setChatFilter('all');
+    },[chatFilter,requests.length]);
     const unread = safeChats.filter(c => c.unreadCount?.[user?._id] && !c.archivedBy?.includes(user._id)).length;
     const openNew = () => {
         closeCreationPanels();
         setShowNewChat(true);
+        setUserSearchQuery(searchQuery);
     };
     useEffect(() => {
         if (composeRequest) openNew();
@@ -97,6 +110,7 @@ export default function Sidebar({
         if (groupAvatarPreview) {
             URL.revokeObjectURL(groupAvatarPreview);
         }
+        setAvatarCrop(null);
         setShowNewChat(false);
         setShowNewGroup(false);
         setShowJoinGroup(false);
@@ -160,40 +174,6 @@ export default function Sidebar({
         setFolderDraftColor(activeFolder.color || '#086954');
     }, [activeFolder?.folderId, activeFolder?.name, activeFolder?.color]);
 
-    // Search users for new chat (Use recents from chats if empty)
-    useEffect(() => {
-        if (!userSearchQuery.trim()) {
-            const recentUsersMap = new Map();
-            safeChats.forEach(chat => {
-                if (!chat.isGroup && !chat.isSavedMessages) {
-                    chat.participants?.forEach(p => {
-                        if (p && typeof p === 'object' && p._id && String(p._id) !== String(user?._id)) {
-                            recentUsersMap.set(p._id, p);
-                        }
-                    });
-                }
-            });
-            setSearchUsers(Array.from(recentUsersMap.values()));
-            setIsSearching(false);
-            return;
-        }
-
-        const controller = new AbortController();
-        const timer = setTimeout(async () => {
-            setIsSearching(true);
-            try {
-                const { data } = await api.get(`/users?search=${encodeURIComponent(userSearchQuery)}`, { signal: controller.signal });
-                setSearchUsers(data.users || []);
-            } catch (error) {
-                if (!controller.signal.aborted) toast.error('Could not search people');
-            } finally {
-                if (!controller.signal.aborted) setIsSearching(false);
-            }
-        }, 300);
-
-        return () => { clearTimeout(timer); controller.abort(); };
-    }, [userSearchQuery, safeChats, user?._id]);
-
     useEffect(() => {
         if (!showJoinGroup) {
             setInvitePreview(null);
@@ -228,17 +208,35 @@ export default function Sidebar({
         }
     }, [groupAvatarPreview]);
 
-    const handleStartChat = async (userId) => {
-        try {
-            await createChat(userId);
-            closeCreationPanels();
-            toast.success('Chat started!');
-        } catch {
-            toast.error('Failed to start chat');
+    const finishCreation = () => {
+        setSearchQuery('');
+        onOpenStatusPage(false);
+        setChatFilter('all');
+        closeCreationPanels();
+    };
+    const handleStartChat = async (person) => {
+        if(creating)return;
+        const chat=safeChats.find(c=>!c.isGroup && !c.isSavedMessages && c.participants.some(p=>p?._id===person._id));
+        if(chat){
+            setActiveChat(chat);
+            finishCreation();
+            return;
         }
+        setRequestTo(person);
+    };
+    const sendRequest = async () => {
+        if(creating)return;
+        setCreating(true);
+        try {
+            await createChat(requestTo._id);
+            finishCreation();
+        } catch(e) {
+            toast.error(e.response?.data?.error || 'Failed to start chat');
+        } finally {setCreating(false);setRequestTo(null);}
     };
 
     const handleCreateGroup = async () => {
+        if (creating) return;
         if (!groupName.trim()) {
             toast.error('Group name is required');
             return;
@@ -248,35 +246,34 @@ export default function Sidebar({
             return;
         }
 
+        setCreating(true);
         try {
             const payload = new FormData();
-            payload.append('name', groupName);
+            payload.append('name', groupName.trim());
             selectedUsers.forEach((member) => payload.append('participants[]', member._id));
             if (groupAvatarFile) {
                 payload.append('groupAvatar', groupAvatarFile);
             }
 
-            await api.post('/chats/group', payload, {
+            const {data}=await api.post('/chats/group', payload, {
                 headers: { 'Content-Type': 'multipart/form-data' },
             });
-            closeCreationPanels();
-            fetchChats(); // Refresh list
+            setActiveChat(data.chat);
+            finishCreation();
+            fetchChats();
             toast.success('Group created!');
         } catch (error) {
-            console.error(error);
-            toast.error('Failed to create group');
-        }
+            toast.error(error.response?.data?.error || 'Failed to create group');
+        } finally {setCreating(false);}
     };
     const handleGroupAvatarPicked = (event) => {
-        const file = event.target.files?.[0];
-        if (!file) return;
-
-        if (groupAvatarPreview) {
-            URL.revokeObjectURL(groupAvatarPreview);
+        const file=event.target.files?.[0];
+        event.target.value='';
+        if(!file)return;
+        if(!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size>10*1024**2) {
+            return toast.error('Choose a JPG, PNG or WebP up to 10 MB');
         }
-
-        setGroupAvatarFile(file);
-        setGroupAvatarPreview(URL.createObjectURL(file));
+        setAvatarCrop(file);
     };
     const handleJoinGroup = async () => {
         const inviteCode = extractInviteCode(inviteCodeInput);
@@ -285,12 +282,13 @@ export default function Sidebar({
             return;
         }
 
+        setCreating(true);
         try {
             await joinGroupViaInvite(inviteCode);
-            closeCreationPanels();
+            finishCreation();
         } catch (error) {
             console.error('Join group error:', error);
-        }
+        } finally {setCreating(false);}
     };
 
     const toggleUserSelection = (user) => {
@@ -298,38 +296,6 @@ export default function Sidebar({
             setSelectedUsers(prev => prev.filter(u => u._id !== user._id));
         } else {
             setSelectedUsers(prev => [...prev, user]);
-        }
-    };
-
-    const handleToggleContact = async (targetUser) => {
-        try {
-            if (targetUser.isContact) {
-                await removeContact(targetUser._id);
-                setSearchUsers((prev) => prev.map((entry) => entry._id === targetUser._id ? {
-                    ...entry,
-                    isContact: false,
-                    preferredName: '',
-                    displayName: entry.name,
-                } : entry));
-                toast.success('Contact removed');
-            } else {
-                const preferredName = window.prompt('Save contact as', getDisplayName(targetUser, user) || targetUser.name || '');
-                if (preferredName === null) {
-                    return;
-                }
-                await addContact(targetUser._id, preferredName);
-                const nextDisplayName = preferredName.trim() || targetUser.name;
-                setSearchUsers((prev) => prev.map((entry) => entry._id === targetUser._id ? {
-                    ...entry,
-                    isContact: true,
-                    preferredName: nextDisplayName,
-                    displayName: nextDisplayName,
-                } : entry));
-                toast.success('Contact saved');
-            }
-            fetchStatuses();
-        } catch (error) {
-            toast.error(error.message);
         }
     };
 
@@ -468,11 +434,12 @@ export default function Sidebar({
     return (
         <>
         <aside className="inbox relative w-full h-full min-w-0 flex flex-col overflow-hidden"
-            onKeyDown={e => { if (e.key === 'Escape') { setMenu(false); closeCreationPanels(); setShowFolderManager(false); } }}>
+            onKeyDown={e => { if (e.key === 'Escape' && !e.target.closest('dialog') && !creating) { if(avatarCrop){setAvatarCrop(null);return;} setMenu(false); closeCreationPanels(); setShowFolderManager(false); } }}>
             <header className="inbox-top flex items-center gap-1">
                 <Brand />
-                <button className="icon-button ml-auto" title={viewingStatus ? 'Back to chats' : 'Status updates'}
-                    aria-pressed={viewingStatus} onClick={() => onOpenStatusPage(!viewingStatus)}>
+                <button className="icon-button ml-auto" title="Call history" aria-label="Call history" onClick={()=>setHistoryOpen(true)}><Phone size={18}/></button>
+                <button className="icon-button" title={viewingStatus ? 'Back to chats' : 'Status updates'}
+                    data-unread-status={freshStatus} aria-pressed={viewingStatus} onClick={() => onOpenStatusPage(!viewingStatus)}>
                     {viewingStatus ? <MessageCircle size={20} /> : <CircleDashed size={21} />}
                 </button>
                 <button className="icon-button" aria-label="Inbox menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
@@ -488,6 +455,7 @@ export default function Sidebar({
                             [BellRing, 'Reminders', handleOpenReminders],
                             [Archive, 'Archived chats', () => setChatFilter('archived')],
                             [Folder, 'Manage folders', () => setShowFolderManager(true)],
+                            [ShieldCheck, 'Privacy & recovery', () => usePrivacy.getState().open({tab:'privacy'})],
                             [user?.hidePresence ? Eye : EyeOff, user?.hidePresence ? 'Show online status' : 'Hide online status', togglePresence],
                             [LogOut, 'Sign out', () => setShowLogoutConfirm(true)],
                         ].map(([Icon, label, action]) => (
@@ -503,15 +471,17 @@ export default function Sidebar({
                     <Search size={18} />
                     <input type="search" onKeyDown={e => {
                         if (e.nativeEvent.isComposing) return;
-                        const first = e.currentTarget.closest('.inbox')?.querySelector('.chat-row');
+                        const first = e.currentTarget.closest('.inbox')?.querySelector('.chat-row, .people .v-person');
                         if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
                         if (e.key === 'Enter' && searchQuery.trim()) first?.click();
                     }} className="min-w-0 flex-1" aria-label="Search chats and people" value={searchQuery}
-                        placeholder="Search chats and people" onChange={e => setSearchQuery(e.target.value)} />
+                        maxLength={80} placeholder="Search chats and people" onChange={e => setSearchQuery(e.target.value)} />
                 </label>
                 <nav className="filters flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Filter chats">
                     {[
-                        ['all', 'All'], ['unread', 'Unread' + (unread ? ' ' + unread : '')],
+                        ['all', 'All'],
+                        ...(requests.length ? [['requests',incoming?'Requests '+incoming:'Requests']] : []),
+                        ['unread', 'Unread' + (unread ? ' ' + unread : '')],
                         ['groups', 'Groups'], ['pinned', 'Pinned'],
                         ...(chatFilter === 'archived' ? [['archived', 'Archived']] : []),
                         ...chatFolders.map(f => ['folder:' + f.folderId, f.name]),
@@ -661,7 +631,9 @@ export default function Sidebar({
                     </div>
                 )}
 
-                <ChatList filterMode={chatFilter} showSavedMessages={false} onSelect={() => onOpenStatusPage(false)} />
+                <ChatList filterMode={chatFilter} showSavedMessages={false} onSelect={() => {setSearchQuery('');onOpenStatusPage(false);}} />
+                {searchQuery.trim() && !showNewChat && !showNewGroup &&
+                    <People inbox query={searchQuery} busy={creating} choose={handleStartChat}/>}
             </div>
             <footer className="inbox-footer flex items-center gap-1">
                 <button onClick={onProfileClick} className="flex items-center gap-3 text-left min-w-0 flex-1">
@@ -677,219 +649,66 @@ export default function Sidebar({
                 <button className="icon-button" title="Profile and settings" onClick={onProfileClick}><Settings size={19} /></button>
             </footer>
 
-            {/* New Chat / Group Panel */}
             {(showNewChat || showNewGroup || showJoinGroup) && (
-                <div className="creation-panel absolute inset-0 overflow-y-auto z-30 animate-slide-up">
-                    <div className="glass-card p-4">
-                        <div className="flex items-center justify-between mb-2">
-                            <h3 className="text-sm font-semibold flex items-center gap-2">
-                                {showNewGroup ? <Users className="w-4 h-4 text-primary-400" /> : showJoinGroup ? <Link2 className="w-4 h-4 text-primary-400" /> : <MessageCircle className="w-4 h-4 text-primary-400" />}
-                                {showNewGroup ? 'New Group' : showJoinGroup ? 'Join Group' : 'New Chat'}
-                            </h3>
-                            <div className="flex gap-2">
-                                {!showNewGroup && !showJoinGroup && (
-                                    <button
-                                        onClick={() => { setShowNewGroup(true); setShowNewChat(false); setShowJoinGroup(false); }}
-                                        className="text-xs text-primary-400 hover:text-primary-300 transition-colors"
-                                    >
-                                        Create Group
-                                    </button>
-                                )}
-                                {!showJoinGroup && (
-                                    <button
-                                        onClick={() => { setShowJoinGroup(true); setShowNewChat(false); setShowNewGroup(false); }}
-                                        className="text-xs text-primary-400 hover:text-primary-300 transition-colors"
-                                    >
-                                        Join Group
-                                    </button>
-                                )}
-                                {!showNewChat && !showNewGroup && (
-                                    <button
-                                        onClick={() => { setShowNewChat(true); setShowNewGroup(false); setShowJoinGroup(false); }}
-                                        className="text-xs text-primary-400 hover:text-primary-300 transition-colors"
-                                    >
-                                        New Chat
-                                    </button>
-                                )}
-                                <button aria-label="Close new chat" onClick={closeCreationPanels}>
-                                    <X className="w-4 h-4 opacity-40 hover:opacity-80" />
-                                </button>
+                <section className="creation-panel spring-in" aria-label="Start a conversation">
+                    <header className="people-head">
+                        {!showNewChat && <button className="icon-button" aria-label="Back to new chat" disabled={creating} onClick={openNew}><ArrowLeft size={18}/></button>}
+                        <h2>{showNewGroup?'New group':showJoinGroup?'Join group':'New chat'}</h2>
+                        <button className="icon-button" aria-label="Close new chat" disabled={creating} onClick={closeCreationPanels}><X size={19}/></button>
+                    </header>
+                    {showJoinGroup ? <div className="people-form">
+                        <p>Paste an invitation to preview the group before joining.</p>
+                        <label>Invite link or code<input autoFocus value={inviteCodeInput} onChange={e=>setInviteCodeInput(e.target.value)}
+                            placeholder="Paste invite link or code..." disabled={creating}/></label>
+                        {isLoadingInvitePreview && <p role="status">Checking invite…</p>}
+                        {!!inviteCodeInput && !isLoadingInvitePreview && !invitePreview && <p role="status">This invitation is unavailable. Check the link.</p>}
+                        {invitePreview && <div className="invite-preview">
+                            <span className="v-avatar">{invitePreview.groupAvatar?<img src={invitePreview.groupAvatar} alt=""/>:
+                                <AvatarFallback name={invitePreview.groupName} variant="group"/>}</span>
+                            <b>{invitePreview.groupName}</b>
+                            <small>{invitePreview.memberCount} members {invitePreview.groupAdmin?.name && ' · Hosted by '+invitePreview.groupAdmin.name}</small>
+                            <small>{invitePreview.alreadyJoined?'Already joined':invitePreview.pendingRequest?'Request pending':invitePreview.joinApprovalEnabled?'Approval required':''}</small>
+                        </div>}
+                        <button className="v-primary" disabled={!invitePreview || isLoadingInvitePreview || creating} onClick={handleJoinGroup}>
+                            {invitePreview?.alreadyJoined?'Open Group':invitePreview?.pendingRequest?'Check Request':'Join Group'}<ChevronRight size={17}/>
+                        </button>
+                    </div>:<>
+                        {showNewChat && <div className="people-actions">
+                            <button onClick={()=>{setShowNewChat(false);setShowNewGroup(true);}}><Users size={21}/>Create Group</button>
+                            <button onClick={()=>{setShowNewChat(false);setShowJoinGroup(true);}}><Link2 size={21}/>Join Group</button>
+                        </div>}
+                        {showNewGroup && <div className="people-form">
+                            <div className="group-title">
+                                <label className="group-icon">
+                                    <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" aria-label="Group photo" onChange={handleGroupAvatarPicked}/>
+                                    {groupAvatarPreview?<img src={groupAvatarPreview} alt="Group icon preview"/>:<Camera size={22}/>}
+                                </label>
+                                <label>Group name<input autoFocus maxLength={80} placeholder="Enter group name..." value={groupName} onChange={e=>setGroupName(e.target.value)}/></label>
                             </div>
+                            {avatarCrop && <AvatarCropModal title="Group photo" file={avatarCrop} onCancel={()=>setAvatarCrop(null)} onConfirm={file=>{
+                                setGroupAvatarFile(file); setGroupAvatarPreview(URL.createObjectURL(file)); setAvatarCrop(null);
+                            }}/>}
+                            {selectedUsers.length?<div className="people-chips">
+                                {selectedUsers.map(person=><button key={person._id} aria-label={'Remove '+person.name} onClick={()=>toggleUserSelection(person)}>
+                                    <span>{getDisplayName(person,user)}</span><X size={14}/></button>)}
+                            </div>:<p>Choose at least two people to get started.</p>}
+                        </div>}
+                        <div className="v-search"><Search size={17}/>
+                            <input autoFocus={showNewChat} type="search" aria-label="Find people" maxLength={80} value={userSearchQuery}
+                                onChange={e=>setUserSearchQuery(e.target.value)} placeholder="Search by name or username..."
+                                onKeyDown={e=>{
+                                    if(e.nativeEvent.isComposing)return;
+                                    const first=e.currentTarget.closest('section').querySelector('.v-person');
+                                    if(e.key==='Enter' && userSearchQuery.trim())first?.click();
+                                    if(e.key==='ArrowDown' && first){e.preventDefault();first.focus();}
+                                }}/>
                         </div>
-
-                        {showJoinGroup ? (
-                            <div className="space-y-3">
-                                <p className="text-xs opacity-50">
-                                    Paste a Vibely invite link or just the invite code to preview the group before joining.
-                                </p>
-                                <input
-                                    type="text"
-                                    value={inviteCodeInput}
-                                    onChange={(e) => setInviteCodeInput(e.target.value)}
-                                    placeholder="Paste invite link or code..."
-                                    className="input-glass py-2 text-sm w-full"
-                                    autoFocus
-                                />
-                                {isLoadingInvitePreview && (
-                                    <p className="text-[11px] opacity-40">Checking invite…</p>
-                                )}
-                                {!!inviteCodeInput && !isLoadingInvitePreview && !invitePreview &&
-                                    <p role="status" className="muted text-sm">This invitation is unavailable. Check the link.</p>}
-                                {invitePreview && (
-                                    <div className="rounded-2xl border border-white/8 bg-white/5 p-4">
-                                        <div className="flex items-center gap-3 mb-3">
-                                            <div className="w-12 h-12 rounded-full overflow-hidden ring-1 ring-white/10 flex-shrink-0">
-                                                {invitePreview.groupAvatar ? (
-                                                    <img src={invitePreview.groupAvatar} alt={invitePreview.groupName} className="w-full h-full object-cover" />
-                                                ) : (
-                                                    <AvatarFallback name={invitePreview.groupName} className="text-sm" variant="group" icon={<Users className="w-5 h-5" />} />
-                                                )}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <p className="text-sm font-semibold truncate">{invitePreview.groupName}</p>
-                                                <p className="text-xs opacity-45 truncate">
-                                                    {invitePreview.memberCount} members
-                                                    {invitePreview.groupAdmin?.name ? ` • Owner: ${invitePreview.groupAdmin.name}` : ''}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="flex gap-2 flex-wrap">
-                                            {invitePreview.joinApprovalEnabled && (
-                                                <span className="badge-pill">Approval required</span>
-                                            )}
-                                            {invitePreview.alreadyJoined && (
-                                                <span className="badge-pill !bg-primary-500/15 !text-primary-200">Already joined</span>
-                                            )}
-                                            {invitePreview.pendingRequest && (
-                                                <span className="badge-pill !bg-amber-500/10 !text-amber-200">Request pending</span>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-                                <button
-                                    disabled={!invitePreview || isLoadingInvitePreview}
-                                    onClick={handleJoinGroup}
-                                    className="w-full btn-primary px-4 py-2.5 text-sm"
-                                >
-                                    {invitePreview?.alreadyJoined ? 'Open Group' : invitePreview?.pendingRequest ? 'Check Request' : 'Join Group'}
-                                </button>
-                            </div>
-                        ) : (
-                            <>
-                        {showNewGroup && (
-                            <div className="mb-3">
-                                <label className="text-xs opacity-50 block mb-2">Group Icon</label>
-                                <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-14 h-14 rounded-full overflow-hidden ring-1 ring-white/10 flex-shrink-0">
-                                        {groupAvatarPreview ? (
-                                            <img src={groupAvatarPreview} alt="Group icon preview" className="w-full h-full object-cover" />
-                                        ) : (
-                                            <AvatarFallback name={groupName || 'Group'} className="text-base" variant="group" icon={<Users className="w-5 h-5" />} />
-                                        )}
-                                    </div>
-                                    <label className="btn-glass px-3 py-2 text-sm cursor-pointer">
-                                        <span className="flex items-center gap-2"><Plus className="w-4 h-4" /> {groupAvatarFile ? 'Change Icon' : 'Add Icon'}</span>
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            onChange={handleGroupAvatarPicked}
-                                            className="hidden"
-                                        />
-                                    </label>
-                                </div>
-                                <label className="text-xs opacity-50 block mb-1">Group Name</label>
-                                <input
-                                    type="text"
-                                    value={groupName}
-                                    onChange={(e) => setGroupName(e.target.value)}
-                                    placeholder="Enter group name..."
-                                    className="input-glass py-2 text-sm w-full mb-2"
-                                />
-                                <div className="flex gap-2 mb-2 overflow-x-auto pb-1">
-                                    {selectedUsers.map(u => (
-                                        <div key={u._id} className="flex items-center gap-1 bg-primary-500/20 px-2 py-1 rounded-full text-xs whitespace-nowrap">
-                                            <span>{u.name}</span>
-                                            <button onClick={() => toggleUserSelection(u)}><X className="w-3 h-3 hover:text-red-400" /></button>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        <input
-                            type="text"
-                            value={userSearchQuery}
-                            onChange={(e) => setUserSearchQuery(e.target.value)}
-                            placeholder="Search by name or username..."
-                            className="input-glass py-2 text-sm mb-2"
-                            autoFocus
-                        />
-
-                        {isSearching && (
-                            <p className="text-[11px] opacity-40 mb-2">Searching users...</p>
-                        )}
-
-                        <div className="max-h-56 overflow-y-auto space-y-1">
-                            {safeSearchUsers.map((u) => {
-                                const isSelected = selectedUsers.find(sel => sel._id === u._id);
-                                const displayName = getDisplayName(u, user);
-                                return (
-                                    <div
-                                        key={u._id}
-                                        className={`w-full flex items-center gap-2 sm:gap-3 p-2 rounded-xl transition-colors text-left ${isSelected ? 'bg-primary-500/20' : 'hover:bg-white/5'}`}
-                                    >
-                                        <button
-                                            type="button"
-                                            onClick={() => showNewGroup ? toggleUserSelection(u) : handleStartChat(u._id)}
-                                            className="flex items-center gap-3 text-left flex-1 min-w-0"
-                                        >
-                                            <div className="w-9 h-9 rounded-full overflow-hidden flex-shrink-0 relative">
-                                                {u.avatar ? (
-                                                    <img src={u.avatar} alt={u.name} className="w-full h-full object-cover" />
-                                                ) : (
-                                                    <AvatarFallback name={u.name} className="text-sm" />
-                                                )}
-                                                {isSelected && (
-                                                    <div className="absolute inset-0 bg-primary-500/60 flex items-center justify-center">
-                                                        <Check className="w-5 h-5 text-white" />
-                                                    </div>
-                                                )}
-                                            </div>
-                                            <div className="min-w-0">
-                                                <p className="text-sm font-medium truncate">{displayName}</p>
-                                                {displayName !== u.name && (
-                                                    <p className="text-[11px] opacity-35 truncate">{u.name}</p>
-                                                )}
-                                                <p className="text-xs opacity-40 truncate">@{u.username}</p>
-                                            </div>
-                                        </button>
-                                        {!showNewGroup && (
-                                            <button
-                                                type="button"
-                                                onClick={() => handleToggleContact(u)}
-                                                className="p-2 rounded-lg hover:bg-white/10 flex-shrink-0"
-                                                title={u.isContact ? 'Remove contact' : 'Add contact'}
-                                            >
-                                                {u.isContact ? <UserRoundMinus className="w-4 h-4 text-red-300" /> : <UserRoundPlus className="w-4 h-4 text-primary-300" />}
-                                            </button>
-                                        )}
-                                    </div>
-                                )
-                            })}
-                        </div>
-
-                        {showNewGroup && (
-                            <button
-                                onClick={handleCreateGroup}
-                                className="w-full mt-3 py-2 bg-primary-500 hover:bg-primary-600 rounded-lg text-white text-sm font-medium transition-colors"
-                            >
-                                Create Group ({selectedUsers.length})
-                            </button>
-                        )}
-                            </>
-                        )}
-                    </div>
-                </div>
+                        <People query={userSearchQuery} selected={showNewGroup?selectedUsers:undefined} busy={creating}
+                            choose={showNewGroup?toggleUserSelection:handleStartChat}/>
+                        {showNewGroup && <footer><button className="v-primary" disabled={creating || !groupName.trim() || selectedUsers.length<2}
+                            onClick={handleCreateGroup}><Users size={17}/>{creating?'Creating…':'Create group ('+selectedUsers.length+')'}</button></footer>}
+                    </>}
+                </section>
             )}
 
             {showCollections && (
@@ -1047,13 +866,9 @@ export default function Sidebar({
             )}
         </aside>
 
-            <Modal isOpen={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} title="Sign out of Vibely?">
-                <p className="text-sm muted mb-5">This signs you out in all tabs of this browser and clears queued messages.</p>
-                <div className="flex justify-end gap-2">
-                    <button className="btn-glass" onClick={() => setShowLogoutConfirm(false)}>Cancel</button>
-                    <button className="btn-primary" onClick={logout}>Sign out</button>
-                </div>
-            </Modal>
+            {requestTo && <RequestPreview person={requestTo} send={sendRequest} busy={creating} close={()=>setRequestTo(null)}/>}
+            {historyOpen && <CallHistory onClose={()=>setHistoryOpen(false)}/>}
+            <SignOutDialog open={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} />
         </>
     );
 }

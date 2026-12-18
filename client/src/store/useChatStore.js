@@ -112,6 +112,34 @@ const sortMessagesByCreatedAt = (messages = []) =>
     [...messages].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || String(a._id).localeCompare(String(b._id)));
 
 // Identity of each controller is the request generation, even across A → B → A.
+// A bounded, account-local first paint. Never persist message bodies to disk.
+const recent = new Map();
+const cacheable = row => row.type !== 'sealed' && !row.expiresAt && !row.viewOnce?.enabled && !row.privateEnvelope &&
+    (!row.replyTo || cacheable(row.replyTo));
+const membership = chat => (chat.participants || []).map(p => String(p?._id || p)).sort().join(',');
+function cachePage(chat, messages) {
+    if (!chat || !getCurrentUserId()) return;
+    const rows = messages.slice(-30).filter(cacheable);
+    recent.delete(chat._id);
+    if (!rows.length) return;
+    recent.set(chat._id, { rows, members:membership(chat), until:Date.now() + 180000 });
+    if (recent.size > 12) recent.delete(recent.keys().next().value);
+}
+function readPage(chat) {
+    const entry = recent.get(chat?._id);
+    if (!entry) return [];
+    if (entry.until <= Date.now() || entry.members !== membership(chat)) {
+        recent.delete(chat._id);
+        return [];
+    }
+    return entry.rows;
+}
+function revisePages(edit) {
+    for (const [id,entry] of recent) {
+        if (entry.until <= Date.now()) recent.delete(id);
+        else entry.rows = edit(entry.rows,id).slice(-30).filter(cacheable);
+    }
+}
 const reads = new Map();
 const received = new Set();
 const removed = new Set();
@@ -152,6 +180,7 @@ const mergePage = (rows, live) => {
 };
 
 const useChatStore = create((set, get) => ({
+    clearCachedHistory: () => recent.clear(),
     connected: false,
     chats: [],
     activeChat: null,
@@ -193,6 +222,10 @@ const useChatStore = create((set, get) => ({
                 }
                 return applyPresenceToChat(chat, onlineUsers);
             });
+            for (const id of recent.keys()) {
+                const chat = chats.find(row => row._id === id);
+                if (!chat || membership(chat) !== recent.get(id).members) recent.delete(id);
+            }
             const active = get().activeChat;
             const next = chats.find(chat => sameId(chat._id, active?._id));
             if (active && !next) get().setActiveChat(null);
@@ -210,13 +243,14 @@ const useChatStore = create((set, get) => ({
     // Set active chat and load messages
     setActiveChat: async (chat) => {
         cancelConversation();
+        const cached = readPage(chat);
         set({
             activeChat: chat,
             isLoadingMessages: false,
             isLoadingScheduledMessages: false,
             isLoadingPinnedMessages: false,
             isSearchingChatMessages: false,
-            messages: [],
+            messages: cached,
             replyingTo: null,
             messageSearchResults: [], searchCursor: null,
             scheduledMessages: [],
@@ -227,7 +261,7 @@ const useChatStore = create((set, get) => ({
         });
         if (chat) {
             await Promise.allSettled([
-                get().fetchMessages(chat._id, 1),
+                get().fetchMessages(chat._id, 1, cached),
                 get().fetchScheduledMessages(chat._id),
                 get().fetchPinnedMessages(chat._id),
             ]);
@@ -235,20 +269,28 @@ const useChatStore = create((set, get) => ({
     },
 
     // Fetch messages for a chat (paginated)
-    fetchMessages: async (chatId, page = 1) => {
+    fetchMessages: async (chatId, page = 1, cached = []) => {
+        const snapshot = new Set(cached);
         set({ isLoadingMessages: true, error: null });
         const request = beginRead('history', chatId);
         try {
             const { data } = await api.get(`/messages/${chatId}?page=${page}&limit=30`, request.config);
             if (!request.current()) return [];
             set((state) => ({
-                messages: mergePage(data.messages, state.messages),
+                // Remove stale snapshot rows absent from the authoritative page,
+                // retaining real-time arrivals during the request.
+                messages: mergePage(data.messages, state.messages.filter(m => !snapshot.has(m))),
                 hasMoreMessages: data.pagination.hasMore,
                 currentPage: page,
                 isLoadingMessages: false,
             }));
+            if (page === 1) cachePage(get().activeChat, get().messages);
         } catch (error) {
             if (!request.current()) return [];
+            if ([401,403,404].includes(error.response?.status)) {
+                recent.delete(chatId);
+                set({messages:[], pinnedMessages:[], scheduledMessages:[]});
+            }
             set({
                 isLoadingMessages: false,
                 error: error.response?.data?.error || 'Failed to fetch messages'
@@ -498,6 +540,8 @@ const useChatStore = create((set, get) => ({
     addMessage: (message) => {
         if (!message?._id || received.has(message._id) || removed.has(message._id)) return false;
         received.add(message._id);
+        if (recent.has(message.chatId)) revisePages((rows,id) =>
+            id === message.chatId ? mergePage([message],rows) : rows);
         inboxVersion++;
         if (received.size > 5000) received.delete(received.values().next().value);
         const existing = get().chats.find(c => sameId(c._id, message.chatId));
@@ -543,6 +587,8 @@ const useChatStore = create((set, get) => ({
     // Update message (edit, reaction, status)
     updateMessage: (updatedMessage) => {
         if (removed.has(updatedMessage._id)) return;
+        revisePages(rows => rows.map(row => row._id === updatedMessage._id ? updatedMessage :
+            row.replyTo?._id === updatedMessage._id ? {...row,replyTo:updatedMessage} : row));
         inboxVersion++;
         set((state) => {
             const shouldSyncPinnedBoard =
@@ -600,6 +646,7 @@ const useChatStore = create((set, get) => ({
         const clean = rows => rows
             .filter(row => type === 'everyone' || row._id !== messageId)
             .map(row => row._id === messageId ? redact(row) : redactReference(row, messageId));
+        revisePages(clean);
         const preview = chat => chat?.lastMessage?._id === messageId
             ? { ...chat, lastMessage: type === 'everyone' ? redact(chat.lastMessage) : null }
             : chat;
@@ -638,6 +685,7 @@ const useChatStore = create((set, get) => ({
     applyReceipt: (chatId, ids = [], status) => {
         const keys = new Set(ids);
         const apply = m => m && keys.has(m._id) && m.status !== 'seen' ? { ...m, status } : m;
+        revisePages((rows,id) => id === chatId ? rows.map(apply) : rows);
         const preview = c => sameId(c?._id, chatId) ? { ...c, lastMessage: apply(c.lastMessage) } : c;
         set(state => ({
             messages: state.messages.map(apply),
@@ -662,7 +710,7 @@ const useChatStore = create((set, get) => ({
                     : state.activeChat,
             }));
         } catch (error) {
-            console.error('Failed to toggle pin:', error);
+            toast.error(error.response?.data?.error || 'Could not update pinned chats');
         }
     },
 
@@ -691,17 +739,30 @@ const useChatStore = create((set, get) => ({
         }
     },
 
+    historyCleared: chatId => {
+        recent.delete(chatId);
+        const active = get().activeChat;
+        if (active?._id === chatId) get().setActiveChat(active);
+        get().fetchChats();
+    },
+
+    clearHistory: async chatId => {
+        await api.delete('/chats/'+chatId+'/history');
+        get().historyCleared(chatId);
+    },
+
     // Delete chat
     deleteChat: async (chatId) => {
         try {
             await api.delete(`/chats/${chatId}`);
+            recent.delete(chatId);
             set((state) => ({
                 chats: state.chats.filter((c) => c._id !== chatId),
                 activeChat: state.activeChat?._id === chatId ? null : state.activeChat,
                 messages: state.activeChat?._id === chatId ? [] : state.messages,
             }));
         } catch (error) {
-            console.error('Failed to delete chat:', error);
+            throw error;
         }
     },
 
@@ -1060,6 +1121,8 @@ const useChatStore = create((set, get) => ({
 }));
 
 useAuthStore.subscribe((next, previous) => {
+    if (next.user?._id !== previous.user?._id ||
+        String(next.user?.blockedUsers || []) !== String(previous.user?.blockedUsers || [])) recent.clear();
     if (next.user?._id === previous.user?._id) return;
     cancelConversation();
     cancelRead('inbox');

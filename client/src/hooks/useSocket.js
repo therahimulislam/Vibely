@@ -109,8 +109,9 @@ const notifyIncomingMessage = ({ message, chatId }) => {
         return;
     }
 
-    const senderName = message.senderId?.name || 'New message';
-    const preview = getIncomingMessagePreview(message);
+    const hidden = currentUser.hidePreviews !== false || message.type === 'sealed';
+    const senderName = hidden ? 'Vibely' : message.senderId?.name || 'New message';
+    const preview = hidden ? 'New message' : getIncomingMessagePreview(message);
 
     toast.success(`${senderName}: ${preview}`);
 
@@ -121,7 +122,7 @@ const notifyIncomingMessage = ({ message, chatId }) => {
     if (settings.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         new Notification(senderName, {
             body: preview,
-            icon: message.senderId?.avatar || '/icons/icon-192.png',
+            icon: hidden ? '/icons/vibely.svg' : message.senderId?.avatar || '/icons/vibely.svg',
         });
     }
 };
@@ -174,7 +175,14 @@ const bindSocketListeners = () => {
     });
     socket.on('tokenExpired', renew);
     socket.on('sessionRevoked', endSession);
-    socket.on('chatsChanged', () => useChatStore.getState().fetchChats());
+    socket.on('requestAccepted', ({name,username}) => {
+        toast.success(name+' (@'+username+') accepted your request');
+    });
+    socket.on('historyCleared', ({chatId}) => useChatStore.getState().historyCleared(chatId));
+    socket.on('chatsChanged', () => {
+        useChatStore.getState().clearCachedHistory();
+        useChatStore.getState().fetchChats();
+    });
     socket.on('privacyChanged', data => useAuthStore.getState().updateUser(data));
     socket.on('blocksChanged', data => useAuthStore.getState().updateUser(data));
     socket.on('receiveMessage', ({ message, chatId }) => {
@@ -275,7 +283,7 @@ const bindSocketListeners = () => {
     socketInstance.on('followedPlanChanged', planAlert('A plan you follow has changed. Check Catch up for details.'));
     socketInstance.on('reminderDue', ({ reminder }) => {
         useReminderStore.getState().upsertReminder(reminder);
-        const senderName = reminder?.messageId?.senderId?.name || 'message';
+        const senderName = useAuthStore.getState().user?.hidePreviews !== false ? 'a message' : reminder?.messageId?.senderId?.name || 'message';
         toast.success(`Reminder: revisit ${senderName}`);
     });
 
