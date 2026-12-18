@@ -2,14 +2,16 @@
 // Main chat message area with header, messages, and input
 
 import { useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react';
-import { ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, Check, X as CloseIcon, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Image as ImageIcon, FileText, Mic, Link2, Filter, Clock3, Shield } from 'lucide-react';
+import { ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, Check, X as CloseIcon, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import useStatusStore from '../../store/useStatusStore';
 import { getSocket } from '../../hooks/useSocket';
 import useOutbox from '../../store/useOutbox';
 import ContactSafety from './ContactSafety';
-import useWebRTC from '../../hooks/useWebRTC';
+import ConversationSearch from './ConversationSearch';
+import CallSetup from '../call/CallSetup';
+import useCallStore from '../../store/useCallStore';
 import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
 import TypingIndicator from './TypingIndicator';
@@ -30,18 +32,14 @@ export default function MessageArea({ onBack, onProfileClick }) {
         toggleArchiveChat,
         deleteChat,
         respondToRequest,
-        messageSearchResults,
-        isSearchingChatMessages,
-        searchChatMessages,
-        clearChatSearch,
-        insertMessageIfMissing,
         pinnedMessages,
     } = useChatStore();
     const { user, removeContact } = useAuthStore();
     const { fetchStatuses } = useStatusStore();
     const connected = useOutbox(state => state.connected);
     const [safetyAction, setSafetyAction] = useState(null);
-    const { startCall } = useWebRTC();
+    const [callSetup, setCallSetup] = useState(null);
+    const callBusy = useCallStore(state => state.isInCall || state.isCalling || state.isReceivingCall);
     const messagesContainerRef = useRef(null);
     const messageRefs = useRef({});
     const messageInputWrapperRef = useRef(null);
@@ -51,12 +49,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const loadingOlderRef = useRef(false);
     const shouldStickToBottomRef = useRef(true);
     const [showMenu, setShowMenu] = useState(false);
-    const [searchMessages, setSearchMessages] = useState('');
     const [showSearch, setShowSearch] = useState(false);
-    const [searchFilter, setSearchFilter] = useState('all');
-    const [searchSenderId, setSearchSenderId] = useState('');
-    const [searchDateFrom, setSearchDateFrom] = useState('');
-    const [searchDateTo, setSearchDateTo] = useState('');
+    const [contextId, setContextId] = useState(null);
+    const highlightTimer = useRef(null);
+    const lastRow = useRef(null);
     const [highlightedMessageId, setHighlightedMessageId] = useState(null);
     const [showScrollFab, setShowScrollFab] = useState(false);
 
@@ -162,27 +158,6 @@ export default function MessageArea({ onBack, onProfileClick }) {
         });
     }
 
-    const searchFilterOptions = [
-        { value: 'all', label: 'All', icon: Search },
-        { value: 'media', label: 'Media', icon: ImageIcon },
-        { value: 'documents', label: 'Docs', icon: FileText },
-        { value: 'audio', label: 'Voice', icon: Mic },
-        { value: 'links', label: 'Links', icon: Link2 },
-        { value: 'polls', label: 'Polls', icon: Filter },
-    ];
-
-    const getSearchResultPreview = (message) => {
-        if (!message) return 'Message';
-        if (message.isDeleted) return 'Deleted message';
-        if (message.viewOnce?.enabled) return message.type === 'video' ? 'View once video' : 'View once photo';
-        if (message.type === 'poll') return `Poll: ${message.poll?.question || 'Untitled poll'}`;
-        if (message.type === 'image') return message.text || 'Photo';
-        if (message.type === 'video') return message.text || 'Video';
-        if (message.type === 'audio') return 'Voice message';
-        if (message.type === 'document') return message.fileName || 'Document';
-        return message.text || 'Message';
-    };
-
     const getPinnedPreview = (message) => {
         if (!message) return 'Pinned message';
         if (message.isDeleted) return 'Deleted message';
@@ -195,22 +170,49 @@ export default function MessageArea({ onBack, onProfileClick }) {
         return message.text || 'Pinned message';
     };
 
-    const handleOpenSearchResult = (message) => {
-        insertMessageIfMissing(message);
-        setShowSearch(false);
-        setHighlightedMessageId(message._id);
-
-        window.setTimeout(() => {
-            messageRefs.current[message._id]?.scrollIntoView({
-                behavior: 'smooth',
+    const closeSearch = useCallback(() => { setShowSearch(false); setContextId(null); }, []);
+    useEffect(() => {
+        if (!callBusy) return;
+        setCallSetup(null);
+        closeSearch();
+    }, [callBusy, closeSearch]);
+    const jumpToMessage = useCallback(message => {
+        const id = message?._id;
+        if (!id) return;
+        const target = messageRefs.current[id];
+        if (!target) {
+            setContextId(id);
+            setShowSearch(true);
+            return;
+        }
+        closeSearch();
+        setHighlightedMessageId(id);
+        requestAnimationFrame(() => {
+            target.scrollIntoView({
+                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
                 block: 'center',
             });
-        }, 80);
-
-        window.setTimeout(() => {
-            setHighlightedMessageId((current) => current === message._id ? null : current);
-        }, 2200);
-    };
+        });
+        clearTimeout(highlightTimer.current);
+        highlightTimer.current = setTimeout(() => setHighlightedMessageId(null), 2200);
+    }, [closeSearch]);
+    const openSender = useCallback(person => {
+        if (person?._id) onProfileClick?.({ mode: 'user', user: person, chat: useChatStore.getState().activeChat });
+    }, [onProfileClick]);
+    useEffect(() => {
+        const shortcut = e => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' &&
+                !document.querySelector('dialog[open]') && !callBusy) {
+                e.preventDefault();
+                setShowSearch(true);
+            }
+        };
+        window.addEventListener('keydown', shortcut);
+        return () => {
+            window.removeEventListener('keydown', shortcut);
+            clearTimeout(highlightTimer.current);
+        };
+    }, [callBusy]);
 
     const scrollToBottom = useCallback((behavior = 'smooth') => {
         const container = messagesContainerRef.current;
@@ -218,7 +220,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
         container.scrollTo({
             top: container.scrollHeight,
-            behavior,
+            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : behavior,
         });
     }, []);
 
@@ -240,6 +242,14 @@ export default function MessageArea({ onBack, onProfileClick }) {
         const container = messagesContainerRef.current;
         if (!container || !activeChat?._id) return;
 
+        const appended = lastRow.current && lastRow.current !== latestMessageId &&
+            messages.length > previousMessagesLengthRef.current && !isLoadingMessages && !loadingOlderRef.current;
+        lastRow.current = latestMessageId;
+        if (appended && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            messageRefs.current[latestMessageId]?.animate?.([
+                { opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'translateY(0)' },
+            ], { duration: 190, easing: 'cubic-bezier(.2,.75,.3,1)' });
+        }
         const currentChatId = activeChat._id;
         const previousChatId = previousChatIdRef.current;
         const chatChanged = previousChatId !== currentChatId;
@@ -263,7 +273,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
         if (messages.length !== previousMessagesLengthRef.current) {
             const sentByCurrentUser = `${latestMessageSenderId || ''}` === `${user._id}`;
             if (shouldStickToBottomRef.current || sentByCurrentUser) {
-                scrollToBottom('smooth');
+                scrollToBottom(appended ? 'smooth' : 'auto');
             }
         }
 
@@ -343,38 +353,6 @@ export default function MessageArea({ onBack, onProfileClick }) {
         };
     }, [activeChat._id, latestMessageId, latestMessageSenderId, user._id, connected, blocked, isLoadingMessages, showSearch, markAsSeen]);
 
-    useEffect(() => {
-        setSearchMessages('');
-        setSearchFilter('all');
-        setSearchSenderId('');
-        setSearchDateFrom('');
-        setSearchDateTo('');
-        clearChatSearch();
-        setShowSearch(false);
-    }, [activeChat?._id]);
-
-    useEffect(() => {
-        if (!showSearch || !activeChat?._id) return undefined;
-
-        const hasCriteria = searchMessages.trim() || searchFilter !== 'all' || searchDateFrom || searchDateTo || searchSenderId;
-        if (!hasCriteria) {
-            clearChatSearch();
-            return undefined;
-        }
-
-        const timer = window.setTimeout(() => {
-            searchChatMessages(activeChat._id, {
-                query: searchMessages.trim(),
-                filter: searchFilter,
-                senderId: searchSenderId,
-                dateFrom: searchDateFrom,
-                dateTo: searchDateTo,
-            }).catch(() => { });
-        }, 220);
-
-        return () => window.clearTimeout(timer);
-    }, [showSearch, activeChat?._id, searchMessages, searchFilter, searchSenderId, searchDateFrom, searchDateTo]);
-
     // Infinite scroll handler
     const handleScroll = useCallback((e) => {
         const container = e.currentTarget;
@@ -394,16 +372,6 @@ export default function MessageArea({ onBack, onProfileClick }) {
         groups[date].push(msg);
         return groups;
     }, {});
-
-    // Filter by search
-    const filteredGroups = searchMessages
-        ? Object.fromEntries(
-            Object.entries(groupedMessages).map(([date, msgs]) => [
-                date,
-                msgs.filter((m) => m.text?.toLowerCase().includes(searchMessages.toLowerCase())),
-            ]).filter(([_, msgs]) => msgs.length > 0)
-        )
-        : groupedMessages;
 
     // Use fallback if name is missing but it's a valid chat (e.g. group with no name)
     if (!chatInfo.name && !otherUser && !activeChat.isGroup && !isSavedMessagesChat) return null;
@@ -458,54 +426,17 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     >
                         <Search className="w-4 h-4 opacity-65" />
                     </button>
-                    {!isSavedMessagesChat && !blocked && !isPendingRequest && (
-                        <>
-                            <button
-                                onClick={() => {
-                                    if (chatInfo.isGroup) {
-                                        startCall({
-                                            chatId: activeChat._id,
-                                            chatName: activeChat.groupName || 'Group Chat',
-                                            chatAvatar: activeChat.groupAvatar,
-                                        }, 'audio');
-                                        return;
-                                    }
-
-                                    startCall(otherUser._id, 'audio', {
-                                        name: otherUser?.name,
-                                        avatar: otherUser?.avatar,
-                                        username: otherUser?.username,
-                                    });
-                                }}
+                    {!isSavedMessagesChat && !blocked && !isPendingRequest && <>
+                        {['audio', 'video'].map(type => {
+                            const label = type === 'audio' ? 'Audio' : 'Video';
+                            return <button key={type} disabled={callBusy}
+                                onClick={() => setCallSetup(type)}
                                 className="icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px]"
-                                title={chatInfo.isGroup ? 'Start group audio call' : 'Audio call'}
-                            >
-                                <Phone className="w-4 h-4 opacity-65" />
-                            </button>
-                            <button
-                                onClick={() => {
-                                    if (chatInfo.isGroup) {
-                                        startCall({
-                                            chatId: activeChat._id,
-                                            chatName: activeChat.groupName || 'Group Chat',
-                                            chatAvatar: activeChat.groupAvatar,
-                                        }, 'video');
-                                        return;
-                                    }
-
-                                    startCall(otherUser._id, 'video', {
-                                        name: otherUser?.name,
-                                        avatar: otherUser?.avatar,
-                                        username: otherUser?.username,
-                                    });
-                                }}
-                                className="icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px]"
-                                title={chatInfo.isGroup ? 'Start group video call' : 'Video call'}
-                            >
-                                <Video className="w-4 h-4 opacity-65" />
-                            </button>
-                        </>
-                    )}
+                                title={chatInfo.isGroup ? 'Start group ' + type + ' call' : label + ' call'}>
+                                {type === 'audio' ? <Phone /> : <Video />}
+                            </button>;
+                        })}
+                    </>}
                     <div className="relative">
                         <button
                             aria-label="Conversation options" aria-expanded={showMenu} onClick={() => setShowMenu(!showMenu)}
@@ -631,118 +562,11 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 </button>
             )}
 
-            {/* Search Messages Bar */}
-            {showSearch && (
-                <div className="px-3.5 sm:px-5 py-3 border-b border-white/5 animate-slide-up space-y-3">
-                    <input
-                        type="text"
-                        value={searchMessages}
-                        onChange={(e) => setSearchMessages(e.target.value)}
-                        placeholder="Search in conversation..."
-                        className="input-glass py-2.5 text-sm"
-                        autoFocus
-                    />
-                    <div className="flex gap-2 overflow-x-auto no-scrollbar">
-                        {searchFilterOptions.map(({ value, label, icon: Icon }) => (
-                            <button
-                                key={value}
-                                onClick={() => setSearchFilter(value)}
-                                className={`badge-pill whitespace-nowrap transition-all ${searchFilter === value ? 'text-white shadow-[0_10px_22px_rgba(111,107,255,0.24)]' : ''}`}
-                                style={searchFilter === value ? { background: 'var(--gradient-primary)' } : undefined}
-                            >
-                                <Icon className="w-3.5 h-3.5" />
-                                {label}
-                            </button>
-                        ))}
-                    </div>
-                    <div className={`grid gap-2 ${activeChat?.isGroup ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'}`}>
-                        {activeChat?.isGroup && (
-                            <select
-                                value={searchSenderId}
-                                onChange={(e) => setSearchSenderId(e.target.value)}
-                                className="input-glass py-2.5 text-sm"
-                            >
-                                <option value="">All senders</option>
-                                {participants.map((participant) => (
-                                    <option key={participant._id} value={participant._id}>
-                                        {participant.name}
-                                    </option>
-                                ))}
-                            </select>
-                        )}
-                        <input
-                            type="date"
-                            value={searchDateFrom}
-                            onChange={(e) => setSearchDateFrom(e.target.value)}
-                            className="input-glass py-2.5 text-sm"
-                        />
-                        <input
-                            type="date"
-                            value={searchDateTo}
-                            onChange={(e) => setSearchDateTo(e.target.value)}
-                            className="input-glass py-2.5 text-sm"
-                        />
-                    </div>
-                    <div className="glass-card rounded-2xl border border-white/8 overflow-hidden">
-                        <div className="px-4 py-3 border-b border-white/6 flex items-center justify-between gap-3">
-                            <div>
-                                <p className="text-sm font-semibold">Search Results</p>
-                                <p className="text-xs opacity-45">
-                                    {isSearchingChatMessages ? 'Searching...' : `${messageSearchResults.length} result${messageSearchResults.length === 1 ? '' : 's'}`}
-                                </p>
-                            </div>
-                            {(searchMessages || searchFilter !== 'all' || searchSenderId || searchDateFrom || searchDateTo) && (
-                                <button
-                                    onClick={() => {
-                                        setSearchMessages('');
-                                        setSearchFilter('all');
-                                        setSearchSenderId('');
-                                        setSearchDateFrom('');
-                                        setSearchDateTo('');
-                                        clearChatSearch();
-                                    }}
-                                    className="text-xs opacity-55 hover:opacity-85 transition-opacity"
-                                >
-                                    Clear
-                                </button>
-                            )}
-                        </div>
-                        <div className="max-h-64 overflow-y-auto">
-                            {isSearchingChatMessages ? (
-                                <div className="flex items-center justify-center py-6">
-                                    <div className="w-5 h-5 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
-                                </div>
-                            ) : messageSearchResults.length > 0 ? (
-                                messageSearchResults.map((result) => (
-                                    <button
-                                        key={result._id}
-                                        onClick={() => handleOpenSearchResult(result)}
-                                        className="w-full px-4 py-3 border-b border-white/6 last:border-b-0 text-left hover:bg-white/5 transition-colors"
-                                    >
-                                        <div className="flex items-center justify-between gap-3 mb-1">
-                                            <p className="text-sm font-medium truncate">
-                                                {result.senderId?.name || 'Message'}
-                                            </p>
-                                            <span className="text-[11px] opacity-40 whitespace-nowrap">
-                                                {new Date(result.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} {new Date(result.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                            </span>
-                                        </div>
-                                        <p className="text-xs opacity-55 truncate">
-                                            {getSearchResultPreview(result)}
-                                        </p>
-                                    </button>
-                                ))
-                            ) : (
-                                <div className="px-4 py-6 text-sm opacity-50 text-center">
-                                    {searchMessages || searchFilter !== 'all' || searchSenderId || searchDateFrom || searchDateTo
-                                        ? 'No matching messages found'
-                                        : 'Search text, media, documents, links, voice notes, polls, or a date range'}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            {showSearch && <ConversationSearch chat={activeChat} title={chatInfo.name} contextId={contextId}
+                close={closeSearch} jump={jumpToMessage} />}
+            {callSetup && !callBusy && !blocked && <CallSetup type={callSetup} name={chatInfo.name}
+                target={chatInfo.isGroup ? { chatId: activeChat._id, chatName: chatInfo.name, chatAvatar: chatInfo.avatar } : otherUser?._id}
+                person={chatInfo.isGroup ? null : otherUser} onClose={() => setCallSetup(null)} />}
 
             {/* Messages */}
             <div
@@ -751,7 +575,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 aria-label="Message history"
                 onScroll={handleScroll}
                 className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain thread-history"
-                style={{ scrollbarGutter: 'stable' }}
+                style={{ scrollbarGutter: 'stable', overflowAnchor: 'none' }}
+                onLoadCapture={() => { if (shouldStickToBottomRef.current) scrollToBottom('auto'); }}
             >
                 {isPendingRequest && !isRequester && (
                     <div className="mb-4 glass-card p-4 rounded-2xl border border-primary-500/20">
@@ -803,7 +628,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     </div>
                 )}
 
-                {Object.entries(filteredGroups).map(([date, msgs]) => (
+                {Object.entries(groupedMessages).map(([date, msgs]) => (
                     <div key={date}>
                         {/* Date divider */}
                         <div className="flex items-center justify-center my-5 pointer-events-none">
@@ -822,26 +647,24 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 ref={(node) => {
                                     if (node) {
                                         messageRefs.current[message._id] = node;
-                                    }
+                                    } else delete messageRefs.current[message._id];
                                 }}
-                                className={highlightedMessageId === message._id ? 'rounded-[28px] bg-primary-500/8 ring-1 ring-primary-400/30 transition-all duration-300' : ''}
+                                className={highlightedMessageId === message._id ? 'jump-highlight' : ''}
                             >
                                 <MessageBubble
                                     message={message}
+                                    jumpToMessage={jumpToMessage}
                                     isOwn={
                                         (message.senderId?._id || message.senderId) === user._id
                                     }
                                     otherUser={otherUser}
                                     isGroup={chatInfo.isGroup}
                                     showAvatar={
-                                        index === 0 ||
+                                        index === 0 || (new Date(message.createdAt) - new Date(msgs[index - 1]?.createdAt) > 300000) ||
                                         (msgs[index - 1]?.senderId?._id || msgs[index - 1]?.senderId) !==
                                         (message.senderId?._id || message.senderId)
                                     }
-                                    onOpenUserProfile={(senderUser) => {
-                                        if (!senderUser?._id) return;
-                                        onProfileClick?.({ mode: 'user', user: senderUser, chat: activeChat });
-                                    }}
+                                    onOpenUserProfile={openSender}
                                 />
                             </div>
                         ))}

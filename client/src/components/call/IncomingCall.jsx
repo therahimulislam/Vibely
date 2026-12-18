@@ -1,14 +1,20 @@
 // client/src/components/call/IncomingCall.jsx
 // Incoming call controls
 
+import { useEffect } from 'react';
 import { Phone, PhoneOff, Video, Users } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC from '../../hooks/useWebRTC';
 import AvatarFallback from '../ui/AvatarFallback';
 
 export default function IncomingCall() {
-    const { isReceivingCall, callerInfo, callType, callMode, chatName, chatAvatar } = useCallStore();
+    const { answering, isReceivingCall, callerInfo, callType, callMode, chatName, chatAvatar } = useCallStore();
     const { answerCall, rejectCall } = useWebRTC();
+    useEffect(() => {
+        if (!isReceivingCall || callMode !== 'group') return;
+        const timer = setTimeout(rejectCall, 45000);
+        return () => clearTimeout(timer);
+    }, [isReceivingCall, callMode, rejectCall]);
     if (!isReceivingCall) return null;
 
     const title = callMode === 'group' ? (chatName || 'Group call') : (callerInfo?.name || 'Unknown');
@@ -91,7 +97,7 @@ export default function IncomingCall() {
                     <div className="flex flex-col items-center gap-3">
                         <button
                             aria-label={callMode === 'group' ? 'Join' : 'Accept'}
-                            onClick={answerCall}
+                            disabled={answering} onClick={answerCall}
                             className="w-16 h-16 rounded-full flex items-center justify-center transition-all active:scale-95"
                             style={{
                                 background: 'linear-gradient(135deg, #22c55e, #16a34a)',

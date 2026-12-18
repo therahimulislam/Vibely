@@ -4,6 +4,8 @@
 
 [Roadmap](ROADMAP.md) · [Original engineering review](ENGINEERING-REVIEW.md) · [Setup](../README.md)
 
+The [Phase 1 update](PHASE-1.md) adds local preview media, voice controls, search and calling. The evidence below records the Phase 0 baseline.
+
 ## Try the implementation
 
 After installing the root, server and client dependencies, run `npm run demo` from the root. Open [the local app](http://127.0.0.1:5180) when the terminal reports that fictional accounts are ready. Sign in as `riya@example.com` with `local-fixture`. For a second user, sign in as `mira@example.com` in a separate browser profile with the same demo password. Two tabs in one profile share a login.

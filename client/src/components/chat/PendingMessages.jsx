@@ -1,9 +1,18 @@
+import { useEffect, useState } from 'react';
 import useOutbox from '../../store/useOutbox';
 
 export default function PendingMessages({ chatId }) {
     const { items, connected, memoryOnly, retry, remove } = useOutbox();
     const pending = items.filter(item => item.payload.chatId === chatId);
-    if (!pending.length && connected) return null;
+    const [slow, setSlow] = useState(false);
+    const sending = connected && pending.length === 1 && pending[0].state === 'sending' ? pending[0].payload.clientMessageId : null;
+    // Avoid a layout jump for fast acknowledgements.
+    useEffect(() => {
+        if (!sending) return;
+        const timer = setTimeout(() => setSlow(sending), 300);
+        return () => clearTimeout(timer);
+    }, [sending]);
+    if ((!pending.length && connected) || (sending && slow !== sending)) return null;
     return (
         <div className="text-sm max-h-36 overflow-auto space-y-1 mb-2" aria-live="polite">
             {!connected && <p className="muted text-center">Reconnecting… Texts will send when you’re back online.</p>}

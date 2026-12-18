@@ -1,6 +1,6 @@
 # Vibely product roadmap
 
-**In progress** · [Phase 0 and the implemented Grove interface](PHASE-0.md). The interactive concept below also explores later phases.
+**In progress** · [Phase 1 everyday messaging](PHASE-1.md) builds on [Phase 0 and the Grove interface](PHASE-0.md). The interactive concept below also explores later phases.
 
 **Proposal · 17 December 2026** · [Current features](../README.md) · [Engineering review](ENGINEERING-REVIEW.md) · [Interactive concept](preview.html)
 

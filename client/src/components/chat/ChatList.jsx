@@ -177,7 +177,15 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
     };
 
     return (
-        <div className="chat-list">
+        <div className="chat-list" onKeyDown={event => {
+            if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+            const rows = Array.from(event.currentTarget.querySelectorAll('.chat-row'));
+            const index = rows.indexOf(event.target);
+            if (index === -1) return;
+            event.preventDefault();
+            if (!index && event.key === 'ArrowUp') event.currentTarget.closest('.inbox')?.querySelector('input[type="search"]')?.focus();
+            else rows[index + (event.key === 'ArrowUp' ? -1 : 1)]?.focus();
+        }}>
             {pinnedChats.map(renderChat)}
             {recentChats.map(renderChat)}
         </div>

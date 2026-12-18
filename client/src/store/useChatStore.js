@@ -157,7 +157,7 @@ const useChatStore = create((set, get) => ({
     activeChat: null,
     messages: [],
     replyingTo: null,
-    messageSearchResults: [],
+    messageSearchResults: [], searchCursor: null,
     isSearchingChatMessages: false,
     scheduledMessages: [],
     pinnedMessages: [],
@@ -218,7 +218,7 @@ const useChatStore = create((set, get) => ({
             isSearchingChatMessages: false,
             messages: [],
             replyingTo: null,
-            messageSearchResults: [],
+            messageSearchResults: [], searchCursor: null,
             scheduledMessages: [],
             pinnedMessages: [],
             currentPage: 1,
@@ -928,7 +928,11 @@ const useChatStore = create((set, get) => ({
 
             const { data } = await api.get(`/messages/${chatId}/search?${searchParams.toString()}`, request.config);
             if (!request.current()) return [];
-            set({ messageSearchResults: data.results || [], isSearchingChatMessages: false });
+            set(state => ({
+                messageSearchResults: params.before ? [...state.messageSearchResults, ...data.results] : data.results || [],
+                isSearchingChatMessages: false,
+                searchCursor: data.next || null,
+            }));
             return data.results || [];
         } catch (error) {
             if (!request.current()) return [];
@@ -940,7 +944,7 @@ const useChatStore = create((set, get) => ({
 
     clearChatSearch: () => {
         cancelRead('search');
-        set({ messageSearchResults: [], isSearchingChatMessages: false });
+        set({ messageSearchResults: [], searchCursor: null, isSearchingChatMessages: false });
     },
 
     insertMessageIfMissing: (message) => {

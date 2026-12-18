@@ -60,6 +60,9 @@ const leaveGroupCall = ({ io, socket, chatId, endedByHost = false }) => {
     call.devices.delete(socket.userId);
 
     if (endedByHost || call.hostId === socket.userId || call.participants.size === 0) {
+        for (const id of call.invited || []) {
+            io.to('user:' + id).emit('groupCallEnded', { chatId: normalizedChatId, endedBy: socket.userId });
+        }
         io.to(getCallRoom(normalizedChatId)).emit('groupCallEnded', {
             chatId: normalizedChatId,
             endedBy: socket.userId,
@@ -90,6 +93,9 @@ module.exports = (io, socket, onlineUsers) => {
 
             const existingCall = activeGroupCalls.get(normalizedChatId);
             if (existingCall) {
+                if (existingCall.callType !== callType) {
+                    return socket.emit('callError', { error: 'A group ' + existingCall.callType + ' call is already running' });
+                }
                 if (existingCall.devices.has(socket.userId) && existingCall.devices.get(socket.userId) !== socket.id) {
                     return socket.emit('callError', { error: 'Already joined on another device' });
                 }
@@ -119,7 +125,9 @@ module.exports = (io, socket, onlineUsers) => {
             }
 
             const hostInfo = serializeUser(socket.user);
+            const invited = new Set();
             activeGroupCalls.set(normalizedChatId, {
+                invited,
                 hostId: socket.userId,
                 callType,
                 participants: new Map([[socket.userId, hostInfo]]),
@@ -140,11 +148,13 @@ module.exports = (io, socket, onlineUsers) => {
 
             const { blockedUsers } = await require('../models/User').findById(socket.userId).select('blockedUsers');
             const blocking = await require('../models/User').distinct('_id', { blockedUsers: socket.userId });
+            if (activeGroupCalls.get(normalizedChatId)?.invited !== invited) return;
             const excluded = new Set([...blocking, ...blockedUsers, socket.userId].map(String));
             chat.participants
                 .filter(participant => !excluded.has(String(participant._id)))
                 .filter((participant) => participant._id.toString() !== socket.userId)
                 .forEach((participant) => {
+                    invited.add(String(participant._id));
                     emitToUser(io, onlineUsers, participant._id.toString(), 'incomingCall', {
                         callerId: socket.userId,
                         callerInfo: hostInfo,
@@ -180,6 +190,8 @@ module.exports = (io, socket, onlineUsers) => {
             if (activeGroupCalls.get(normalizedChatId) !== call || call.devices.has(socket.userId)) {
                 return socket.emit('callError', { error: 'Call unavailable on this device' });
             }
+            call.invited?.delete(socket.userId);
+            socket.to('user:' + socket.userId).emit('groupCallEnded', { chatId: normalizedChatId });
             call.devices.set(socket.userId, socket.id);
             call.participants.set(socket.userId, participantInfo);
             socket.join(getCallRoom(normalizedChatId));

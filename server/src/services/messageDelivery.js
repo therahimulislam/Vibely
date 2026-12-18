@@ -41,19 +41,22 @@ async function updateChatAfterMessage(chat, senderId, messageId, session = null)
     if (!updated.matchedCount) throw invalid('Conversation changed. Please retry.', 409);
 }
 
+async function findCommitted(key, fingerprint) {
+    const { senderId } = key;
+    const previous = await Message.findOne(key).select('+intentHash');
+    if (!previous) return null;
+    if (previous.intentHash !== fingerprint) throw invalid('Message ID already used', 409);
+    if (previous.deletedFor.includes(senderId) || (previous.expiresAt && previous.expiresAt <= new Date())) {
+        throw invalid('Message is no longer available', 410);
+    }
+    return sanitizeMessageForViewer(await populate(previous._id), senderId);
+}
+
 // All transport retries share the same durable key. Old rows have no clientMessageId.
 async function commit({ io, chat, senderId, payload, clientMessageId, fingerprint, scheduledMessageId }) {
     const chatId = String(chat._id);
     const key = { senderId, chatId, clientMessageId };
-    const saved = async () => {
-        const previous = await Message.findOne(key).select('+intentHash');
-        if (!previous) return null;
-        if (previous.intentHash !== fingerprint) throw invalid('Message ID already used', 409);
-        if (previous.deletedFor.includes(senderId) || (previous.expiresAt && previous.expiresAt <= new Date())) {
-            throw invalid('Message is no longer available', 410);
-        }
-        return sanitizeMessageForViewer(await populate(previous._id), senderId);
-    };
+    const saved = () => findCommitted(key, fingerprint);
 
     if (!chat.isGroup && (chat.requestStatus === 'rejected' ||
         (chat.requestStatus === 'pending' && String(chat.requestedBy) !== String(senderId)))) {
@@ -138,4 +141,4 @@ async function confirmDelivery(io, readerId, chatId, messageIds) {
     }
 }
 
-module.exports = { initializeDelivery, sendText, commit, updateChatAfterMessage, fingerprint, confirmDelivery, visible };
+module.exports = { initializeDelivery, findCommitted, sendText, commit, updateChatAfterMessage, fingerprint, confirmDelivery, visible };

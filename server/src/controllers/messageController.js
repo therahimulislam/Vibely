@@ -6,7 +6,7 @@ const ScheduledMessage = require('../models/ScheduledMessage');
 const Chat = require('../models/Chat');
 const { uploadFile, deleteImage } = require('../services/cloudinaryService');
 const fs = require('fs');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const {
     sanitizeMessageForViewer,
     sanitizeMessagesForViewer,
@@ -98,7 +98,7 @@ const populateScheduledMessage = (scheduledMessageId) => ScheduledMessage.findBy
     });
 
 const { assertDirectAccess } = require('../services/privacy');
-const { updateChatAfterMessage, sendText, commit, fingerprint } = require('../services/messageDelivery');
+const { updateChatAfterMessage, sendText, commit, fingerprint, findCommitted } = require('../services/messageDelivery');
 
 const emitToChatParticipants = (reqOrIo, chat, eventName, payload, senderId) => {
     const io = typeof reqOrIo?.to === 'function' ? reqOrIo : reqOrIo?.app?.get('io');
@@ -217,6 +217,31 @@ exports.getMessages = async (req, res) => {
     }
 };
 
+// Break ties with _id so a batch sent in the same millisecond can be paged safely.
+function relativeTo(row, operator) {
+    return { $or: [
+        { createdAt: { [operator]: row.createdAt } },
+        { createdAt: row.createdAt, _id: { [operator]: row._id } },
+    ] };
+}
+
+exports.messageContext = async (req, res) => {
+    try {
+        const { chatId, id } = req.params;
+        await ensureChatParticipant(chatId, req.userId);
+        const visible = { chatId, isDeleted: { $ne: true }, ...getVisibleMessageConditions(req.userId) };
+        const target = await Message.findOne({ ...visible, _id: id }).populate('senderId', MESSAGE_SENDER_FIELDS);
+        if (!target) return res.status(404).json({ error: 'Message no longer available' });
+        const neighbors = (direction) => Message.find({
+            ...visible, $and: [relativeTo(target, direction === 1 ? '$gt' : '$lt')],
+        }).sort({ createdAt: direction, _id: direction }).limit(6).populate('senderId', MESSAGE_SENDER_FIELDS);
+        const [before, after] = await Promise.all([neighbors(-1), neighbors(1)]);
+        res.json({ messages: sanitizeMessagesForViewer([...before.reverse(), target, ...after], req.userId) });
+    } catch (error) {
+        res.status(error.statusCode || 400).json({ error: 'Cannot open this message' });
+    }
+};
+
 // GET /api/messages/:chatId/search - Search messages with filters
 exports.searchMessages = async (req, res) => {
     try {
@@ -227,8 +252,12 @@ exports.searchMessages = async (req, res) => {
             senderId,
             dateFrom,
             dateTo,
-            limit = 50,
+            limit = 50, before,
         } = req.query;
+        if ([query, senderId, dateFrom, dateTo, before].some(value => value != null && typeof value !== 'string') ||
+            query.length > 256 || [dateFrom, dateTo].some(value => value && !Number.isFinite(Date.parse(value)))) {
+            return res.status(400).json({ error: 'Invalid search' });
+        }
 
         const chat = await ensureChatParticipant(chatId, req.userId);
         const normalizedLimit = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
@@ -236,7 +265,14 @@ exports.searchMessages = async (req, res) => {
             chatId,
             deletedFor: { $ne: req.userId },
         };
+        conditions.isDeleted = { $ne: true };
         const andConditions = [getExpiryVisibilityCondition()];
+        if (before) {
+            if (!/^[a-f0-9]{24}$/i.test(before)) return res.status(400).json({ error: 'Invalid cursor' });
+            const cursor = await Message.findOne({ _id: before, chatId }).select('createdAt');
+            if (!cursor) return res.status(400).json({ error: 'Search again to refresh results' });
+            andConditions.push(relativeTo(cursor, '$lt'));
+        }
 
         if (chat.isGroup && senderId) {
             const senderIsParticipant = chat.participants.some((participantId) => participantId.toString() === senderId.toString());
@@ -252,7 +288,7 @@ exports.searchMessages = async (req, res) => {
             }
             if (dateTo) {
                 const inclusiveEnd = new Date(dateTo);
-                inclusiveEnd.setHours(23, 59, 59, 999);
+                if (dateTo.length === 10) inclusiveEnd.setUTCHours(23, 59, 59, 999);
                 conditions.createdAt.$lte = inclusiveEnd;
             }
         }
@@ -263,7 +299,7 @@ exports.searchMessages = async (req, res) => {
             andConditions.push({
                 $or: [
                 { text: regex },
-                { fileName: regex },
+                { fileName: regex, 'viewOnce.enabled': { $ne: true } },
                 { 'poll.question': regex },
                 { 'forwardedFrom.senderName': regex },
                 ],
@@ -302,7 +338,7 @@ exports.searchMessages = async (req, res) => {
 
         const results = await Message.find(conditions)
             .sort({ createdAt: -1, _id: -1 })
-            .limit(normalizedLimit)
+            .limit(normalizedLimit + 1)
             .populate('senderId', MESSAGE_SENDER_FIELDS)
             .populate('reactions.userId', 'name')
             .populate({
@@ -314,11 +350,32 @@ exports.searchMessages = async (req, res) => {
                 },
             });
 
-        res.json({ results: sanitizeMessagesForViewer(results, req.userId) });
+        const more = results.length > normalizedLimit;
+        if (more) results.pop();
+        res.json({ results: sanitizeMessagesForViewer(results, req.userId), next: more ? results.at(-1)._id : null });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message || 'Server error' });
     }
 };
+
+// Hash the original bytes, not a provider-generated URL that changes on retry.
+async function uploadIntent(file, fields) {
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file.path)) hash.update(chunk);
+    return fingerprint({ ...fields, name: file.originalname, mime: file.mimetype, digest: hash.digest('hex') });
+}
+
+function voiceMetadata(body, type) {
+    if (type !== 'audio' || !body.voice) return undefined;
+    try {
+        const { duration, peaks } = JSON.parse(body.voice);
+        if (Number.isFinite(duration) && duration > 0 && duration <= 3600 &&
+            Array.isArray(peaks) && peaks.length <= 64 &&
+            peaks.every(n => Number.isInteger(n) && n >= 0 && n <= 100)) {
+            return { duration, peaks };
+        }
+    } catch { /* Metadata is optional for older recorders. */ }
+}
 
 // POST /api/messages/send - Send a message
 exports.sendMessage = async (req, res) => {
@@ -330,59 +387,42 @@ exports.sendMessage = async (req, res) => {
             });
             return res.status(201).json({ message });
         }
+        if (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/i.test(chatId)) {
+            return res.status(400).json({ error: 'Invalid conversation' });
+        }
         const normalizedText = typeof text === 'string' ? text.trim() : '';
         const chat = await ensureChatParticipant(chatId, req.userId);
         const incomingMessageType = getIncomingMessageType(req.body, req.file);
-        const replyMessage = await getReplyMessage(chatId, replyTo);
-
-        if (!normalizedText && !req.file) {
-            return res.status(400).json({ error: 'Message must have text or media' });
+        const clientMessageId = req.body.clientMessageId ?? randomUUID();
+        if (typeof clientMessageId !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(clientMessageId) ||
+            normalizedText.length > 16000 || !req.file.size ||
+            (replyTo && (typeof replyTo !== 'string' || !/^[a-f0-9]{24}$/i.test(replyTo)))) {
+            return res.status(400).json({ error: 'Invalid attachment or message' });
         }
-
-        await ensureChatCanCreateMessage(chat, req.userId, { messageType: incomingMessageType });
-
-        // Handle file upload
-        let fileData = {
-            fileUrl: '',
-            fileName: '',
-            fileSize: 0,
-            publicId: '',
-            type: 'text',
-        };
-
-        if (req.file) {
-            const isDocumentMode = req.body.type === 'document';
-            const isAudioMode = req.body.type === 'audio' || req.file.mimetype.startsWith('audio/');
-            const resourceType = isDocumentMode ? 'raw' : isAudioMode ? 'video' : 'auto';
-
-            const result = await uploadFile(req.file.path, 'vibely/messages', resourceType);
-
-            fileData = {
-                fileUrl: result.url, protectedMedia: true, mediaFormat: result.format,
-                fileName: req.file.originalname,
-                fileSize: result.bytes || req.file.size,
-                publicId: result.publicId,
-                mediaResourceType: result.resourceType || getMediaResourceType(isAudioMode ? 'audio' : isDocumentMode ? 'document' : 'image'),
-                type: 'document', // Default to document
-            };
-
-            // Determine specific type based on Cloudinary resource_type or mimetype
-            if (isAudioMode) {
-                fileData.type = 'audio';
-            } else if (!isDocumentMode && (result.resourceType === 'image' || req.file.mimetype.startsWith('image/'))) {
-                fileData.type = 'image';
-            } else if (!isDocumentMode && (result.resourceType === 'video' || req.file.mimetype.startsWith('video/'))) {
-                fileData.type = 'video';
-            }
-            // If isDocumentMode is true, it stays 'document' (default)
-
-        }
-
-        const viewOnce = parseViewOncePayload(req.body, fileData.type);
+        ensureDirectChatCanSend(chat, req.userId);
+        await assertDirectAccess(chat);
+        const viewOnce = parseViewOncePayload(req.body, incomingMessageType);
         if (viewOnce.requested && !viewOnce.config.enabled) {
             return res.status(400).json({ error: 'View-once is only available for photos and videos' });
         }
+        const voice = voiceMetadata(req.body, incomingMessageType);
+        const intent = await uploadIntent(req.file, {
+            text: normalizedText, type: incomingMessageType, replyTo: replyTo || null, viewOnce, voice,
+        });
+        const saved = await findCommitted({ senderId: req.userId, chatId, clientMessageId }, intent);
+        if (saved) return res.status(201).json({ message: saved });
+        const replyMessage = await getReplyMessage(chatId, replyTo);
+        await ensureChatCanCreateMessage(chat, req.userId, { messageType: incomingMessageType });
 
+        const resource = incomingMessageType === 'document' ? 'raw' : incomingMessageType === 'audio' ? 'video' : 'auto';
+        const uploaded = await uploadFile(req.file.path, 'vibely/messages', resource, req.file.mimetype);
+        const fileData = {
+            type: incomingMessageType, voice,
+            fileUrl: uploaded.url, protectedMedia: true, mediaFormat: uploaded.format,
+            fileName: req.file.originalname, fileSize: uploaded.bytes || req.file.size,
+            publicId: uploaded.publicId,
+            mediaResourceType: uploaded.resourceType || getMediaResourceType(incomingMessageType),
+        };
         const payload = {
             text: normalizedText,
             replyTo: replyMessage?._id || null,
@@ -391,8 +431,12 @@ exports.sendMessage = async (req, res) => {
         };
         const message = await commit({
             io: req.app.get('io'), chat, senderId: req.userId, payload,
-            clientMessageId: randomUUID(), fingerprint: fingerprint(payload),
+            clientMessageId, fingerprint: intent,
         });
+        // A concurrent retry can finish a second provider upload before the unique insert.
+        if (message.publicId && message.publicId !== uploaded.publicId) {
+            await deleteImage(uploaded.publicId, fileData.mediaResourceType, true);
+        }
         res.status(201).json({ message });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message || 'Server error' });
@@ -442,7 +486,7 @@ exports.scheduleMessage = async (req, res) => {
             const isAudioMode = req.body.type === 'audio' || req.file.mimetype.startsWith('audio/');
             const resourceType = isDocumentMode ? 'raw' : isAudioMode ? 'video' : 'auto';
 
-            const result = await uploadFile(req.file.path, 'vibely/messages', resourceType);
+            const result = await uploadFile(req.file.path, 'vibely/messages', resourceType, req.file.mimetype);
 
             fileData = {
                 fileUrl: result.url, protectedMedia: true, mediaFormat: result.format,
@@ -477,6 +521,7 @@ exports.scheduleMessage = async (req, res) => {
                 enabled: viewOnce.config.enabled,
                 durationSeconds: viewOnce.config.durationSeconds,
             },
+            voice: voiceMetadata(req.body, fileData.type),
             scheduledFor: deliveryAt,
         });
 
@@ -1011,6 +1056,7 @@ exports.forwardMessage = async (req, res) => {
             mediaFormat: originalMessage.mediaFormat,
             fileName: originalMessage.fileName,
             fileSize: originalMessage.fileSize,
+            voice: originalMessage.voice,
             publicId: originalMessage.publicId,
             mediaResourceType: originalMessage.mediaResourceType || (originalMessage.publicId ? getMediaResourceType(originalMessage.type) : ''),
             poll: originalMessage.type === 'poll'

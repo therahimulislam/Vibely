@@ -13,17 +13,28 @@ async function start(port = 0) {
     });
     const codes = new Map();
     require('../src/services/emailService').sendOTPEmail = async (email, code) => { codes.set(email, code); };
+    const media = await require('./mediaFixture')(port);
     const app = require('../src/app');
     const db = port ? await MongoMemoryServer.create()
         : await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
     await mongoose.connect(db.getUri());
     await require('../src/services/messageDelivery').initializeDelivery();
-    const server = http.createServer(app);
+    // All simulated accounts share one IP. Isolate their per-test request budgets.
+    if (port && process.env.VIBELY_BROWSER_TEST === '1') {
+        const { apiLimiter, authLimiter } = require('../src/middleware/rateLimiter');
+        media.app.post('/fixture/new-test', async (req, res) => {
+            await Promise.all([apiLimiter.resetKey(req.ip), authLimiter.resetKey(req.ip)]);
+            res.sendStatus(204);
+        });
+    }
+    media.app.use(app);
+    const server = http.createServer(media.app);
     const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
     app.set('io', io);
     require('../src/sockets').initializeSocket(io);
     await Promise.all(Object.values(mongoose.models).map(model => model.init()));
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+    media.setPort(server.address().port);
     return {
         url: 'http://127.0.0.1:' + server.address().port, io, codes,
         async stop() {
@@ -31,6 +42,7 @@ async function start(port = 0) {
             await io.close();
             await mongoose.disconnect();
             await db.stop();
+            await media.dispose();
         },
     };
 }
@@ -58,7 +70,10 @@ if (require.main === module) {
                 chat.lastMessage = row._id;
             }
             if (i === 1 || !i) chat.unreadCount.set(String(users[0]._id), 1);
-            if (!i) chat.pinnedBy = [users[0]._id];
+            if (!i) {
+                chat.pinnedBy = [users[0]._id];
+                chat.inviteLinks.push({ code: 'weekend-demo', createdBy: users[0]._id });
+            }
             await chat.save();
         }
         console.log('Fictional accounts ready at', fixture.url);

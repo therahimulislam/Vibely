@@ -2,7 +2,56 @@ import { create } from 'zustand';
 import api, { endSession } from '../api/axios';
 import { getDeviceId, getDeviceInfo } from '../utils/deviceUtils';
 
+import { seal, readSealed } from '../utils/tabStorage';
+
 let draftWrites = Promise.resolve();
+let draftVersion = 0;
+const unsynced = new Map();
+const draftKey = 'vibely:drafts:v1';
+
+async function savePending(owner) {
+    const version = ++draftVersion;
+    try {
+        if (!unsynced.size) return sessionStorage.removeItem(draftKey);
+        const data = await seal(owner, draftKey, Array.from(unsynced.values()));
+        if (version === draftVersion) sessionStorage.setItem(draftKey, data);
+    } catch { /* In-memory drafts remain usable if browser storage is unavailable. */ }
+}
+
+async function recoverDrafts(user) {
+    const version = draftVersion;
+    try {
+        const entries = await readSealed(user._id, draftKey);
+        if (!entries.length || version !== draftVersion) return;
+        const drafts = new Map((user.preferences?.chatDrafts || []).map(d => [d.chatId, d]));
+        for (const entry of entries) {
+            if (Date.now() - entry.savedAt > 86400000) continue;
+            unsynced.set(entry.chatId, entry);
+            if (entry.text.trim()) drafts.set(entry.chatId, entry);
+            else drafts.delete(entry.chatId);
+        }
+        user.preferences = { ...user.preferences, chatDrafts: Array.from(drafts.values()) };
+    } catch { /* Another login cannot restore these drafts. */ }
+}
+
+function queueDraft(owner, entry) {
+    const write = async () => {
+        const current = () => useAuthStore.getState().user?._id === owner && unsynced.get(entry.chatId) === entry;
+        if (!current()) return;
+        try {
+            await api.put('/users/chat-draft', { chatId: entry.chatId, text: entry.text }, { timeout: 10000 });
+        } catch (error) {
+            if (![400, 403, 404].includes(error.response?.status)) throw error;
+        }
+        if (current()) {
+            unsynced.delete(entry.chatId);
+            savePending(owner);
+        }
+    };
+    draftWrites = draftWrites.then(write, write);
+    return draftWrites;
+}
+
 
 const useAuthStore = create((set, get) => ({
     user: null,
@@ -20,6 +69,9 @@ const useAuthStore = create((set, get) => ({
 
         try {
             const { data } = await api.get('/auth/me');
+            const login = localStorage.getItem('refreshToken');
+            await recoverDrafts(data.user);
+            if (login !== localStorage.getItem('refreshToken')) return;
             set({ user: data.user, isAuthenticated: true, isLoading: false });
         } catch (error) {
             if (error.code === 'ERR_CANCELED') return;
@@ -226,13 +278,16 @@ const useAuthStore = create((set, get) => ({
         const drafts = (get().user.preferences?.chatDrafts || []).filter(item => item.chatId !== chatId);
         if (text.trim()) drafts.push({ chatId, text });
         get().updateUser({ preferences: { chatDrafts: drafts } });
-        const write = async () => {
-            if (get().user?._id === owner) await api.put('/users/chat-draft', { chatId, text });
-        };
-        const next = draftWrites.then(write, write);
-        draftWrites = next;
-        await next;
+        const entry = { chatId, text, savedAt: Date.now() };
+        unsynced.set(chatId, entry);
+        savePending(owner);
+        await queueDraft(owner, entry);
         return drafts;
+    },
+
+    retryDrafts: () => {
+        const owner = get().user?._id;
+        if (owner) for (const entry of unsynced.values()) queueDraft(owner, entry).catch(() => {});
     },
 
     addContact: async (userId, preferredName = '') => {
@@ -274,7 +329,10 @@ const useAuthStore = create((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => useAuthStore.getState().retryDrafts());
     window.addEventListener('vibely:logout', () => {
+        unsynced.clear();
+        savePending(null);
         useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error: null });
     });
 }

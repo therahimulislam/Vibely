@@ -1,8 +1,8 @@
 // client/src/pages/Chat.jsx
 // Main chat page with sidebar + message area layout
 
-import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useMemo, useState, useRef } from 'react';
+import { useNavigate, useParams, useLocation, useNavigationType } from 'react-router-dom';
 import useAuthStore from '../store/useAuthStore';
 import useChatStore from '../store/useChatStore';
 import useStatusStore from '../store/useStatusStore';
@@ -17,12 +17,16 @@ import { PenLine } from 'lucide-react';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function Chat() {
-    const { fetchChats, activeChat, joinGroupViaInvite } = useChatStore();
+    const { fetchChats, activeChat } = useChatStore();
     const { user } = useAuthStore();
     const { myStatuses, statuses, fetchStatuses, isLoading: isLoadingStatuses } = useStatusStore();
     const [composeRequest, setComposeRequest] = useState(0);
     const [profileView, setProfileView] = useState(null);
-    const [handledInviteCode, setHandledInviteCode] = useState('');
+    const [pendingInvite] = useState(() => sessionStorage.getItem('vibely:invite'));
+    const location = useLocation();
+    const navigation = useNavigationType();
+    const lastLocation = useRef(location.key);
+    const readingHistory = useRef(false);
     const [workspaceView, setWorkspaceView] = useState('chats');
     const [showStatusComposer, setShowStatusComposer] = useState(false);
     const [activeStatusUserId, setActiveStatusUserId] = useState(null);
@@ -42,16 +46,32 @@ export default function Chat() {
         fetchStatuses();
     }, [fetchChats, fetchStatuses]);
 
-    useEffect(() => {
-        if (!inviteCode || handledInviteCode === inviteCode) return;
-        setHandledInviteCode(inviteCode);
+    // Keep a single browser history entry above the inbox. Switching threads
+    // replaces that entry, so Back on a phone always returns to the list.
+    useEffect(() => useChatStore.subscribe((next, previous) => {
+        if (readingHistory.current || next.activeChat?._id === previous.activeChat?._id) return;
+        if (next.activeChat) {
+            navigate('/', { state: { conversation: next.activeChat._id }, replace: !!location.state?.conversation });
+        } else if (location.state?.conversation) navigate(-1);
+    }), [navigate, location.state]);
 
-        joinGroupViaInvite(inviteCode)
-            .catch(() => { })
-            .finally(() => {
-                navigate('/', { replace: true });
-            });
-    }, [inviteCode, handledInviteCode, joinGroupViaInvite, navigate]);
+    useEffect(() => {
+        if (lastLocation.current === location.key) return;
+        lastLocation.current = location.key;
+        if (navigation !== 'POP') return;
+        const state = useChatStore.getState();
+        const chat = state.chats.find(c => c._id === location.state?.conversation);
+        if (chat?._id === state.activeChat?._id) return;
+        readingHistory.current = true;
+        state.setActiveChat(chat || null);
+        readingHistory.current = false;
+        setProfileView(null);
+    }, [location, navigation]);
+
+    useEffect(() => {
+        sessionStorage.removeItem('vibely:invite');
+        if (inviteCode) navigate('/', { replace: true });
+    }, [inviteCode, navigate]);
 
     const showSidebar = !activeChat && workspaceView === 'chats';
     useEffect(() => {
@@ -73,6 +93,7 @@ export default function Chat() {
             <div className={`${showSidebar ? 'flex' : 'hidden'} md:flex inbox-shell w-full flex-shrink-0 min-w-0 min-h-0 z-20`}>
                 <ErrorBoundary>
                     <Sidebar
+                        initialInvite={inviteCode || pendingInvite}
                         composeRequest={composeRequest}
                         viewingStatus={workspaceView === 'status'}
                         onProfileClick={() => setProfileView({ mode: 'self' })}

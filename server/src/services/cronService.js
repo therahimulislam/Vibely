@@ -129,9 +129,9 @@ const dispatchDueScheduledMessages = async (io) => {
             }
 
             const scheduledMessageId = String(scheduledMessage._id);
-            const { senderId, text, replyTo, type, fileUrl, fileName, fileSize, publicId,
+            const { senderId, text, replyTo, type, fileUrl, fileName, fileSize, voice, publicId,
                 mediaResourceType, mediaFormat, protectedMedia, viewOnce } = scheduledMessage;
-            const payload = { text, replyTo, type, fileUrl, fileName, fileSize, publicId,
+            const payload = { text, replyTo, type, fileUrl, fileName, fileSize, voice, publicId,
                 mediaResourceType, mediaFormat, protectedMedia, viewOnce };
             await commit({ io, chat, senderId, payload, scheduledMessageId,
                 clientMessageId: 'scheduled:' + scheduledMessageId, fingerprint: fingerprint(payload) });

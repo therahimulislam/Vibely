@@ -15,6 +15,7 @@ const stopParticipantStreams = (participants = {}) => {
 
 const getInitialState = () => ({
     isInCall: false,
+    answering: false,
     isCalling: false,
     isReceivingCall: false,
     isMinimized: false,
@@ -162,6 +163,7 @@ const useCallStore = create((set, get) => ({
                     avatar: participant?.avatar || state.remoteParticipants[userId]?.avatar || '',
                     username: participant?.username || state.remoteParticipants[userId]?.username || '',
                     stream: participant?.stream ?? state.remoteParticipants[userId]?.stream ?? null,
+                    reconnecting: participant?.reconnecting ?? state.remoteParticipants[userId]?.reconnecting ?? false,
                     isConnected: participant?.isConnected ?? state.remoteParticipants[userId]?.isConnected ?? false,
                     isMuted: participant?.isMuted ?? state.remoteParticipants[userId]?.isMuted ?? false,
                     isVideoOff: participant?.isVideoOff ?? state.remoteParticipants[userId]?.isVideoOff ?? false,

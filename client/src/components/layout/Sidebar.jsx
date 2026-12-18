@@ -21,6 +21,7 @@ export default function Sidebar({
     onProfileClick,
     onOpenStatusPage,
     composeRequest,
+    initialInvite,
     viewingStatus,
 }) {
     const { user, logout, addContact, removeContact, saveChatFolders } = useAuthStore();
@@ -44,7 +45,7 @@ export default function Sidebar({
     const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showNewChat, setShowNewChat] = useState(false);
     const [showNewGroup, setShowNewGroup] = useState(false);
-    const [showJoinGroup, setShowJoinGroup] = useState(false);
+    const [showJoinGroup, setShowJoinGroup] = useState(!!initialInvite);
     const [showFolderManager, setShowFolderManager] = useState(false);
     const [showCollections, setShowCollections] = useState(false);
     const [showReminders, setShowReminders] = useState(false);
@@ -54,7 +55,7 @@ export default function Sidebar({
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [searchUsers, setSearchUsers] = useState([]);
     const [userSearchQuery, setUserSearchQuery] = useState('');
-    const [inviteCodeInput, setInviteCodeInput] = useState('');
+    const [inviteCodeInput, setInviteCodeInput] = useState(initialInvite || '');
     const [invitePreview, setInvitePreview] = useState(null);
     const [isLoadingInvitePreview, setIsLoadingInvitePreview] = useState(false);
     const [isSearching, setIsSearching] = useState(false);
@@ -201,25 +202,24 @@ export default function Sidebar({
         }
 
         const inviteCode = extractInviteCode(inviteCodeInput);
-        if (!inviteCode) {
-            setInvitePreview(null);
+        setInvitePreview(null);
+        if (!/^[a-z0-9_-]{1,96}$/i.test(inviteCode)) {
             setIsLoadingInvitePreview(false);
-            return undefined;
+            return;
         }
-
+        let current = true;
+        setIsLoadingInvitePreview(true);
         const timer = setTimeout(async () => {
-            setIsLoadingInvitePreview(true);
             try {
                 const invite = await getInviteInfo(inviteCode, { silent: true });
-                setInvitePreview(invite);
-            } catch (error) {
-                setInvitePreview(null);
+                if (current) setInvitePreview(invite);
+            } catch {
+                if (current) setInvitePreview(null);
             } finally {
-                setIsLoadingInvitePreview(false);
+                if (current) setIsLoadingInvitePreview(false);
             }
         }, 280);
-
-        return () => clearTimeout(timer);
+        return () => { current = false; clearTimeout(timer); };
     }, [showJoinGroup, inviteCodeInput, getInviteInfo]);
 
     useEffect(() => () => {
@@ -501,7 +501,12 @@ export default function Sidebar({
             <div className="inbox-tools">
                 <label className="inbox-search flex items-center gap-3">
                     <Search size={18} />
-                    <input type="search" className="min-w-0 flex-1" aria-label="Search chats and people" value={searchQuery}
+                    <input type="search" onKeyDown={e => {
+                        if (e.nativeEvent.isComposing) return;
+                        const first = e.currentTarget.closest('.inbox')?.querySelector('.chat-row');
+                        if (e.key === 'ArrowDown' && first) { e.preventDefault(); first.focus(); }
+                        if (e.key === 'Enter' && searchQuery.trim()) first?.click();
+                    }} className="min-w-0 flex-1" aria-label="Search chats and people" value={searchQuery}
                         placeholder="Search chats and people" onChange={e => setSearchQuery(e.target.value)} />
                 </label>
                 <nav className="filters flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Filter chats">
@@ -728,6 +733,8 @@ export default function Sidebar({
                                 {isLoadingInvitePreview && (
                                     <p className="text-[11px] opacity-40">Checking invite…</p>
                                 )}
+                                {!!inviteCodeInput && !isLoadingInvitePreview && !invitePreview &&
+                                    <p role="status" className="muted text-sm">This invitation is unavailable. Check the link.</p>}
                                 {invitePreview && (
                                     <div className="rounded-2xl border border-white/8 bg-white/5 p-4">
                                         <div className="flex items-center gap-3 mb-3">
@@ -760,6 +767,7 @@ export default function Sidebar({
                                     </div>
                                 )}
                                 <button
+                                    disabled={!invitePreview || isLoadingInvitePreview}
                                     onClick={handleJoinGroup}
                                     className="w-full btn-primary px-4 py-2.5 text-sm"
                                 >

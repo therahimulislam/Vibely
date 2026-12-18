@@ -2,11 +2,15 @@
 
 Vibely is a web messenger for direct and group conversations, voice and video calls, and 24-hour updates. People can find each other by username, approve chat requests and keep track of messages across conversations.
 
+## Phase 1 · Everyday messaging
+
+[Try the new flows and view screenshots](docs/PHASE-1.md). Type `@` in a group, swipe a message right to reply, or press Ctrl/⌘ + F to find a message in context. Voice notes have recording controls, a waveform and adjustable playback. Attachments support previews and retry. Calls start with a private device check.
+
 ## Phase 0 and the Grove interface
 
 [Implementation notes and release checks](docs/PHASE-0.md) cover trust controls, offline text delivery, design decisions and the remaining production work.
 
-After installing dependencies, run `npm run demo` and open [the local preview](http://127.0.0.1:5180). Use `riya@example.com` and `local-fixture` for the disposable demo. The preview uses fictional data, an isolated database and a local email stub.
+After installing dependencies, run `npm run demo` and open [the local preview](http://127.0.0.1:5180). Use `riya@example.com` and `local-fixture` for the disposable demo. The preview uses fictional data, an isolated database, temporary local media and a local email stub. Use a separate browser profile for a second demo account, `mira@example.com` with the same password.
 
 ## Planning the next release
 
@@ -155,7 +159,7 @@ Notes:
 - `REVIEWER_IDS` optionally lists comma-separated moderator account IDs. An empty list disables review access.
 - `CLIENT_URL` is strongly recommended in production for CORS.
 - `CLIENT_URL` can be a comma-separated list of allowed frontend origins.
-- Email signup, verification and password reset use `EMAIL_SCRIPT_URL`. Google sign-in requires matching Google client IDs. Media uploads require Cloudinary.
+- Email signup, verification and password reset use `EMAIL_SCRIPT_URL`. Google sign-in requires matching Google client IDs. Outside the disposable demo, media uploads require Cloudinary. Set the optional public client setting `VITE_TENOR_API_KEY` for Tenor search. Local GIF uploads work without it.
 - Redis is optional. The server attempts the local address above by default. The current Redis connection alone does not enable multi-server messaging.
 
 #### `client/.env`
@@ -204,7 +208,7 @@ npm run verify
 
 Verification checks environment settings, parses the backend, runs the client and API/socket suites and builds the production frontend. Integration tests use a temporary MongoDB replica set on loopback. An initial MongoDB binary download may be required.
 
-Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. [Phase 0](docs/PHASE-0.md) lists test coverage and remaining staging checks.
+Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. The [Phase 1 verification notes](docs/PHASE-1.md#verification) cover current tests and remaining staging checks.
 
 ## API Health Check
 

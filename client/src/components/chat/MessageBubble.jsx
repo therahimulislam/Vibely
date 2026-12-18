@@ -1,7 +1,7 @@
 // client/src/components/chat/MessageBubble.jsx
 
 
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
     Bookmark, Check, CheckCheck, Clock3, Download, Edit3, EyeOff,
     FileText, Forward, Info, Reply, SmilePlus, Star, Trash2, X, Pin
@@ -14,6 +14,8 @@ import useLongPress from '../../hooks/useLongPress';
 import { formatTime } from '../../utils/formatters';
 import { EMOJI_LIST } from '../../utils/constants';
 import AvatarFallback from '../ui/AvatarFallback';
+import VoicePlayer from './VoicePlayer';
+import { fileSize } from '../../utils/conversation';
 import ImagePreview from './ImagePreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import MessageContextSheet from './MessageContextSheet';
@@ -76,7 +78,9 @@ function ReactionList({ reactions, onReact }) {
     ));
 }
 
-export default function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, onOpenUserProfile }) {
+export default memo(MessageBubble);
+
+function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile }) {
     const formatDateTimeLocal = (d) => {
         const p = (v) => `${v}`.padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -102,27 +106,30 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
     const [messageInfo, setMessageInfo] = useState(null);
     const [isLoadingMessageInfo, setIsLoadingMessageInfo] = useState(false);
 
-    const longPressHandlers = useLongPress(() => setShowContextSheet(true), 480);
 
     const { emitReaction, emitDeleteMessage, emitEditMessage } = useSocket();
-    const { user } = useAuthStore();
+    const userId = useAuthStore(state => state.user?._id);
     const {
         votePoll, setReplyingTo, toggleStarMessage, togglePinMessage,
         forwardMessage, ensureSavedMessagesChat, fetchBookmarkCollections,
         createBookmarkCollection, toggleMessageInBookmarkCollection,
-        bookmarkCollections, isLoadingBookmarkCollections, chats, openViewOnceMessage, fetchMessageInfo,
-    } = useChatStore();
-    const { createReminder } = useReminderStore();
+        openViewOnceMessage, fetchMessageInfo,
+    } = useChatStore.getState();
+    const chats = useChatStore(state => showForwardModal ? state.chats : null);
+    const bookmarkCollections = useChatStore(state => showBookmarkModal ? state.bookmarkCollections : null);
+    const isLoadingBookmarkCollections = useChatStore(state => showBookmarkModal && state.isLoadingBookmarkCollections);
+    const createReminder = useReminderStore(state => state.createReminder);
+    const longPressHandlers = useLongPress(() => setShowContextSheet(true), 480, () => setReplyingTo(message));
     const bookmarkColorOptions = ['#7c6dff', '#10b981', '#f97316', '#06b6d4', '#ec4899'];
 
     const sender = message.senderId || {};
     const pollOptions = message.poll?.options || [];
     const totalVotes = pollOptions.reduce((s, o) => s + (o.votes?.length || 0), 0);
-    const selectedOptionId = pollOptions.find(o => o.votes?.some(v => sameId(v?._id || v, user?._id)))?.optionId;
-    const isStarred = (message.starredBy || []).some(e => sameId(e?._id || e, user?._id));
+    const selectedOptionId = pollOptions.find(o => o.votes?.some(v => sameId(v?._id || v, userId)))?.optionId;
+    const isStarred = (message.starredBy || []).some(e => sameId(e?._id || e, userId));
     const isPinnedMessage = !!message.isPinned;
     const isViewOnceMedia = !!message.viewOnce?.enabled && ['image', 'video'].includes(message.type);
-    const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, user?._id));
+    const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, userId));
     const viewOnceLabel = message.type === 'video' ? 'View once video' : 'View once photo';
     const canEditMessage = canEditOwnMessage(message, isOwn);
 
@@ -144,11 +151,11 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
             if (!chat || sameId(chat._id, message.chatId)) return null;
             if (chat.isSavedMessages) return { chatId: chat._id, name: 'Saved Messages', subtitle: 'Personal cloud', avatar: '', isGroup: false, isSavedMessages: true };
             if (chat.isGroup) return { chatId: chat._id, name: chat.groupName || 'Group Chat', subtitle: `${(chat.participants || []).filter(Boolean).length} members`, avatar: chat.groupAvatar, isGroup: true };
-            const p = (chat.participants || []).filter(Boolean).find(e => !sameId(e._id, user?._id));
+            const p = (chat.participants || []).filter(Boolean).find(e => !sameId(e._id, userId));
             if (!p) return null;
             return { chatId: chat._id, name: p.name || 'User', subtitle: p.username ? `@${p.username}` : 'Direct', avatar: p.avatar, isGroup: false };
         }).filter(Boolean).filter(t => !q || t.name.toLowerCase().includes(q) || t.subtitle.toLowerCase().includes(q));
-    }, [chats, forwardQuery, message.chatId, user?._id]);
+    }, [chats, forwardQuery, message.chatId, userId]);
 
     if (message.isDeleted) {
         return (
@@ -219,7 +226,7 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
 
     return (
         <>
-            <div className={`flex mb-3 ${isOwn ? 'justify-end' : 'justify-start'} group animate-slide-up`}>
+            <div className={`flex mb-3 ${isOwn ? 'justify-end' : 'justify-start'} group`}>
                 {/* Received avatar — clickable → open profile */}
                 {isGroup && !isOwn && showAvatar && (
                     <button
@@ -237,11 +244,16 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
 
                 {/* Long-press wrapper */}
                 <div
-                    className={`max-w-[82%] sm:max-w-[72%] lg:max-w-[65%] relative min-w-0 flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
+                    className={`message-touch max-w-[82%] sm:max-w-[72%] lg:max-w-[65%] relative min-w-0 flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
                     {...longPressHandlers}
-                    onContextMenu={e => { e.preventDefault(); setShowContextSheet(true); }}
+                    onContextMenu={e => {
+                        if (e.target.closest('input, audio, video, a, textarea')) return;
+                        e.preventDefault();
+                        setShowContextSheet(true);
+                    }}
                 >
 
+                    <span aria-hidden="true" className="swipe-cue"><Reply size={17} /></span>
                     {/* ── Floating action pill — appears above bubble on hover ── */}
                     <div className={`absolute -top-9 ${isOwn ? 'right-0' : 'left-0'} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto`}>
                         <div className="msg-action-pill">
@@ -316,7 +328,8 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
 
                         {/* Reply preview */}
                         {message.replyTo && (
-                            <div className="mb-2.5 rounded-[14px] overflow-hidden" style={{
+                            <button type="button" onClick={() => jumpToMessage?.(message.replyTo)} disabled={message.replyTo.isDeleted}
+                                className="mb-2 text-left max-w-full rounded-[14px] overflow-hidden" style={{
                                 background: isOwn ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.08)',
                                 borderLeft: '3px solid rgba(8,105,84,0.7)',
                             }}>
@@ -326,7 +339,7 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
                                     </p>
                                     <p className="text-xs opacity-60 truncate">{getMessageSnippet(message.replyTo)}</p>
                                 </div>
-                            </div>
+                            </button>
                         )}
 
                         {/* Document */}
@@ -340,10 +353,10 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-semibold truncate">{message.fileName || 'Document'}</p>
                                     <p className="text-[11px] opacity-50 mt-0.5">
-                                        {message.fileSize ? `${(message.fileSize / 1024 / 1024).toFixed(2)} MB` : 'File'}
+                                        {message.fileSize ? `${fileSize(message.fileSize)}` : 'File'}
                                     </p>
                                 </div>
-                                <a href={message.fileUrl} download target="_blank" rel="noopener noreferrer"
+                                <a href={message.fileUrl} aria-label="Download file" download target="_blank" rel="noopener noreferrer"
                                     className="p-2 rounded-xl hover:bg-white/10 transition-colors flex-shrink-0">
                                     <Download className="w-4 h-4 opacity-60" />
                                 </a>
@@ -380,30 +393,19 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
 
                         {/* Image */}
                         {(message.type === 'image' || message.imageUrl) && !isViewOnceMedia && (
-                            <div className="message-image mb-1.5 -mx-1 -mt-0.5" onClick={() => setShowImage(true)}>
+                            <button aria-label="Open photo" className="message-image mb-1.5 -mx-1 -mt-0.5" onClick={() => setShowImage(true)}>
                                 <img src={message.fileUrl || message.imageUrl} alt="Shared" className="rounded-[16px] w-full" loading="lazy" />
-                            </div>
+                            </button>
                         )}
 
                         {/* Video */}
                         {(message.type === 'video' || message.videoUrl) && !isViewOnceMedia && (
                             <div className="mb-1.5 -mx-1 -mt-0.5 rounded-[16px] overflow-hidden">
-                                <video src={message.fileUrl || message.videoUrl} className="w-full max-h-[280px] object-cover" controls preload="metadata" />
+                                <video src={message.fileUrl || message.videoUrl} className="w-full max-h-[280px] object-contain" playsInline controls preload="metadata" />
                             </div>
                         )}
 
-                        {/* Audio */}
-                        {message.type === 'audio' && (
-                            <div className="mb-2 rounded-[16px] px-3 py-2.5" style={{ background: isOwn ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.08)', minWidth: '200px' }}>
-                                <div className="flex items-center gap-2 mb-2">
-                                    <div className="flex items-end gap-[3px] h-5">
-                                        {[...Array(8)].map((_, i) => <span key={i} className="waveform-bar" />)}
-                                    </div>
-                                    <span className="text-[11px] font-semibold opacity-60 uppercase tracking-widest ml-1">Voice</span>
-                                </div>
-                                <audio src={message.fileUrl} controls preload="metadata" className="w-full h-9" />
-                            </div>
-                        )}
+                        {message.type === 'audio' && <VoicePlayer src={message.fileUrl} id={message._id} voice={message.voice} />}
 
                         {/* Poll */}
                         {message.type === 'poll' && message.poll?.question && (
@@ -450,7 +452,11 @@ export default function MessageBubble({ message, isOwn, otherUser, isGroup, show
                             </div>
                         ) : (
                             message.text && (
-                                <p className="text-[15px] leading-[1.48] whitespace-pre-wrap">{message.text}</p>
+                                <p className="text-[15px] leading-[1.48] whitespace-pre-wrap" dir="auto">
+                                    {message.text.split(/(https?:\/\/[^\s<>]+|(?<!\S)@[a-z0-9._]+)/ig).map((part, i) =>
+                                        /^https?:\/\//i.test(part) ? <a key={i} href={part} className="underline" target="_blank" rel="noreferrer">{part}</a> :
+                                        isGroup && part.startsWith('@') ? <strong className="mention" key={i}>{part}</strong> : part)}
+                                </p>
                             )
                         )}
 

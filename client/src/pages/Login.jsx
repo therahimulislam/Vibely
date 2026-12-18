@@ -21,10 +21,12 @@ export default function Login() {
     const [formError, setFormError] = useState(useAuthStore.getState().error || '');
 
     useEffect(() => {
+        const code = location.state?.invite;
+        if (code && /^[a-z0-9_-]{1,96}$/i.test(code)) sessionStorage.setItem('vibely:invite', code);
         if (location.state?.email) {
             setEmail(location.state.email);
         }
-    }, [location.state?.email]);
+    }, [location.state?.email, location.state?.invite]);
 
     const clearFormError = () => {
         if (formError) {

@@ -187,3 +187,26 @@ test('encrypted queue restores after a reload and clears at logout', {timeout:40
     auth.setState({user:null,isAuthenticated:false});
     assert.equal(saved.size,0);
 });
+
+test('mention completion respects caret position, whitespace and email addresses', async () => {
+    const { mentionAt } = await vite.ssrLoadModule('/src/utils/conversation.js');
+    assert.deepEqual(mentionAt('Hi @mira here', 6), { start: 3, end: 8, query: 'mi' });
+    assert.equal(mentionAt('hi@mira', 7), null);
+    assert.equal(mentionAt('Hi @Mira ', 9), null);
+    assert.equal(mentionAt('Line\n@', 6).query, '');
+});
+
+test('voice envelopes preserve peaks and durations use finite time', async () => {
+    const { waveform, formatDuration } = await vite.ssrLoadModule('/src/utils/conversation.js');
+    assert.deepEqual(waveform([1, 50, 40, 20, 220, 5], 3), [50, 40, 100]);
+    assert.deepEqual(waveform([42], 3), [42, 42, 42]);
+    assert.equal(formatDuration(Infinity), '0:00');
+    assert.equal(formatDuration(61.99), '1:01');
+});
+
+test('search highlights literal symbols and uses the local calendar day', async () => {
+    const { dateBoundary, splitMatch } = await vite.ssrLoadModule('/src/utils/conversation.js');
+    assert.deepEqual(splitMatch('Find [a+b] soon', '[A+B]'), ['Find ', '[a+b]', ' soon']);
+    assert.equal(new Date(dateBoundary('2026-12-18')).getHours(), 0);
+    assert.equal(new Date(dateBoundary('2026-12-18', true)).getHours(), 23);
+});

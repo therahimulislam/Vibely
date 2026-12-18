@@ -234,3 +234,49 @@ test('password recovery is generic, single-use, and ends all sessions',async () 
     await request('auth/reset-password',null,payload,'POST',400);
     assert.equal(a.connected,true);
 });
+
+test('parallel media retries share one message and reject a changed file or caption', async () => {
+    const id = crypto.randomUUID();
+    const upload = async (bytes = 'audio sample', caption = 'voice caption') => {
+        const form = new FormData();
+        form.append('chatId', String(chat._id));
+        form.append('clientMessageId', id);
+        form.append('text', caption);
+        form.append('type', 'audio');
+        form.append('voice', JSON.stringify({ duration: 3.5, peaks: [0, 11, 63] }));
+        form.append('media', new Blob([bytes], { type: 'audio/webm' }), 'sample.webm');
+        return fetch(app.url + '/api/messages/send', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + alice.accessToken }, body: form,
+        });
+    };
+    const responses = await Promise.all([upload(), upload()]);
+    assert.deepEqual(responses.map(r => r.status), [201, 201]);
+    const [{ message: first }, { message: second }] = await Promise.all(responses.map(r => r.json()));
+    assert.equal(first._id, second._id);
+    assert.deepEqual(first.voice, { duration: 3.5, peaks: [0, 11, 63] });
+    assert.equal(await Message.countDocuments({ clientMessageId: id }), 1);
+    assert.equal(await (await fetch(first.fileUrl)).text(), 'audio sample');
+    assert.equal((await upload('other bytes')).status, 409);
+    assert.equal((await upload('audio sample', 'new caption')).status, 409);
+});
+
+test('search pages with tied timestamps and nearby context respect visibility', async () => {
+    const chatId = String(chat._id);
+    const createdAt = new Date();
+    const rows = await Message.insertMany(['a', 'b', 'c', 'd', 'e'].map((label, i) => ({
+        chatId, senderId: alice.user._id, text: 'page-' + label, createdAt,
+        deletedFor: i === 3 ? [alice.user._id] : [], isDeleted: i === 4,
+    })));
+    const path = 'messages/' + chatId;
+    const search = path + '/search?query=page-&limit=2';
+    const page = await request(search, alice.accessToken);
+    assert.deepEqual(page.results.map(m => m.text), ['page-c', 'page-b']);
+    const rest = await request(search + '&before=' + page.next, alice.accessToken);
+    assert.deepEqual(rest.results.map(m => m.text), ['page-a']);
+    assert.equal(rest.next, null);
+    const context = await request(path + '/context/' + rows[1]._id, alice.accessToken);
+    assert.deepEqual(context.messages.filter(m => m.text.startsWith('page-')).map(m => m.text), ['page-a', 'page-b', 'page-c']);
+    await request(path + '/context/' + rows[3]._id, alice.accessToken, undefined, 'GET', 404);
+    const separate = await Chat.create({ isGroup:true, groupName:'Private', participants:[bob.user._id] });
+    await request('messages/' + separate._id + '/context/' + rows[0]._id, alice.accessToken, undefined, 'GET', 403);
+});

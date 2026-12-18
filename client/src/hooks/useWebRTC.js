@@ -6,11 +6,26 @@ import toast from 'react-hot-toast';
 import { getSocket } from './useSocket';
 import useCallStore from '../store/useCallStore';
 import useAuthStore from '../store/useAuthStore';
+import useOutbox from '../store/useOutbox';
 import { STUN_SERVERS } from '../utils/constants';
 
 let peerConnections = new Map();
 let boundSocket = null;
 const earlyCandidates = new WeakMap();
+const graceTimers = new WeakMap();
+const applyRemoteDescription = async (pc, description) => {
+    await pc.setRemoteDescription(description);
+    const pending = earlyCandidates.get(pc) || [];
+    earlyCandidates.delete(pc);
+    await Promise.allSettled(pending.map(candidate => pc.addIceCandidate(candidate)));
+};
+const addCandidate = async (pc, candidate) => {
+    if (!pc.remoteDescription) {
+        const pending = earlyCandidates.get(pc) || [];
+        if (pending.length < 80) pending.push(candidate);
+        earlyCandidates.set(pc, pending);
+    } else await pc.addIceCandidate(candidate);
+};
 let facingModeState = 'user';
 let screenStream = null;
 
@@ -22,6 +37,7 @@ const closeConnection = (userId, preserveParticipant = false) => {
     const connection = peerConnections.get(userId);
     if (!connection) return;
 
+    clearTimeout(graceTimers.get(connection));
     connection.ontrack = null;
     connection.onicecandidate = null;
     connection.onconnectionstatechange = null;
@@ -59,7 +75,7 @@ const buildParticipant = (userId, info = {}) => ({
 });
 
 const useWebRTC = () => {
-    const callState = useCallStore();
+    const online = useOutbox(state => state.connected);
     const { user } = useAuthStore();
     const [facingMode, setFacingMode] = useState(facingModeState);
 
@@ -73,6 +89,7 @@ const useWebRTC = () => {
     }), []);
 
     const ensureLocalStream = useCallback(async (requestedType = 'video') => {
+        const initial = useCallStore.getState();
         const existing = useCallStore.getState().localStream;
         const hasVideoTrack = existing?.getVideoTracks?.().length > 0;
 
@@ -82,7 +99,13 @@ const useWebRTC = () => {
 
         stopTracks(existing);
         const nextStream = await getMedia(facingModeState, requestedType);
-        useCallStore.getState().setLocalStream(nextStream);
+        const current = useCallStore.getState();
+        if (initial.callId !== current.callId || initial.chatId !== current.chatId ||
+            !(current.isReceivingCall || current.isCalling)) {
+            stopTracks(nextStream);
+            throw new DOMException('Call ended', 'AbortError');
+        }
+        current.setLocalStream(nextStream);
         return nextStream;
     }, [getMedia]);
 
@@ -123,23 +146,31 @@ const useWebRTC = () => {
             });
         };
 
+        const lost = () => {
+            if (peerConnections.get(userId) !== pc) return;
+            closeConnection(userId);
+            if (!isGroup) {
+                getSocket()?.emit('endCall', { callId: useCallStore.getState().callId, recipientId: userId });
+                resetCall();
+                toast.error('Connection lost. Try calling again.');
+            }
+        };
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === 'connected') {
-                useCallStore.getState().upsertRemoteParticipant({
-                    userId,
-                    isConnected: true,
-                });
-                useCallStore.getState().callConnected();
-            }
-
-            if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
-                const mode = useCallStore.getState().callMode;
-                closeConnection(userId);
-
-                if (mode === 'direct') {
-                    resetCall();
+                clearTimeout(graceTimers.get(pc));
+                const state = useCallStore.getState();
+                state.upsertRemoteParticipant({ userId, isConnected: true, reconnecting: false });
+                state.callConnected();
+                const peer = isGroup ? { chatId } : { callId: state.callId, recipientId: userId };
+                for (const track of stream.getTracks()) {
+                    getSocket()?.emit('toggleMedia', { ...peer, type: track.kind, enabled: track.enabled });
                 }
-            }
+            } else if (pc.connectionState === 'disconnected') {
+                // Brief Wi-Fi changes can heal without tearing down the peer or mic.
+                useCallStore.getState().upsertRemoteParticipant({ userId, reconnecting: true });
+                clearTimeout(graceTimers.get(pc));
+                graceTimers.set(pc, setTimeout(lost, 10000));
+            } else if (['failed', 'closed'].includes(pc.connectionState)) lost();
         };
 
         peerConnections.set(userId, pc);
@@ -155,6 +186,7 @@ const useWebRTC = () => {
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
+        if (peerConnections.get(userId) !== pc) return;
         getSocket()?.emit('groupCallOffer', {
             chatId,
             targetUserId: userId,
@@ -172,16 +204,16 @@ const useWebRTC = () => {
             if (!pc) return;
 
             try {
-                await pc.setRemoteDescription(new RTCSessionDescription(answer));
-                const pending = earlyCandidates.get(pc) || [];
-                earlyCandidates.delete(pc);
-                await Promise.allSettled(pending.map(candidate => pc.addIceCandidate(candidate)));
+                await applyRemoteDescription(pc, answer);
+                if (peerConnections.get(userId) !== pc) return;
                 useCallStore.getState().upsertRemoteParticipant({
                     userId,
                     ...(useCallStore.getState().remoteParticipants[userId] || useCallStore.getState().callerInfo || {}),
                 });
             } catch (error) {
-                console.error('Failed to apply call answer:', error);
+                if (peerConnections.get(userId) !== pc) return;
+                toast.error('Could not connect the call.');
+                socket.emit('endCall', { callId: useCallStore.getState().callId, recipientId: userId });
                 resetCall();
             }
         };
@@ -192,13 +224,7 @@ const useWebRTC = () => {
             if (!pc || !candidate) return;
 
             try {
-                if (!pc.remoteDescription) {
-                    const pending = earlyCandidates.get(pc) || [];
-                    if (pending.length < 80) pending.push(new RTCIceCandidate(candidate));
-                    earlyCandidates.set(pc, pending);
-                    return;
-                }
-                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                await addCandidate(pc, candidate);
             } catch (error) {
                 console.error('ICE candidate error:', error);
             }
@@ -217,6 +243,7 @@ const useWebRTC = () => {
                 isCalling: false,
                 isReceivingCall: false,
                 isInCall: true,
+                callStartedAt: Date.now(),
             });
             useCallStore.getState().syncRemoteParticipants(remoteParticipants);
         };
@@ -239,10 +266,11 @@ const useWebRTC = () => {
             try {
                 useCallStore.getState().upsertRemoteParticipant(buildParticipant(senderId, senderInfo));
                 const pc = createPeerConnection(senderId, { isGroup: true, chatId });
-                await pc.setRemoteDescription(new RTCSessionDescription(offer));
+                await applyRemoteDescription(pc, offer);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
 
+                if (peerConnections.get(senderId) !== pc) return;
                 getSocket()?.emit('groupCallAnswer', {
                     chatId,
                     targetUserId: senderId,
@@ -259,7 +287,7 @@ const useWebRTC = () => {
 
             try {
                 useCallStore.getState().upsertRemoteParticipant(buildParticipant(senderId, senderInfo));
-                await pc.setRemoteDescription(new RTCSessionDescription(answer));
+                await applyRemoteDescription(pc, answer);
             } catch (error) {
                 console.error('Failed to apply group call answer:', error);
             }
@@ -270,7 +298,7 @@ const useWebRTC = () => {
             if (!pc || !candidate) return;
 
             try {
-                await pc.addIceCandidate(new RTCIceCandidate(candidate));
+                await addCandidate(pc, candidate);
             } catch (error) {
                 console.error('Group ICE candidate error:', error);
             }
@@ -286,43 +314,59 @@ const useWebRTC = () => {
         };
 
         const handleCallRejected = () => {
+            if (useCallStore.getState().isCalling) toast('Call declined');
             resetCall();
         };
 
         const handleCallEnded = () => {
+            if (useCallStore.getState().isCalling) toast('Call ended');
             resetCall();
         };
 
         const forCurrentCall = handler => payload => {
             if (payload.callId && payload.callId === useCallStore.getState().callId) handler(payload);
         };
-        socket.on('disconnect', resetCall);
+        const forCurrentGroup = handler => payload => {
+            const current = useCallStore.getState();
+            if (current.callMode === 'group' && current.chatId === payload.chatId) handler(payload);
+        };
+        socket.on('disconnect', () => {
+            if (useCallStore.getState().isInCall) toast('Disconnected. Start a new call when you’re back online.');
+            resetCall();
+        });
         socket.on('callError', resetCall);
         socket.on('callAnswered', forCurrentCall(handleCallAnswered));
         socket.on('callRejected', forCurrentCall(handleCallRejected));
         socket.on('iceCandidate', forCurrentCall(handleIceCandidate));
         socket.on('callEnded', forCurrentCall(handleCallEnded));
-        socket.on('groupCallJoined', handleGroupCallJoined);
-        socket.on('groupParticipantJoined', handleGroupParticipantJoined);
-        socket.on('groupCallOffer', handleGroupCallOffer);
-        socket.on('groupCallAnswer', handleGroupCallAnswer);
-        socket.on('groupCallIceCandidate', handleGroupCallIceCandidate);
-        socket.on('groupParticipantLeft', handleGroupParticipantLeft);
-        socket.on('groupCallEnded', handleGroupCallEnded);
+        socket.on('groupCallJoined', forCurrentGroup(handleGroupCallJoined));
+        socket.on('groupParticipantJoined', forCurrentGroup(handleGroupParticipantJoined));
+        socket.on('groupCallOffer', forCurrentGroup(handleGroupCallOffer));
+        socket.on('groupCallAnswer', forCurrentGroup(handleGroupCallAnswer));
+        socket.on('groupCallIceCandidate', forCurrentGroup(handleGroupCallIceCandidate));
+        socket.on('groupParticipantLeft', forCurrentGroup(handleGroupParticipantLeft));
+        socket.on('groupCallEnded', forCurrentGroup(handleGroupCallEnded));
 
         boundSocket = socket;
     }, [createGroupOffer, createPeerConnection, user?._id]);
 
     useEffect(() => {
-        bindSocketListeners();
-    }, [bindSocketListeners]);
+        if (online) bindSocketListeners();
+    }, [online, bindSocketListeners]);
 
     useEffect(() => {
         setFacingMode(facingModeState);
     }, []);
 
-    const startCall = useCallback(async (target, requestedType = 'video', targetInfo = null) => {
-        if (!getSocket()?.connected) return toast.error('Reconnect before starting a call');
+    const startCall = useCallback(async (target, requestedType = 'video', targetInfo = null, prepared = null) => {
+        const current = useCallStore.getState();
+        if (!getSocket()?.connected || current.isInCall || current.isCalling || current.isReceivingCall) {
+            stopTracks(prepared);
+            return toast.error('Call unavailable');
+        }
+        const adopt = () => {
+            if (prepared) useCallStore.setState({ localStream: prepared, isAudioMuted: !prepared.getAudioTracks()[0]?.enabled });
+        };
         bindSocketListeners();
         try {
             stopScreenShareStream();
@@ -334,8 +378,8 @@ const useWebRTC = () => {
                     callType: requestedType,
                 });
 
+                adopt();
                 await ensureLocalStream(requestedType);
-                useCallStore.getState().callConnected();
                 getSocket()?.emit('startGroupCall', {
                     chatId: target.chatId,
                     callType: requestedType,
@@ -349,11 +393,13 @@ const useWebRTC = () => {
                 callType: requestedType,
             });
 
+            adopt();
             const stream = await ensureLocalStream(requestedType);
             const pc = createPeerConnection(target);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
 
+            if (peerConnections.get(target) !== pc) return;
             getSocket()?.emit('callUser', {
                 callId: useCallStore.getState().callId,
                 recipientId: target,
@@ -364,7 +410,8 @@ const useWebRTC = () => {
             useCallStore.getState().upsertRemoteParticipant(buildParticipant(target, targetInfo || {}));
             useCallStore.getState().setLocalStream(stream);
         } catch (error) {
-            console.error('Failed to start call:', error);
+            if (error.name === 'AbortError') return;
+            toast.error('Could not start the call. Check your connection and devices.');
             resetCall();
         }
     }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
@@ -372,6 +419,9 @@ const useWebRTC = () => {
     const answerCall = useCallback(async () => {
         const state = useCallStore.getState();
 
+        if (!state.isReceivingCall || state.answering) return;
+        bindSocketListeners();
+        useCallStore.setState({ answering: true });
         try {
             if (state.callMode === 'group') {
                 await ensureLocalStream(state.callType);
@@ -382,11 +432,12 @@ const useWebRTC = () => {
 
             const stream = await ensureLocalStream(state.callType);
             const pc = createPeerConnection(state.callerId);
-            await pc.setRemoteDescription(new RTCSessionDescription(state.offer || callState.offer));
+            await applyRemoteDescription(pc, state.offer);
 
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
 
+            if (peerConnections.get(state.callerId) !== pc) return;
             getSocket()?.emit('answerCall', {
                 callId: state.callId,
                 callerId: state.callerId,
@@ -394,19 +445,23 @@ const useWebRTC = () => {
             });
 
             useCallStore.getState().upsertRemoteParticipant(buildParticipant(state.callerId, state.callerInfo));
-            useCallStore.getState().setLocalStream(stream);
-            useCallStore.getState().callConnected();
+            useCallStore.setState({ localStream: stream, isReceivingCall: false, isCalling: true, answering: false });
+            if (pc.connectionState === 'connected') useCallStore.getState().callConnected();
         } catch (error) {
-            console.error('Failed to answer call:', error);
-            resetCall();
+            const now = useCallStore.getState();
+            if (!now.isReceivingCall || now.callId !== state.callId || now.chatId !== state.chatId) return;
+            if (state.callMode === 'direct') closeConnection(state.callerId);
+            stopTracks(useCallStore.getState().localStream);
+            useCallStore.setState({ answering: false, localStream: null });
+            toast.error('Check device permissions, then try accepting again.');
         }
-    }, [callState.offer, createPeerConnection, ensureLocalStream]);
+    }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
 
     const rejectCall = useCallback(() => {
         const state = useCallStore.getState();
 
         if (state.callMode === 'group') {
-            useCallStore.getState().clearIncomingCall();
+            resetCall();
             return;
         }
 
@@ -507,7 +562,8 @@ const useWebRTC = () => {
             const newVideoTrack = nextStream.getVideoTracks()[0];
             const currentAudioTrack = currentStream.getAudioTracks()[0];
 
-            if (!newVideoTrack) {
+            if (newVideoTrack) newVideoTrack.enabled = !state.isVideoOff;
+            if (!newVideoTrack || useCallStore.getState().localStream !== currentStream) {
                 stopTracks(nextStream);
                 return;
             }
@@ -546,7 +602,8 @@ const useWebRTC = () => {
             const cameraTrack = cameraStream.getVideoTracks()[0];
             const currentAudioTrack = state.localStream?.getAudioTracks?.()[0];
 
-            if (!cameraTrack) {
+            if (cameraTrack) cameraTrack.enabled = !state.isVideoOff;
+            if (!cameraTrack || useCallStore.getState().localStream !== state.localStream) {
                 stopTracks(cameraStream);
                 return;
             }
@@ -597,7 +654,7 @@ const useWebRTC = () => {
             const screenTrack = displayStream.getVideoTracks()[0];
             const currentAudioTrack = state.localStream.getAudioTracks()[0];
 
-            if (!screenTrack) {
+            if (!screenTrack || useCallStore.getState().localStream !== state.localStream) {
                 stopTracks(displayStream);
                 return;
             }

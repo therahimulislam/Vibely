@@ -15,7 +15,7 @@
     "test:client": "node --test client/test/chat.test.mjs",
     "test:server": "node --test server/test/phase0.test.js",
     "test": "npm run test:client && npm run test:server",
-    "demo:client": "VITE_GOOGLE_CLIENT_ID='' VITE_API_URL=http://127.0.0.1:5179/api VITE_SOCKET_URL=http://127.0.0.1:5179 npm --prefix client run dev -- --host 127.0.0.1 --port 5180 --strictPort",
+    "demo:client": "VITE_LOCAL_CALLS=1 VITE_GOOGLE_CLIENT_ID='' VITE_API_URL=http://127.0.0.1:5179/api VITE_SOCKET_URL=http://127.0.0.1:5179 npm --prefix client run dev -- --host 127.0.0.1 --port 5180 --strictPort",
     "demo": "concurrently --kill-others \"node server/test/fixture.js\" \"npm run demo:client\"",
     "test:browser": "playwright test"
   },

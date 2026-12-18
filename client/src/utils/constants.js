@@ -1,5 +1,5 @@
 export const STUN_SERVERS = {
-    iceServers: [
+    iceServers: import.meta.env.VITE_LOCAL_CALLS === '1' ? [] : [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun2.l.google.com:19302' },

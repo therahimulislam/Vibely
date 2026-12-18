@@ -38,6 +38,10 @@ const scheduledMessageSchema = new mongoose.Schema(
             type: String,
             default: '',
         },
+        voice: {
+            duration: Number,
+            peaks: { type: [Number], default: undefined },
+        },
         fileSize: {
             type: Number,
             default: 0,

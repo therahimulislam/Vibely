@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Mic, MicOff, Minimize2, MonitorUp,
     PhoneOff, RefreshCcw, Users, Video,
-    VideoOff, Volume2, X,
+    VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC from '../../hooks/useWebRTC';
@@ -213,7 +213,7 @@ function RemoteVideoEl({ participant }) {
     return <video ref={vRef} autoPlay playsInline muted className="w-full h-full object-cover" />;
 }
 
-function RemoteAudioEl({ participant }) {
+function RemoteAudioEl({ participant, silenced }) {
     const audioRef = useRef(null);
 
     useEffect(() => {
@@ -230,7 +230,7 @@ function RemoteAudioEl({ participant }) {
 
     if (!participant?.stream) return null;
 
-    return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
+    return <audio ref={audioRef} muted={silenced} autoPlay playsInline className="hidden" />;
 }
 
 /* ─── Main tile (full-screen) ─────────────────────── */
@@ -241,7 +241,7 @@ function MainTile({ participant, localVideoRef, isSwapped, isVideoCall, isVideoO
             remoteRef.current.srcObject = participant.stream;
             remoteRef.current.play().catch(() => { });
         }
-    }, [participant?.stream]);
+    }, [participant?.stream, participant?.isVideoOff, isSwapped]);
 
     const showRemote = !isSwapped && isVideoCall && participant?.stream && !participant?.isVideoOff;
     const showLocal = isSwapped && isVideoCall && !isVideoOff;
@@ -315,6 +315,7 @@ function CtrlBtn({ icon, label, active, activeRed = false, activeGreen = false, 
         <div className="flex flex-col items-center gap-1.5">
             <button
                 onClick={onClick}
+                aria-label={label}
                 disabled={disabled}
                 className={`${big ? 'w-16 h-16 sm:w-[68px] sm:h-[68px]' : 'w-12 h-12 sm:w-[52px] sm:h-[52px]'} rounded-full flex items-center justify-center transition-transform duration-150 active:scale-90 disabled:opacity-40`}
                 style={bg}
@@ -327,7 +328,20 @@ function CtrlBtn({ icon, label, active, activeRed = false, activeGreen = false, 
 }
 
 /* ─── Main VideoCall ───────────────────────────────── */
+// Keep remote audio elements mounted while the call changes layout.
 export default function VideoCall() {
+    const { isInCall, isCalling, remoteParticipants } = useCallStore();
+    const [silenced, setSilenced] = useState(false);
+    useEffect(() => { if (!isInCall && !isCalling) setSilenced(false); }, [isInCall, isCalling]);
+    if (!isInCall && !isCalling) return null;
+    return <>
+        {Object.values(remoteParticipants).map(p =>
+            <RemoteAudioEl key={p.userId} participant={p} silenced={silenced} />)}
+        <CallView silenced={silenced} toggleSound={() => setSilenced(v => !v)} />
+    </>;
+}
+
+function CallView({ silenced, toggleSound }) {
     const {
         isInCall, isCalling, localStream, remoteParticipants,
         isAudioMuted, isVideoOff, isScreenSharing,
@@ -350,9 +364,9 @@ export default function VideoCall() {
     const avatar = callMode === 'group' ? chatAvatar : callerInfo?.avatar;
     const isVideoCall = callType === 'video';
     const isConnected = isInCall;
-    const statusLabel = isConnected
+    const statusLabel = participantList.some(p => p.reconnecting) ? 'Reconnecting…' : isConnected
         ? (callMode === 'group' ? `${participantList.length + 1} in call • ${fmt(durationSeconds)}` : fmt(durationSeconds))
-        : (participantList.length ? 'Connecting...' : 'Ringing...');
+        : (primaryParticipant?.stream ? 'Connecting…' : 'Calling…');
 
     // Bind local video for non-swapped case
     useEffect(() => {
@@ -360,7 +374,7 @@ export default function VideoCall() {
             localVideoRef.current.srcObject = localStream;
             localVideoRef.current.play().catch(() => { });
         }
-    }, [localStream, isSwapped]);
+    }, [localStream, isSwapped, isMinimized, isVideoOff, participantList.length]);
 
     // Duration timer
     useEffect(() => {
@@ -383,42 +397,17 @@ export default function VideoCall() {
 
     if (!isInCall && !isCalling) return null;
 
-    // ── Minimized pill ──────────────────────────────
     if (isMinimized) {
-        return (
-            <button
-                onClick={() => setMinimized(false)}
-                className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:w-auto z-50 flex items-center gap-3 px-4 py-3 rounded-2xl"
-                style={{
-                    background: 'rgba(14,17,32,0.92)',
-                    backdropFilter: 'blur(20px)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-                }}
-            >
-                <div className="relative flex-shrink-0">
-                    <div className="w-10 h-10 rounded-xl overflow-hidden ring-1 ring-white/10">
-                        {avatar
-                            ? <img src={avatar} alt={title} className="w-full h-full object-cover" />
-                            : <AvatarFallback name={title} className="text-base" variant={callMode === 'group' ? 'group' : 'person'} icon={callMode === 'group' ? <Users className="w-4 h-4" /> : null} />}
-                    </div>
-                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#0e1120]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-white truncate">{title}</p>
-                    <p className="text-xs text-white/50">
-                        {isConnected ? `${isVideoCall ? '📹' : '📞'} ${fmt(durationSeconds)}` : statusLabel}
-                    </p>
-                </div>
-                <button
-                    className="w-8 h-8 rounded-full bg-red-500 flex items-center justify-center flex-shrink-0 active:scale-90"
-                    style={{ boxShadow: '0 4px 14px rgba(239,68,68,0.55)' }}
-                    onClick={(e) => { e.stopPropagation(); endCall(); }}
-                >
-                    <PhoneOff className="w-4 h-4 text-white" />
-                </button>
+        return <div className="mini-call spring-in">
+            <button onClick={() => setMinimized(false)} aria-label="Restore call">
+                <span className="truncate">{title}</span>
+                <small>{statusLabel}</small>
             </button>
-        );
+            <button aria-label={isAudioMuted ? 'Unmute' : 'Mute'} onClick={toggleAudio}>
+                {isAudioMuted ? <MicOff size={18} /> : <Mic size={18} />}
+            </button>
+            <button aria-label="End call" onClick={endCall}><PhoneOff size={17} /></button>
+        </div>;
     }
 
     // ── Full-screen ─────────────────────────────────
@@ -426,15 +415,9 @@ export default function VideoCall() {
         <div
             ref={containerRef}
             className="fixed inset-0 z-50 flex flex-col select-none animate-fade-in overflow-hidden"
-            style={{ background: 'linear-gradient(180deg, #050810 0%, #0a0d1c 50%, #060912 100%)' }}
-            onClick={resetHide}
+            style={{ background: 'linear-gradient(180deg, #113832 0%, #0a2320 50%, #071c1a 100%)' }}
+            onClick={resetHide} onFocus={resetHide} onMouseMove={resetHide}
         >
-            <div className="hidden">
-                {participantList.map((participant) => (
-                    <RemoteAudioEl key={`remote-audio-${participant.userId}`} participant={participant} />
-                ))}
-            </div>
-
             {/* Aurora atmosphere */}
             <div className="absolute inset-0 pointer-events-none overflow-hidden">
                 <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full blur-[130px] opacity-20"
@@ -498,7 +481,7 @@ export default function VideoCall() {
             )}
 
             {/* ── Draggable PiP (1-on-1 only) ── */}
-            {participantList.length === 1 && (isVideoCall || primaryParticipant) && (
+            {participantList.length === 1 && isVideoCall && (
                 <DraggablePiP
                     localVideoRef={isSwapped ? undefined : localVideoRef}
                     remoteParticipant={primaryParticipant}
@@ -532,13 +515,13 @@ export default function VideoCall() {
                     </div>
                     <div className="flex items-center gap-2">
                         {callMode === 'group' && (
-                            <button onClick={() => setShowParticipants(v => !v)}
+                            <button aria-label="Call participants" onClick={() => setShowParticipants(!showParticipants)}
                                 className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
                                 style={{ background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(12px)' }}>
                                 <Users className="w-4 h-4 text-white/75" />
                             </button>
                         )}
-                        <button onClick={() => setMinimized(true)}
+                        <button aria-label="Minimize call" onClick={() => setMinimized(true)}
                             className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
                             style={{ background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(12px)' }}>
                             <Minimize2 className="w-4 h-4 text-white/75" />
@@ -577,9 +560,9 @@ export default function VideoCall() {
                         <p className="text-white/30 text-[11px] mb-1">Tap the small box to swap views</p>
                     )}
 
-                    <div className="flex items-center justify-center gap-4 sm:gap-5 px-5 py-4 rounded-[36px]"
+                    <div className="call-dock flex items-center justify-center gap-2 sm:gap-5 px-3 sm:px-5 py-4 rounded-[36px]"
                         style={{
-                            background: 'rgba(12,15,28,0.78)',
+                            background: 'rgba(8,32,28,0.88)',
                             backdropFilter: 'blur(28px)',
                             border: '1px solid rgba(255,255,255,0.1)',
                             boxShadow: '0 -4px 40px rgba(0,0,0,0.5), 0 8px 32px rgba(0,0,0,0.4)',
@@ -587,7 +570,7 @@ export default function VideoCall() {
 
                         <CtrlBtn
                             icon={isAudioMuted ? <MicOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Mic className="w-5 h-5 sm:w-6 sm:h-6" />}
-                            label={isAudioMuted ? 'Muted' : 'Mute'}
+                            label={isAudioMuted ? 'Unmute' : 'Mute'}
                             active={isAudioMuted} activeRed
                             onClick={toggleAudio}
                         />
@@ -595,7 +578,8 @@ export default function VideoCall() {
                         {isVideoCall && (
                             <CtrlBtn
                                 icon={isVideoOff ? <VideoOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Video className="w-5 h-5 sm:w-6 sm:h-6" />}
-                                label={isVideoOff ? 'Cam off' : 'Camera'}
+                                label={isVideoOff ? 'Cam on' : 'Cam off'}
+                                disabled={isScreenSharing}
                                 active={isVideoOff} activeRed
                                 onClick={toggleVideo}
                             />
@@ -603,17 +587,17 @@ export default function VideoCall() {
 
                         {!isVideoCall && (
                             <CtrlBtn
-                                icon={<Volume2 className="w-5 h-5 sm:w-6 sm:h-6" />}
-                                label="Speaker"
-                                active={false}
-                                onClick={() => { }}
+                                icon={silenced ? <VolumeX size={21} /> : <Volume2 size={21} />}
+                                label={silenced ? 'Listen' : 'Silence'}
+                                active={silenced}
+                                onClick={toggleSound}
                             />
                         )}
 
                         {/* END CALL — always center, big */}
                         <div className="flex flex-col items-center gap-1.5">
                             <button
-                                onClick={endCall}
+                                aria-label="End call" onClick={endCall}
                                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center active:scale-90 transition-transform"
                                 style={{
                                     background: 'linear-gradient(135deg, #ef4444, #dc2626)',
@@ -629,6 +613,7 @@ export default function VideoCall() {
                             <CtrlBtn
                                 icon={<MonitorUp className="w-5 h-5 sm:w-6 sm:h-6" />}
                                 label={isScreenSharing ? 'Stop' : 'Share'}
+                                disabled={isVideoOff && !isScreenSharing}
                                 active={isScreenSharing} activeGreen
                                 onClick={toggleScreenShare}
                             />
@@ -660,7 +645,7 @@ function ParticipantRow({ name, avatar, isMuted, isVideoOff, isVideoCall }) {
             </div>
             <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-white/40">{isMuted ? 'Muted' : 'Speaking'}</p>
+                <p className="text-xs text-white/40">{isMuted ? 'Muted' : 'Mic on'}</p>
             </div>
             <div className="flex gap-1.5">
                 {isMuted ? <MicOff className="w-3.5 h-3.5 text-red-400" /> : <Mic className="w-3.5 h-3.5 text-emerald-400" />}
@@ -677,7 +662,7 @@ function RemoteMultiTile({ participant, isVideoCall }) {
             vRef.current.srcObject = participant.stream;
             vRef.current.play().catch(() => { });
         }
-    }, [participant?.stream]);
+    }, [participant?.stream, participant?.isVideoOff]);
 
     const show = isVideoCall && participant?.stream && !participant?.isVideoOff;
     return (

@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react';
+import { Mic, MicOff, Phone, Video } from 'lucide-react';
+import Modal from '../ui/Modal';
+import AvatarFallback from '../ui/AvatarFallback';
+import useWebRTC from '../../hooks/useWebRTC';
+import { monitorInput } from '../../utils/audio';
+import useOutbox from '../../store/useOutbox';
+import { getSocket } from '../../hooks/useSocket';
+
+const stop = stream => stream?.getTracks().forEach(track => track.stop());
+
+export default function CallSetup({ type, target, name, person, onClose }) {
+    const { startCall } = useWebRTC();
+    const [mode, setMode] = useState(type);
+    const [devices, setDevices] = useState([]);
+    const [mic, setMic] = useState('');
+    const [camera, setCamera] = useState('');
+    const [muted, setMuted] = useState(false);
+    const [attempt, setAttempt] = useState(0);
+    const [status, setStatus] = useState('waiting');
+    const [error, setError] = useState('');
+    const online = useOutbox(state => state.connected);
+    const preview = useRef(null);
+    const local = useRef(null);
+    const meter = useRef(null);
+    const video = mode === 'video';
+
+    useEffect(() => {
+        let closed = false, stopMeter;
+        const refresh = () => navigator.mediaDevices?.enumerateDevices?.().then(list => {
+            if (!closed) setDevices(list);
+        }).catch(() => {});
+        setStatus('waiting');
+        setError('');
+        const setup = async () => {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: { echoCancellation: true, noiseSuppression: true, deviceId: mic ? { exact: mic } : undefined },
+                    video: video ? { deviceId: camera ? { exact: camera } : undefined, facingMode: 'user' } : false,
+                });
+                if (closed) return stop(stream);
+                local.current = stream;
+                if (preview.current) preview.current.srcObject = stream;
+                refresh();
+                stopMeter = monitorInput(stream, level => {
+                    if (meter.current) meter.current.style.transform = 'scaleX(' + level / 100 + ')';
+                });
+                stream.getTracks().forEach(track => {
+                    track.onended = () => {
+                        if (!closed && local.current === stream) {
+                            setStatus('error');
+                            setError('Device disconnected. Select a different device.');
+                            stop(stream);
+                        }
+                    };
+                });
+                setStatus('ready');
+            } catch (err) {
+                if (closed) return;
+                setStatus('error');
+                setError(err.name === 'NotAllowedError'
+                    ? 'Allow access in your browser settings, then try again.'
+                    : video ? 'Check your camera and microphone, or switch to audio.' : 'Check your microphone and try again.');
+            }
+        };
+        navigator.mediaDevices?.addEventListener?.('devicechange', refresh);
+        const timer = setTimeout(setup, 0);
+        return () => {
+            closed = true;
+            clearTimeout(timer);
+            stopMeter?.();
+            navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
+            stop(local.current);
+            local.current = null;
+        };
+    }, [video, mic, camera, attempt]);
+
+    const place = () => {
+        if (!getSocket()?.connected || !local.current) return;
+        const stream = local.current;
+        stream.getAudioTracks().forEach(track => { track.enabled = !muted; });
+        stream.getTracks().forEach(track => { track.onended = null; });
+        // Transfer ownership. Only the active call may release these tracks now.
+        local.current = null;
+        startCall(target, mode, person, stream);
+        onClose();
+    };
+    const selector = (kind, label, value, change) => {
+        const inputs = devices.filter(device => device.kind === kind && device.deviceId);
+        if (!inputs.length) return null;
+        return <label>{label}
+            <select value={value} onChange={e => change(e.target.value)}>
+                <option value="">Default {label.toLowerCase()}</option>
+                {inputs.map((device, i) => <option key={device.deviceId} value={device.deviceId}>
+                    {device.label || label + ' ' + (i + 1)}
+                </option>)}
+            </select>
+        </label>;
+    };
+    return <Modal isOpen title="Before you call" onClose={onClose}>
+        <div className="call-setup">
+            <div className="call-preview">
+                <div className="w-16 h-16 rounded-full overflow-hidden"><AvatarFallback name={name} /></div>
+                {video && <video autoPlay playsInline muted ref={preview} aria-label="Camera preview" />}
+                <div className="preview-label"><strong className="truncate">{name}</strong>
+                    <button aria-label={muted ? 'Unmute before calling' : 'Mute before calling'} aria-pressed={muted}
+                        disabled={status !== 'ready'} onClick={() => setMuted(!muted)}>
+                        {muted ? <MicOff size={18} /> : <Mic size={18} />}
+                    </button>
+                </div>
+            </div>
+            <div className="flex items-center gap-3 text-xs muted" role="status">
+                {!online ? 'Reconnect to call' : error || (status === 'waiting' ? 'Waiting for device access…' :
+                    muted ? 'You’ll join muted' : 'Microphone level')}
+                {status === 'ready' && !muted && <div className="mic-meter"><i ref={meter} /></div>}
+                {error && <button className="font-semibold" onClick={() => setAttempt(v => v + 1)}>Retry</button>}
+            </div>
+            {selector('audioinput', 'Microphone', mic, setMic)}
+            {video && selector('videoinput', 'Camera', camera, setCamera)}
+            <div className="flex gap-2 justify-between items-center">
+                <button className="filters-action" onClick={() => setMode(video ? 'audio' : 'video')}>
+                    {video ? 'Audio only' : 'Use video'}
+                </button>
+                <button className="round-action" disabled={!online || status !== 'ready'} onClick={place}>
+                    {video ? <Video size={17} /> : <Phone size={17} />} Start {mode} call
+                </button>
+            </div>
+        </div>
+    </Modal>;
+}

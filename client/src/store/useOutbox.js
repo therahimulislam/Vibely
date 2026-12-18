@@ -1,9 +1,9 @@
+import { seal, readSealed } from '../utils/tabStorage';
 import { create } from 'zustand';
 import useChatStore from './useChatStore';
 import useAuthStore from './useAuthStore';
 
 const storageKey = 'vibely:pending:v1';
-const encoder = new TextEncoder();
 let transport;
 let connection = 0;
 let revision = 0;
@@ -11,23 +11,12 @@ let restoring = false;
 
 // A reload can recover this tab's queue only with the original login.
 // This does not protect against scripts running as the signed-in user.
-async function sessionKey(owner) {
-    const token = localStorage.getItem('refreshToken');
-    if (!owner || !token) throw new Error('Signed out');
-    const seed = await crypto.subtle.importKey('raw', encoder.encode(token), 'HKDF', false, ['deriveKey']);
-    return crypto.subtle.deriveKey({
-        name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(owner), info: encoder.encode(storageKey),
-    }, seed, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-}
-
 async function save(items) {
     const version = ++revision;
     try {
         if (!items.length) return sessionStorage.removeItem(storageKey);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const key = await sessionKey(useAuthStore.getState().user?._id);
-        const payload = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(items)));
-        if (version === revision) sessionStorage.setItem(storageKey, JSON.stringify([...iv, ...new Uint8Array(payload)]));
+        const data = await seal(useAuthStore.getState().user?._id, storageKey, items);
+        if (version === revision) sessionStorage.setItem(storageKey, data);
     } catch {
         if (version === revision) useOutbox.setState({ memoryOnly: true });
     }
@@ -38,14 +27,9 @@ async function restore(owner) {
     restoring = true;
     let recovered = [];
     try {
-        const bytes = new Uint8Array(JSON.parse(sessionStorage.getItem(storageKey) || '[]'));
-        if (bytes.length) {
-            const payload = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) },
-                await sessionKey(owner), bytes.slice(12));
-            recovered = JSON.parse(new TextDecoder().decode(payload)).map(item => ({
-                ...item, state: item.state === 'failed' || Date.now() - item.time > 86400000 ? 'failed' : 'queued',
-            }));
-        }
+        recovered = (await readSealed(owner, storageKey)).map(item => ({
+            ...item, state: item.state === 'failed' || Date.now() - item.time > 86400000 ? 'failed' : 'queued',
+        }));
     } catch { /* Ignore malformed or previous-session ciphertext. */ }
     if (version !== revision) return;
     restoring = false;

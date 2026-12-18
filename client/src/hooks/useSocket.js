@@ -145,6 +145,7 @@ const bindSocketListeners = () => {
     };
     renewTimer = setInterval(renew, 12 * 60 * 1000);
     socket.on('connect', async () => {
+        useAuthStore.getState().retryDrafts();
         useOutbox.getState().connect(socket);
         if (connectedBefore) {
             const chatId = useChatStore.getState().activeChat?._id;
@@ -246,8 +247,10 @@ const bindSocketListeners = () => {
         useCallStore.getState().receiveCall(payload);
     });
 
-    socketInstance.on('mediaToggled', ({ userId, type, enabled }) => {
-        useCallStore.getState().setParticipantMediaState(userId, type, enabled);
+    socketInstance.on('mediaToggled', ({ callId, chatId, userId, type, enabled }) => {
+        const call = useCallStore.getState();
+        if (call.callMode === 'group' ? chatId !== call.chatId : !callId || callId !== call.callId) return;
+        call.setParticipantMediaState(userId, type, enabled);
     });
 
     socketInstance.on('callError', ({ error }) => {

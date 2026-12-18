@@ -2,7 +2,7 @@
 // Main application with routing, auth initialization, and theme management
 
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { Toaster } from 'react-hot-toast';
 import useAuthStore from './store/useAuthStore';
@@ -56,6 +56,7 @@ const AuthProvider = ({ children }) => (
 // Protected route wrapper
 const ProtectedRoute = ({ children }) => {
     const { isAuthenticated, isLoading } = useAuthStore();
+    const { code } = useParams();
     if (isLoading) {
         return (
             <div className="h-screen flex items-center justify-center">
@@ -65,7 +66,7 @@ const ProtectedRoute = ({ children }) => {
             </div>
         );
     }
-    return isAuthenticated ? children : <Navigate to="/login" replace />;
+    return isAuthenticated ? children : <Navigate to="/login" state={code ? { invite: code } : null} replace />;
 };
 
 // Auth route wrapper (redirects if already logged in)

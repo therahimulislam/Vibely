@@ -15,6 +15,7 @@ router.delete('/scheduled/:id', messageController.deleteScheduledMessage);
 router.patch('/scheduled/:id', messageController.updateScheduledMessage);
 router.get('/pins/:chatId', messageController.getPinnedMessages);
 router.get('/:id/info', messageController.getMessageInfo);
+router.get('/:chatId/context/:id', messageController.messageContext);
 router.get('/:chatId/search', messageController.searchMessages);
 router.get('/:chatId', messageController.getMessages);
 router.post('/poll', messageController.createPoll);

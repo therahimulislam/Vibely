@@ -222,5 +222,5 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 .auth-form form label + div.relative { margin-top: 7px; }
 @media (max-width: 767px) {
   .thread-history .msg-action-pill { display: none; }
-  .thread-history :focus-within > div > .msg-action-pill { display: flex; max-width: 78vw; overflow-x: auto; }
+  .thread-history :focus-within > div > .msg-action-pill:focus-within { display: flex; max-width: 78vw; overflow-x: auto; }
 }
