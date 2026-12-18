@@ -91,7 +91,6 @@
 .thread-call strong::first-letter { text-transform: uppercase; }
 .thread-call time { align-self: end; white-space: nowrap; font-size: 11px; color: var(--muted); }
 .older-calls { display: block; margin: 8px auto; color: var(--green); font-size: 13px; padding: 8px 16px; }
-.schedule-date { background: var(--soft); color: var(--green); padding: 16px; border-radius: 18px; gap: 14px; }
 .schedule-presets, .schedule-fields { display: flex; gap: 8px; }
 .schedule-fields label, .schedule-presets button { flex: 1; }
 .schedule-fields label:first-child { flex: 1.25; }
@@ -110,18 +109,57 @@
   background: var(--pane); border: 1px solid var(--line); border-radius: 22px; padding: 12px;
   box-shadow: 0 8px 36px #0e37231a; color: var(--ink);
 }
+/* The floating tray stays within the composer on both split and phone layouts. */
 .share-menu {
-  position: absolute; bottom: calc(100% + 16px); left: -41px; width: min(278px, 100vw - 38px);
-  z-index: 9; display: grid; gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr));
-  max-height: calc(100dvh - 100px); overflow: auto;
+  position: absolute; bottom: calc(100% + 17px); left: -42px; width: min(336px, 100vw - 38px);
+  z-index: 9; max-height: calc(100dvh - 105px); overflow: auto; overscroll-behavior: contain;
+  padding: 11px 12px 14px; border-radius: 26px; transform-origin: 20% bottom;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--soft) 40%, var(--pane)), var(--pane) 55%);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 14px 48px #00171133, 0 2px 8px #0017110d;
 }
-.share-menu button { display: grid; justify-items: center; padding: 11px 4px; font-size: 13px; font-weight: 650; gap: 6px; border-radius: 15px; }
-.share-menu button svg { color: var(--green); background: var(--soft); width: 44px; height: 44px; padding: 11px; border-radius: 16px; }
-.share-menu button:nth-child(2) svg { background: #e5ebff; color: #365790; }
-.share-menu button:nth-child(3) svg { background: #f3e6ff; color: #754791; }
-.share-menu button:nth-child(4) svg { background: #ffebcd; color: #97511e; }
-.share-menu button:nth-child(5) { grid-column: 1/-1; display: flex; align-items: center; gap: 11px; padding: 4px 8px; background: var(--chip); }
-.share-menu button:nth-child(5) svg { background: #fbdede; color: #a23c4e; }
+.share-menu header { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 6px 9px; }
+.share-menu h3 { font: 720 17px/1.25 var(--font-display); letter-spacing: -.035em; }
+.share-menu header button {
+  display: grid; place-items: center; background: var(--chip); color: var(--muted);
+  height: 32px; width: 32px; border-radius: 50%;
+}
+.share-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.share-grid button {
+  display: grid; justify-items: center; flex: 1 0 30%; gap: 8px; border-radius: 18px;
+  padding: 10px 0 9px; font-size: 13px; font-weight: 630; transition: background .16s, transform .16s;
+}
+.share-grid span {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 17px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--tint) 64%, white), var(--tint));
+  color: var(--tone); transition: transform .2s;
+  box-shadow: inset 0 1px 1px #ffffff87, inset 0 -2px 4px #0000000a, 0 4px 10px #00271c0a;
+}
+.share-grid [data-color=mint] { --tint: #82e4b8; --tone: #075844; }
+.share-grid [data-color=blue] { --tint: #95baff; --tone: #224e96; }
+.share-grid [data-color=violet] { --tint: #cba5ff; --tone: #633399; }
+.share-grid [data-color=amber] { --tint: #ffc377; --tone: #844300; }
+.share-grid [data-color=aqua] { --tint: #7cdde5; --tone: #09606c; }
+.share-grid button:is(:hover,:focus-visible):enabled span { transform: translateY(-2px); }
+.composer-bar [aria-expanded=true][title="Attach file"] { color: var(--green); background: var(--soft); }
+
+.attachment-name { min-width: 0; flex: 1; }
+.attachment-name > * { display: block; }
+.attachment-schedule, .schedule-pick button, .encode-progress button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0;
+  background: var(--soft); color: var(--green); font-weight: 650; border-radius: 14px; padding: 9px 12px;
+}
+.schedule-pick { display: flex; gap: 8px; }
+.schedule-pick button { flex: 1; font-size: 13px; padding: 12px 4px; }
+.schedule-file, .encode-progress { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.schedule-file { background: var(--chip); padding: 8px 9px; border-radius: 16px; }
+.schedule-file > span { flex: 1; min-width: 0; }
+.schedule-file b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-file :is(video,img) { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; }
+.encode-progress progress { flex: 1; accent-color: var(--green); min-width: 0; height: 7px; }
+@media (max-width: 460px) {
+  .attachment-schedule span { display: none; }
+  .schedule-pick button { font-size: 12px; }
+}
 .composer .emoji-panel { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; max-height: 42dvh; }
 .emoji-panel .v-tabs { flex-shrink: 0; }
 .emoji-panel .v-tabs button { padding: 6px 12px; }

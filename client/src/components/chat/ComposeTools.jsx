@@ -1,5 +1,6 @@
 import {useState} from 'react';
-import {ArrowRight, CalendarClock, Clock3, Sun, Moon, Pencil, Search, Trash2, X, Check} from 'lucide-react';
+import { CompressionProgress } from './AttachmentPreview';
+import {Image, FileText, ArrowRight, CalendarClock, Clock3, Sun, Moon, Pencil, Search, Trash2, X, Check} from 'lucide-react';
 import {EMOJI_LIST} from '../../utils/constants';
 import Sheet from '../ui/Sheet';
 
@@ -35,7 +36,8 @@ export function EmojiPanel({choose,close}) {
     </section>;
 }
 
-export function SchedulePanel({editing, text, changeText, file, once, when, changeTime, format, pending, disabled, send, close, error}) {
+export function SchedulePanel({editing, text, changeText, file, once, when, changeTime, format, pending, disabled,
+    send, close, error, pick, preview, type, remove, compression, cancelCompression}) {
     const time = new Date(when);
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate()+1);
@@ -64,8 +66,20 @@ export function SchedulePanel({editing, text, changeText, file, once, when, chan
             <label>Time<input type="time" value={when.split('T')[1] || ''} disabled={pending}
                 onChange={e=>changeTime(when.split('T')[0]+'T'+e.target.value)}/></label>
         </div>
-        {file && <p className="v-file-note">{once?'View once · ':''}{file}</p>}
-        <label>{file?'Caption':'Scheduled text'}<textarea rows={3} value={text} placeholder={file?'Optional caption':'Write a message…'}
+        {!editing && pick && !file && <div className="schedule-pick">
+            <button onClick={() => pick(false)} disabled={pending}><Image size={19}/>Photo or video</button>
+            <button onClick={() => pick(true)} disabled={pending}><FileText size={19}/>Document</button>
+        </div>}
+        {file && <div className="schedule-file">
+            {!editing && type === 'image' ? <img src={preview} alt="Photo to schedule"/> :
+                !editing && type === 'video' ? <video muted playsInline preload="metadata" src={preview}/> : <FileText size={21}/>}
+            <span><b>{file}</b>
+                <small>{once ? 'View once · ' : ''}{editing ? 'Scheduled attachment' : type === 'video' ?
+                    'Compress on send' : type === 'document' ? 'Original file' : 'Attached'}</small></span>
+            {!editing && <button className="icon-button" aria-label="Remove scheduled attachment" onClick={remove} disabled={pending}><X size={17}/></button>}
+        </div>}
+        {compression !== null && <CompressionProgress value={compression} cancel={cancelCompression}/>}
+        <label>{file?'Caption':'Scheduled text'}<textarea rows={2} value={text} placeholder={file?'Optional caption':'Write a message…'}
             disabled={pending} maxLength={16000} onChange={e=>changeText(e.target.value)}/></label>
         {error && <p role="alert">{error}</p>}
         <button className="v-primary" onClick={send} disabled={!valid || pending || disabled || (!text.trim()&&!file)}>

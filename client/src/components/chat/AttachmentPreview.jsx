@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import AvatarCropModal from '../user/AvatarCropModal';
-import { Crop, EyeOff, FileText, RotateCcw, X } from 'lucide-react';
+import { CalendarClock, Crop, EyeOff, FileText, RotateCcw, X } from 'lucide-react';
 import { fileSize } from '../../utils/conversation';
 import DocumentPreview from './DocumentPreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
@@ -8,15 +8,22 @@ import Sheet from '../ui/Sheet';
 import VoicePlayer from './VoicePlayer';
 
 export default function AttachmentPreview({ file, src, type, voice, pending, progress, error,
-    remove, retry, viewOnce, toggleViewOnce, replace }) {
+    remove, retry, viewOnce, toggleViewOnce, replace, schedule, compression, cancelCompression }) {
     const [expanded,setExpanded]=useState(false);
     const [crop, setCrop] = useState(false);
     const visual = type === 'image' || type === 'video';
     return <section className="attachment-preview spring-in" aria-label="Attachment preview">
         <div className="attachment-tools">
             {type === 'document' && <FileText size={22} />}
-            <strong className="truncate">{voice ? 'Voice note' : file.name}</strong>
+            <div className="attachment-name">
+                <strong className="truncate">{voice ? 'Voice note' : file.name}</strong>
+                {type === 'video' && <small>Compress on send</small>}
+                {type === 'document' && <small>Original file</small>}
+            </div>
             <small>{fileSize(file.size)}</small>
+            <button className="attachment-schedule" disabled={pending} onClick={schedule} aria-label="Schedule attachment" title="Schedule attachment">
+                <CalendarClock size={17}/> <span>Schedule</span>
+            </button>
             <button disabled={pending} onClick={remove} className="icon-button" aria-label="Remove attachment"><X size={18} /></button>
         </div>
         {type==='document' && <DocumentPreview file={file}/>}
@@ -40,7 +47,8 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
                 onCancel={()=>setCrop(false)} onConfirm={next=>{replace(next);setCrop(false);}}/>}
         </>}
         {type === 'audio' && <VoicePlayer src={src} voice={voice} />}
-        {pending && <div className="flex items-center gap-3 text-xs" role="status">
+        {compression !== null && <CompressionProgress value={compression} cancel={cancelCompression}/>}
+        {pending && compression === null && <div className="flex items-center gap-3 text-xs" role="status">
             <progress className="flex-1" max={100} value={progress} />
             {progress === 100 ? 'Processing…' : 'Uploading ' + progress + '%'}
         </div>}
@@ -49,4 +57,13 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
             <button className="inline-flex items-center gap-1 font-semibold" onClick={retry}><RotateCcw size={15} /> Retry</button>
         </div>}
     </section>;
+}
+
+
+export function CompressionProgress({ value, cancel }) {
+    return <div className="encode-progress" role="status">
+        <progress max={100} value={value}/>
+        Compressing {value}%
+        <button onClick={cancel}>Cancel</button>
+    </div>;
 }

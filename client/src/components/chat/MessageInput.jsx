@@ -1,3 +1,4 @@
+import ShareMenu from './ShareMenu';
 import VoiceRecorder from './VoiceRecorder';
 import AttachmentPreview from './AttachmentPreview';
 import GifPicker from './GifPicker';
@@ -8,7 +9,7 @@ import PendingMessages from './PendingMessages';
 // Message input with emoji picker, image upload, and floating send button
 
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
-import { ArrowUp, Smile, Image, X, Paperclip, FileText, BarChart3, Plus, Minus, Mic, Sparkles, Reply, CalendarDays } from 'lucide-react';
+import { ArrowUp, Smile, X, Paperclip, Plus, Minus, Mic, Reply } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -43,7 +44,10 @@ export default function MessageInput({
     const [isSending, setIsSending] = useState(false);
     const [showEmoji, setShowEmoji] = useState(false);
     const [showAttach, setShowAttach] = useState(false);
-    const [isDocument, setIsDocument] = useState(false);
+    const [compression, setCompression] = useState(null);
+    const encoder = useRef(null);
+    const compressed = useRef(null);
+    useEffect(() => () => encoder.current?.abort(), []);
     const [uploadProgress, setUploadProgress] = useState(0);
     const [showPollComposer, setShowPollComposer] = useState(false);
     const [pollQuestion, setPollQuestion] = useState('');
@@ -210,6 +214,13 @@ export default function MessageInput({
         }, 2000);
     }, [chatId, recipientId, composerDisabled]);
 
+    const pick = asDocument => {
+        const input = fileInputRef.current;
+        input.dataset.mode = asDocument ? 'document' : 'gallery';
+        input.accept = asDocument ? '*' : 'image/*,video/*';
+        input.click();
+    };
+
     const selectFile = useCallback((file, asDocument = false) => {
         if (!file || composerDisabled || isRecording || isSending) return;
         if (mediaBlocked) return toast.error('Only admins can share media right now');
@@ -253,6 +264,7 @@ export default function MessageInput({
     }, [selectFile, composerDisabled, mediaBlocked, isRecording, isSending, media]);
 
     const clearSelectedMedia = () => {
+        compressed.current = null;
         setMedia(null);
         setMediaPreview(null);
         setMediaType('text');
@@ -271,6 +283,46 @@ export default function MessageInput({
         setMediaPreview(URL.createObjectURL(file));
     }, []);
 
+    // Keep the encoded bytes identical on retry for the server's upload fingerprint.
+    const buildPayload = async () => {
+        const body = new FormData();
+        body.append('chatId', chatId);
+        body.append('text', text.trim());
+        if (replyingTo?._id) body.append('replyTo', replyingTo._id);
+        if (!media) return body;
+        let file = media;
+        if (mediaType === 'video') {
+            if (compressed.current?.source !== media) {
+                const controller = new AbortController();
+                encoder.current = controller;
+                setCompression(0);
+                try {
+                    const { compressVideo } = await import('../../utils/compressVideo');
+                    controller.signal.throwIfAborted();
+                    const result = await compressVideo(media, controller.signal, setCompression);
+                    compressed.current = { source: media, result };
+                } catch {
+                    const reason = controller.signal.aborted ? 'Compression canceled.' :
+                        'Could not compress this video here. Choose Document to send the original.';
+                    throw Object.assign(new Error(reason), { preparationError: reason });
+                } finally {
+                    encoder.current = null;
+                    setCompression(null);
+                }
+            }
+            file = compressed.current.result;
+        }
+        body.append('media', file);
+        if (voice) body.append('voice', JSON.stringify(voice));
+        body.append('type', ['document', 'audio'].includes(mediaType) ? mediaType : 'auto');
+        if (viewOnceEnabled) {
+            body.append('viewOnce', 'true');
+            body.append('viewOnceDuration', '10');
+        }
+        return body;
+    };
+    const cancelCompression = () => encoder.current?.abort();
+
     const handleSend = async () => {
         if ((!text.trim() && !media) || isSending || composerDisabled || isRecording || (media && mediaBlocked)) return;
 
@@ -283,20 +335,8 @@ export default function MessageInput({
                 setUploadError('');
                 const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
                 if (uploadId.current?.intent !== intent) uploadId.current = { intent, id: crypto.randomUUID() };
-                const formData = new FormData();
+                const formData = await buildPayload();
                 formData.append('clientMessageId', uploadId.current.id);
-                formData.append('chatId', chatId);
-                formData.append('text', text.trim());
-                formData.append('media', media);
-                if (voice) formData.append('voice', JSON.stringify(voice));
-                formData.append('type', mediaType === 'document' ? 'document' : mediaType === 'audio' ? 'audio' : 'auto');
-                if (viewOnceEnabled) {
-                    formData.append('viewOnce', 'true');
-                    formData.append('viewOnceDuration', '10');
-                }
-                if (replyingTo?._id) {
-                    formData.append('replyTo', replyingTo._id);
-                }
 
                 const { data } = await api.post('/messages/send', formData, {
                     timeout: 120000,
@@ -331,7 +371,8 @@ export default function MessageInput({
             unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
-            if (media && !inputRef.current) toast.error("Attachment was not confirmed. Check the conversation.");
+            if (error.preparationError) setUploadError(error.preparationError);
+            else if (media && !inputRef.current) toast.error("Attachment was not confirmed. Check the conversation.");
             else if (media) setUploadError(error.response?.data?.error || 'Upload unconfirmed. Check your connection.');
             else toast.error('Failed to send message');
         } finally {
@@ -355,24 +396,11 @@ export default function MessageInput({
         emitStopTyping(chatId, recipientId);
 
         try {
-            const formData = new FormData();
-            formData.append('chatId', chatId);
-            formData.append('text', text.trim());
+            setScheduleError('');
+            const formData = await buildPayload();
             formData.append('scheduledFor', new Date(scheduledFor).toISOString());
-            if (media) {
-                formData.append('media', media);
-                if (voice) formData.append('voice', JSON.stringify(voice));
-                formData.append('type', mediaType === 'document' ? 'document' : mediaType === 'audio' ? 'audio' : 'auto');
-                if (viewOnceEnabled) {
-                    formData.append('viewOnce', 'true');
-                    formData.append('viewOnceDuration', '10');
-                }
-            }
-            if (replyingTo?._id) {
-                formData.append('replyTo', replyingTo._id);
-            }
-
             await createScheduledMessage(formData);
+            if (useChatStore.getState().activeChat?._id !== chatId || !inputRef.current) return;
             setText('');
             clearSelectedMedia();
             setShowScheduleComposer(false);
@@ -385,7 +413,7 @@ export default function MessageInput({
             unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
-            setScheduleError(error.response?.data?.error || 'Could not save this message. Try again.');
+            setScheduleError(error.preparationError || error.response?.data?.error || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -514,7 +542,9 @@ export default function MessageInput({
                 file={editingScheduledMessage ? editingScheduledMessage.fileName ||
                     (['image','video','audio','document'].includes(editingScheduledMessage.type) && editingScheduledMessage.type) : media?.name}
                 once={editingScheduledMessage ? editingScheduledMessage.viewOnce?.enabled : viewOnceEnabled}
-                pending={isSending} disabled={composerDisabled || isRecording} when={scheduledFor}
+                pick={mediaBlocked ? null : pick} remove={clearSelectedMedia} preview={mediaPreview} type={mediaType}
+                compression={compression} cancelCompression={cancelCompression}
+                pending={isSending} disabled={composerDisabled || isRecording || (!!media && mediaBlocked)} when={scheduledFor}
                 changeTime={setScheduledFor} format={formatDateTimeLocal} error={scheduleError}
                 send={editingScheduledMessage?handleUpdateScheduledMessage:handleScheduleMessage} close={closeScheduledPanel}/>}
 
@@ -592,6 +622,7 @@ export default function MessageInput({
             )}
 
             {media && <AttachmentPreview file={media} src={mediaPreview} type={mediaType} voice={voice}
+                schedule={startSchedule} compression={compression} cancelCompression={cancelCompression}
                 pending={isSending} progress={uploadProgress} error={uploadError} retry={handleSend}
                 replace={file => {
                     if (file.size > 50 * 1024 ** 2) return toast.error('Cropped photo exceeds 50 MB');
@@ -617,7 +648,7 @@ export default function MessageInput({
 
             {showGif && <GifPicker close={() => setShowGif(false)}
                 upload={() => {
-                    setIsDocument(false);
+                    fileInputRef.current.dataset.mode = 'gallery';
                     fileInputRef.current.accept = 'image/gif';
                     fileInputRef.current.click();
                 }}
@@ -652,31 +683,14 @@ export default function MessageInput({
 
                 {/* Attach Menu */}
                 <div className="relative">
-                    {showAttach && (
-                        <div className="share-menu spring-in" role="group" aria-label="Share and create">
-                            <button disabled={!!media || mediaBlocked} onClick={()=>{
-                                setIsDocument(false);
-                                fileInputRef.current.accept="image/*,video/*";
-                                fileInputRef.current.click();
-                                setShowAttach(false);
-                            }}><Image size={20}/>Gallery</button>
-                            <button disabled={!!media || mediaBlocked} onClick={()=>{
-                                setIsDocument(true);
-                                fileInputRef.current.accept="*";
-                                fileInputRef.current.click();
-                                setShowAttach(false);
-                            }}><FileText size={20}/>Document</button>
-                            <button disabled={!!media || mediaBlocked} onClick={()=>{setShowGif(true);setShowAttach(false);}}>
-                                <Sparkles size={20}/>GIF</button>
-                            <button disabled={isRecording} onClick={startSchedule}><CalendarDays size={20}/>Schedule</button>
-                            {isGroup && <button disabled={pollBlocked} onClick={()=>{setShowPollComposer(true);setShowAttach(false);}}>
-                                <BarChart3 size={20}/>Poll</button>}
-                        </div>
-                    )}
+                    {showAttach && <ShareMenu close={() => setShowAttach(false)}
+                        pick={pick} mediaDisabled={!!media || mediaBlocked} schedule={startSchedule}
+                        gif={() => setShowGif(true)}
+                        poll={isGroup ? () => setShowPollComposer(true) : null} pollBlocked={pollBlocked}/>}
                     <button
                         onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); setShowGif(false); setMention(null); }}
                         className={`icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px] flex-shrink-0 ${showAttach ? 'bg-primary-500/20 text-primary-400' : ''}`}
-                        title="Attach file"
+                        title="Attach file" aria-expanded={showAttach}
                         disabled={composerDisabled || isSending}
                     >
                         <Paperclip className="w-4 h-4 opacity-70" />
@@ -686,7 +700,7 @@ export default function MessageInput({
                     ref={fileInputRef}
                     type="file"
                     multiple={false}
-                    onChange={e => { selectFile(e.target.files?.[0], isDocument); e.target.value = ''; }}
+                    onChange={e => { selectFile(e.target.files?.[0], e.target.dataset.mode === 'document'); e.target.value = ''; }}
                     className="hidden"
                 />
 

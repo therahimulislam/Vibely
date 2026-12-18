@@ -1539,3 +1539,83 @@ test('contact details save contacts and open the correct pinned message and link
     await page.getByRole('dialog',{name:'Remove contact?'}).getByRole('button',{name:'Remove',exact:true}).click();
     await expect(page.locator('.thread-header')).toContainText('Kabir Bose');
 });
+test('scheduled photos and videos use the same encoder as direct uploads and documents keep the original bytes', async ({ page, request }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({width:390,height:844});
+    await signIn(page,'tara');
+    await page.getByRole('button',{name:/Riya Sen/}).first().click();
+    await expect(page.getByRole('heading',{name:'Riya Sen'})).toBeVisible();
+    const choose = async (button, file) => {
+        const event = page.waitForEvent('filechooser');
+        await button.click();
+        await (await event).setFiles(file);
+    };
+    const attach = async name => {
+        await page.getByTitle('Attach file').click();
+        return page.getByLabel('Share and create').getByRole('button',{ name,exact:true });
+    };
+    const submit = async scheduled => {
+        const path = scheduled ? '/messages/scheduled' : '/messages/send';
+        const event = page.waitForResponse(r => r.url().endsWith(path) && r.request().method()==='POST');
+        if (scheduled) await page.getByText('Schedule it',{exact:true}).click();
+        else await page.getByLabel('Send message',{exact:true}).click();
+        const response = await event;
+        expect(response.status(), response.ok() ? undefined : await response.text()).toBe(201);
+        const body = await response.json();
+        return scheduled ? body.scheduledMessage : body.message;
+    };
+    await (await attach('Schedule')).click();
+    const picker = page.getByRole('dialog',{name:'Schedule message'});
+    await choose(picker.getByText('Photo or video'), {
+        name:'photo.png',mimeType:'image/png',buffer:await readFile('docs/screens/sign-in.png'),
+    });
+    await expect(picker.getByAltText('Photo to schedule')).toBeVisible();
+    await picker.getByLabel('Caption').fill('Meet here tomorrow');
+    await capture(page,'schedule-photo');
+    const photo = await submit(true);
+    expect(photo.type).toBe('image');
+    expect(photo.text).toBe('Meet here tomorrow');
+    await expect(picker).toBeHidden();
+
+    // Playwright runs with synthetic media devices. Exercise both video and sound.
+    const recording = await page.evaluate(async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720},audio:true});
+        const recorder = new MediaRecorder(stream,{mimeType:'video/webm',videoBitsPerSecond:6000000});
+        const clip = new Promise(resolve => {
+            recorder.ondataavailable = async e => resolve([...new Uint8Array(await e.data.arrayBuffer())]);
+        });
+        recorder.start();
+        await new Promise(resolve => setTimeout(resolve,1800));
+        recorder.stop();
+        stream.getTracks().forEach(track=>track.stop());
+        return clip;
+    });
+    const file = {name:'clip.webm',mimeType:'video/webm',buffer:Buffer.from(recording)};
+    await choose(await attach('Gallery'),file);
+    await page.getByLabel('Schedule attachment').click();
+    await expect(picker).toContainText('clip.webm');
+    const later = await submit(true);
+    expect(later.type).toBe('video');
+    const bytes = async message => (await request.get(message.fileUrl)).body();
+    expect((await bytes(later)).equals(file.buffer)).toBe(false);
+    await choose(await attach('Gallery'),file);
+    const sent = await submit(false);
+    expect(sent.type).toBe('video');
+    expect(sent.fileSize).toBeLessThan(file.buffer.length);
+    expect(later.fileSize).toBeLessThan(file.buffer.length);
+    expect((await bytes(sent)).equals(file.buffer)).toBe(false);
+    const video = page.getByRole('log').locator('video').last();
+    await expect.poll(() => video.evaluate(el => el.videoWidth)).toBeGreaterThan(0);
+    await video.evaluate(el => el.play());
+    await expect.poll(() => video.evaluate(el => el.webkitAudioDecodedByteCount)).toBeGreaterThan(0);
+
+    await choose(await attach('Document'),file);
+    const document = await submit(false);
+    expect(document.type).toBe('document');
+    expect((await bytes(document)).equals(file.buffer)).toBe(true);
+    await (await attach('Schedule')).click();
+    await choose(picker.getByText('Document',{exact:true}),file);
+    const scheduled = await submit(true);
+    expect(scheduled.type).toBe('document');
+    expect((await bytes(scheduled)).equals(file.buffer)).toBe(true);
+});
