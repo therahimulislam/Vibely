@@ -9,7 +9,7 @@ import usePrivacy from '../../store/usePrivacy';
 import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
-import useStatusStore from '../../store/useStatusStore';
+import ContactEditor from '../user/ContactEditor';
 import { getSocket } from '../../hooks/useSocket';
 import useOutbox from '../../store/useOutbox';
 import ContactSafety from './ContactSafety';
@@ -20,6 +20,7 @@ import useCallHistory from '../../hooks/useCallHistory';
 import useCallStore from '../../store/useCallStore';
 import { PinnedStrip } from './MessageDetails';
 import ChatActions from './ChatActions';
+import ChatDetailsDrawer from '../user/ChatDetailsDrawer';
 import ChatRequest from './ChatRequest';
 import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
@@ -41,8 +42,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
         toggleArchiveChat,
         pinnedMessages,
     } = useChatStore();
-    const { user, removeContact } = useAuthStore();
-    const { fetchStatuses } = useStatusStore();
+    const user = useAuthStore(s => s.user);
+    const [editingContact, setEditingContact] = useState(false);
     const planning = usePlanning(activeChat);
     const plan = planning.board?.plan;
     const connected = useOutbox(state => state.connected);
@@ -64,6 +65,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const shouldStickToBottomRef = useRef(true);
     const [manage,setManage]=useState('');
     const [showMenu, setShowMenu] = useState(false);
+    const [details, setDetails] = useState(null);
     const [showSearch, setShowSearch] = useState(false);
     const [contextId, setContextId] = useState(null);
     const highlightTimer = useRef(null);
@@ -78,6 +80,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const participants = (activeChat?.participants || []).filter(p => p);
     const otherUser = participants.find((p) => p._id !== user._id);
     const direct = !activeChat.isGroup && !activeChat.isSavedMessages && !!otherUser;
+    const savedContact = direct && user.contacts?.some(item => (item._id || item) === otherUser._id);
     const blocked = direct && user.blockedUsers?.includes(otherUser._id);
     const otherUserDisplayName = getDisplayName(otherUser, user);
     const isSavedMessagesChat = !!activeChat?.isSavedMessages;
@@ -132,13 +135,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
         if (seconds % 60 === 0) return `${seconds / 60}m slow mode`;
         return `${seconds}s slow mode`;
     };
-    const openChatDetails = () => onProfileClick?.(
-        isSavedMessagesChat
-            ? { mode: 'self' }
-            : chatInfo.isGroup
-            ? { mode: 'group', chat: activeChat }
-            : { mode: 'user', user: otherUser, chat: activeChat }
-    );
+    const openChatDetails = () => {
+        if (isSavedMessagesChat) return onProfileClick?.();
+        setDetails({ user:direct ? otherUser : null });
+    };
     const groupPolicyBadges = [];
     if (chatInfo.isGroup && disappearingMessages?.enabled) {
         groupPolicyBadges.push({
@@ -189,6 +189,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     useEffect(() => {
         if (!callBusy) return;
         setCallSetup(null);
+        setDetails(null);
+        setEditingContact(false);
         closeSearch();
     }, [callBusy, closeSearch]);
     const jumpToMessage = useCallback(message => {
@@ -212,8 +214,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
         highlightTimer.current = setTimeout(() => setHighlightedMessageId(null), 2200);
     }, [closeSearch]);
     const openSender = useCallback(person => {
-        if (person?._id) onProfileClick?.({ mode: 'user', user: person, chat: useChatStore.getState().activeChat });
-    }, [onProfileClick]);
+        if (person?._id) setDetails({user:person});
+    }, []);
     useEffect(() => {
         const shortcut = e => {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' &&
@@ -522,7 +524,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 {chatInfo.isGroup && isCurrentUserGroupAdmin && (
                                     <button
                                         onClick={() => {
-                                            openChatDetails();
+                                            setDetails({ addMembers:true });
                                             setShowMenu(false);
                                         }}
                                         className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
@@ -531,19 +533,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                         Add Members
                                     </button>
                                 )}
-                                {!chatInfo.isGroup && !isSavedMessagesChat && (
-                                    <button
-                                        onClick={async () => {
-                                            if (window.confirm('Remove this contact?')) {
-                                                await removeContact(otherUser._id);
-                                                await fetchStatuses();
-                                            }
-                                            setShowMenu(false);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-red-500/10 text-red-300 transition-colors"
-                                    >
-                                        <UserRoundMinus className="w-4 h-4" />
-                                        Remove Contact
+                                {direct && (
+                                    <button onClick={() => { setShowMenu(false); setEditingContact(true); }}>
+                                        {savedContact ? <UserRoundMinus size={16}/> : <UserPlus size={16}/>}
+                                        {savedContact ? 'Remove contact' : 'Add to contacts'}
                                     </button>
                                 )}
                                 <button onClick={()=>{setShowMenu(false);setManage('clear');}}>
@@ -591,6 +584,15 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 target={chatInfo.isGroup ? { chatId: activeChat._id, chatName: chatInfo.name, chatAvatar: chatInfo.avatar } : otherUser?._id}
                 person={chatInfo.isGroup ? null : otherUser} onClose={() => setCallSetup(null)} />}
 
+            {editingContact && direct && <ContactEditor person={otherUser} saved={savedContact}
+                close={() => setEditingContact(false)} onSaved={() => setEditingContact(false)}/>}
+            {details && <ChatDetailsDrawer chat={activeChat} user={details.user} addMembers={details.addMembers}
+                onClose={() => setDetails(null)}
+                onSearch={() => { setDetails(null); setContextId(null); setShowSearch(true); }}
+                onJump={message => { setDetails(null); jumpToMessage(message); }}
+                callBusy={callBusy}
+                onCall={blocked || isPendingRequest || (activeChat.isGroup && details.user)
+                    ? null : type => { setDetails(null); setCallSetup(type); }}/>}
             {manage && <ChatActions chat={activeChat} person={direct?otherUser:chatInfo} initial={manage} close={()=>setManage('')}/>}
             {/* Messages */}
             <div

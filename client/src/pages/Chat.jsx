@@ -8,7 +8,6 @@ import useChatStore from '../store/useChatStore';
 import useStatusStore from '../store/useStatusStore';
 import Sidebar from '../components/layout/Sidebar';
 import MessageArea from '../components/chat/MessageArea';
-import ChatDetailsDrawer from '../components/user/ChatDetailsDrawer';
 import StatusComposerModal from '../components/status/StatusComposerModal';
 import StatusViewer from '../components/status/StatusViewer';
 import { PenLine } from 'lucide-react';
@@ -22,7 +21,7 @@ export default function Chat() {
     const { user } = useAuthStore();
     const { myStatuses, statuses, fetchStatuses } = useStatusStore();
     const [composeRequest, setComposeRequest] = useState(0);
-    const [profileView, setProfileView] = useState(null);
+    const [profileOpen, setProfileOpen] = useState(false);
     const [pendingInvite] = useState(() => sessionStorage.getItem('vibely:invite'));
     const location = useLocation();
     const navigation = useNavigationType();
@@ -65,7 +64,7 @@ export default function Chat() {
         readingHistory.current = true;
         state.setActiveChat(chat || null);
         readingHistory.current = false;
-        setProfileView(null);
+        setProfileOpen(false);
     }, [location, navigation]);
 
     useEffect(() => {
@@ -89,9 +88,9 @@ export default function Chat() {
                     <Sidebar
                         initialInvite={inviteCode || pendingInvite}
                         composeRequest={composeRequest}
-                        profileOpen={profileView?.mode === 'self'}
-                        onProfileClick={() => setProfileView({ mode: 'self' })}
-                        onCloseProfile={() => setProfileView(null)}
+                        profileOpen={profileOpen}
+                        onProfileClick={() => setProfileOpen(true)}
+                        onCloseProfile={() => setProfileOpen(false)}
                         onCreateStatus={() => setShowStatusComposer(true)}
                         onOpenStatusGroup={handleOpenStatusGroup}
                     />
@@ -106,7 +105,7 @@ export default function Chat() {
                     <ErrorBoundary>
                         <MessageArea key={activeChat._id}
                             onBack={handleBack}
-                            onProfileClick={setProfileView}
+                            onProfileClick={() => setProfileOpen(true)}
                         />
                     </ErrorBoundary>
                 ) : (
@@ -122,15 +121,6 @@ export default function Chat() {
             </div>
 
             {privacy && <SecurityCenter view={privacy}/>}
-
-            {profileView && profileView.mode !== 'self' && (
-                <ChatDetailsDrawer
-                    mode={profileView.mode}
-                    chat={profileView.chat || null}
-                    user={profileView.user || null}
-                    onClose={() => setProfileView(null)}
-                />
-            )}
 
             {showStatusComposer && (
                 <StatusComposerModal onClose={() => setShowStatusComposer(false)} />
