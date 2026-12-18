@@ -5,6 +5,8 @@ const Status = require('../models/Status');
 const { uploadFile, deleteImage } = require('../services/cloudinaryService');
 const { sanitizeInput } = require('../utils/helpers');
 
+const safeBackground = value => typeof value === 'string' &&
+    /^(#[a-f0-9]{6}|linear-gradient\(135deg, #[a-f0-9]{6} 0%, #[a-f0-9]{6} 100%\))$/i.test(value) ? value : '#086954';
 const STATUS_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const cleanupTempFile = (filePath) => {
     if (filePath) {
@@ -39,14 +41,14 @@ const buildGroupedStatuses = (statuses, currentUserId) => {
         const ownerId = status.userId._id.toString();
         const isViewed = ownerId === currentUser
             ? true
-            : status.viewers.some((viewer) => viewer.userId.toString() === currentUser);
+            : status.viewers.some((viewer) => String(viewer.userId?._id || viewer.userId) === currentUser);
 
         const serialized = {
             _id: status._id,
             text: status.text,
             type: status.type,
             mediaUrl: require('../services/cloudinaryService').mediaGrant(status),
-            background: status.background,
+            background: safeBackground(status.background),
             createdAt: status.createdAt,
             expiresAt: status.expiresAt,
             isViewed,
@@ -92,6 +94,7 @@ exports.getStatuses = async (req, res) => {
             .sort({ createdAt: 1 });
 
         const mutuallyVisibleStatuses = statuses.filter((status) => {
+            if (!status.userId) return false;
             if (status.userId._id.toString() === req.userId.toString()) return true;
             if (status.userId.blockedUsers.includes(req.userId) || currentUser.blockedUsers.includes(status.userId._id)) return false;
             return (status.userId.contacts || []).some((contactId) => contactId.toString() === req.userId.toString());
@@ -119,14 +122,19 @@ exports.createStatus = async (req, res) => {
     try {
         const rawText = typeof req.body.text === 'string' ? req.body.text : '';
         const text = sanitizeInput(rawText).trim();
-        const background = req.body.background || '#7c5cfc';
-        let type = req.body.type || 'text';
+        if (text.length > 500) return res.status(400).json({ error: 'Use at most 500 characters' });
+        if (req.file && (req.file.size > 25 * 1024 ** 2 ||
+            !/^(image\/(jpeg|png|gif|webp)|video\/(mp4|webm|quicktime))$/.test(req.file.mimetype))) {
+            return res.status(400).json({ error: 'Choose a photo or video up to 25 MB' });
+        }
+        const background = safeBackground(req.body.background);
+        let type = 'text';
         let mediaUrl = '';
         let publicId = '';
         let mediaResourceType = '', mediaFormat = '';
 
         if (req.file) {
-            const upload = await uploadFile(req.file.path, 'vibely/status', 'auto');
+            const upload = await uploadFile(req.file.path, 'vibely/status', 'auto', req.file.mimetype);
             mediaUrl = upload.url;
             publicId = upload.publicId;
             mediaFormat = upload.format;
@@ -174,7 +182,7 @@ exports.markStatusViewed = async (req, res) => {
         }
 
         const owner = await Status.db.model('User').findById(status.userId).select('contacts blockedUsers');
-        const viewer = await Status.db.model('User').findById(req.userId).select('contacts blockedUsers');
+        const viewer = await Status.db.model('User').findById(req.userId).select('name contacts blockedUsers');
         const canView = status.userId.toString() === req.userId.toString()
             || (
                 !owner?.blockedUsers.includes(req.userId) && !viewer?.blockedUsers.includes(status.userId)
@@ -187,24 +195,20 @@ exports.markStatusViewed = async (req, res) => {
         }
 
         if (status.userId.toString() !== req.userId.toString()) {
-            const alreadyViewed = status.viewers.some((viewer) => viewer.userId.toString() === req.userId.toString());
-            if (!alreadyViewed) {
-                status.viewers.push({ userId: req.userId });
-                await status.save();
-
-                const populatedViewer = await status.populate('viewers.userId', 'name');
-                const latestViewer = populatedViewer.viewers[populatedViewer.viewers.length - 1];
+            // Two tabs can open the same status concurrently.
+            const updated = await Status.findOneAndUpdate({
+                _id: status._id, expiresAt: { $gt: new Date() }, 'viewers.userId': { $ne: req.userId },
+            }, { $push: { viewers: { userId: req.userId, viewedAt: new Date() } } }, { new: true })
+                .select('viewers');
+            if (updated) {
+                const latest = updated.viewers.at(-1);
                 const io = req.app.get('io');
-                io?.to(`user:${status.userId.toString()}`).emit('status:viewed', {
-                    statusId: status._id.toString(),
-                    viewer: {
-                        userId: latestViewer.userId?._id || latestViewer.userId,
-                        name: latestViewer.userId?.name || 'Someone',
-                        viewedAt: latestViewer.viewedAt,
-                    },
-                    viewersCount: populatedViewer.viewers.length,
+                io?.to('user:' + status.userId).emit('status:viewed', {
+                    statusId: String(status._id),
+                    viewer: { userId: req.userId, name: viewer.name, viewedAt: latest.viewedAt },
+                    viewersCount: updated.viewers.length,
                 });
-                await emitStatusUpdate(req, status.userId);
+                io?.to('user:' + req.userId).emit('status:updated', { userId: String(status.userId) });
             }
         }
 

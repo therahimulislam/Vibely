@@ -1,5 +1,26 @@
 import { create } from 'zustand';
 import api from '../api/axios';
+import useAuthStore from './useAuthStore';
+
+let latestRead = 0;
+let expiryTimer;
+function unexpired(group) {
+    if (!group) return null;
+    const items = group.items.filter(i => Date.parse(i.expiresAt) > Date.now());
+    if (!items.length) return null;
+    return {...group,items,hasUnviewed:items.some(i=>!i.isViewed)};
+}
+function prune(state) {
+    clearTimeout(expiryTimer);
+    const myStatuses = unexpired(state.myStatuses);
+    const statuses = state.statuses.map(unexpired).filter(Boolean);
+    const times = [myStatuses,...statuses].flatMap(g=>g?.items.map(i=>Date.parse(i.expiresAt)) || []);
+    if (times.length) {
+        const first = times.reduce((a,b)=>Math.min(a,b));
+        expiryTimer = setTimeout(()=>useStatusStore.setState(prune), Math.max(0,first-Date.now())+1);
+    }
+    return {myStatuses,statuses};
+}
 
 const useStatusStore = create((set, get) => ({
     myStatuses: null,
@@ -8,15 +29,13 @@ const useStatusStore = create((set, get) => ({
     error: null,
 
     fetchStatuses: async () => {
+        const read = ++latestRead;
         set({ isLoading: true, error: null });
         try {
             const { data } = await api.get('/status');
-            set({
-                myStatuses: data.myStatuses || null,
-                statuses: data.statuses || [],
-                isLoading: false,
-            });
+            if (read === latestRead) set({...prune(data), isLoading:false});
         } catch (error) {
+            if (read !== latestRead) return;
             set({
                 error: error.response?.data?.error || 'Failed to load statuses',
                 isLoading: false,
@@ -24,9 +43,10 @@ const useStatusStore = create((set, get) => ({
         }
     },
 
-    createStatus: async (payload) => {
+    createStatus: async (payload, onUploadProgress) => {
         try {
             await api.post('/status', payload, {
+                onUploadProgress,
                 headers: payload instanceof FormData ? { 'Content-Type': 'multipart/form-data' } : undefined,
             });
             await get().fetchStatuses();
@@ -83,5 +103,13 @@ const useStatusStore = create((set, get) => ({
 
     clearError: () => set({ error: null }),
 }));
+
+useAuthStore.subscribe((next,previous)=>{
+    if(next.user?._id !== previous.user?._id) {
+        latestRead++;
+        clearTimeout(expiryTimer);
+        useStatusStore.setState(useStatusStore.getInitialState(),true);
+    }
+});
 
 export default useStatusStore;

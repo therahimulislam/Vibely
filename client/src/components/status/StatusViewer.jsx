@@ -1,222 +1,156 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, Trash2, X } from 'lucide-react';
-import toast from 'react-hot-toast';
+import {useEffect, useRef, useState} from 'react';
+import {ChevronLeft,ChevronRight,Play,Pause,Volume2,VolumeX,Eye,X,Trash2} from 'lucide-react';
 import useStatusStore from '../../store/useStatusStore';
 import AvatarFallback from '../ui/AvatarFallback';
 
-const DURATION_MS = 5000;
-
-export default function StatusViewer({ group, isOwn, onClose }) {
-    const { markViewed, deleteStatus } = useStatusStore();
-    const [index, setIndex] = useState(0);
-    const [showViewers, setShowViewers] = useState(false);
-    const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false);
-    const isProgressPaused = showViewers || showDeleteConfirm;
-
-    const items = useMemo(() => group?.items || [], [group]);
-    const activeItem = items[index];
-
-    useEffect(() => {
-        if (!activeItem) return;
-
-        if (!isOwn && !activeItem.isViewed) {
-            markViewed(activeItem._id);
+function Moment({item,own,paused,muted,advance,stop}) {
+    const markViewed = useStatusStore(s=>s.markViewed);
+    // Keep the active player stable when another viewer triggers a fresh signed URL.
+    const [source] = useState(item.mediaUrl);
+    const [loaded,setLoaded] = useState(item.type==='text');
+    const [error,setError] = useState(false);
+    const movie = useRef();
+    const bar = useRef();
+    const elapsed = useRef(0);
+    const next = useRef(advance);
+    const marked = useRef(false);
+    const video = item.type==='video';
+    const duration = Math.min(30000,6000+(item.text?.length||0)*55);
+    useEffect(()=>{next.current=advance;},[advance]);
+    useEffect(()=>{
+        if(loaded && !error && !own && !item.isViewed && !marked.current) {
+            marked.current=true;
+            markViewed(item._id);
         }
-
-        if (isProgressPaused) {
-            return undefined;
+    },[loaded,error,own,item,markViewed]);
+    useEffect(()=>{
+        const node = movie.current;
+        if (error || paused) return;
+        if (video) {
+            let active = true;
+            node.play().catch(()=>{if(active)stop(true);});
+            return ()=>{active=false;node.pause();};
         }
-
-        const timeout = window.setTimeout(() => {
-            if (index < items.length - 1) {
-                setIndex((current) => current + 1);
-            } else {
-                onClose();
-            }
-        }, DURATION_MS);
-
-        return () => window.clearTimeout(timeout);
-    }, [activeItem?._id, index, isOwn, isProgressPaused, items.length, markViewed, onClose]);
-
-    if (!group || !activeItem) return null;
-
-    const handleDelete = async () => {
-        try {
-            setIsDeleting(true);
-            await deleteStatus(activeItem._id);
-            toast.success('Status deleted');
-            setShowDeleteConfirm(false);
-            onClose();
-        } catch (error) {
-            toast.error(error.message);
-        } finally {
-            setIsDeleting(false);
+        if(!loaded) return;
+        const start = performance.now();
+        let frame;
+        function tick(now) {
+            const fraction=(elapsed.current+now-start)/duration;
+            bar.current.style.transform='scaleX('+Math.min(1,fraction)+')';
+            if(fraction>=1)next.current();
+            else frame=requestAnimationFrame(tick);
         }
+        frame=requestAnimationFrame(tick);
+        return ()=>{elapsed.current+=performance.now()-start;cancelAnimationFrame(frame);};
+    },[loaded,error,video,paused,duration,stop,source]);
+    return <>
+        <div className="moment-track"><div ref={bar}/></div>
+        {error?<p role="alert">Couldn’t load this update. Refresh Status and try again.</p>:
+            video?<video playsInline muted={muted} ref={movie} src={source} onLoadedData={()=>setLoaded(true)}
+                onTimeUpdate={({currentTarget:v})=>{if(v.duration) bar.current.style.transform='scaleX('+v.currentTime/v.duration+')';}}
+                onEnded={()=>next.current()} onError={()=>setError(true)}/>:
+            item.type==='image'?<img src={source} alt="Status photo" draggable={false} onLoad={()=>setLoaded(true)} onError={()=>setError(true)}/>:
+            <strong>{item.text}</strong>}
+        {!loaded && !error && <span role="status">Loading…</span>}
+    </>;
+}
+
+export default function StatusViewer({group,isOwn,onClose}) {
+    const {items,user}=group;
+    const [selected,select]=useState(()=>items.find(i=>!i.isViewed)?._id || items[0]._id);
+    const index= Math.max(0,items.findIndex(i=>i._id===selected));
+    const item=items[index];
+    const [paused,pause]=useState(false);
+    const [muted,mute]=useState(true);
+    const [hidden,setHidden]=useState(document.hidden);
+    const [held,hold]=useState(false);
+    const [panel,setPanel]=useState('');
+    const [busy,setBusy]=useState(false);
+    const [error,setError]=useState('');
+    const start=useRef();
+    const ref=useRef();
+    const name=isOwn?'My status':user.name;
+    const deleteStatus=useStatusStore(s=>s.deleteStatus);
+    const move=direction=>{
+        if(panel)return;
+        const target=items[index+direction];
+        if(!target) { if(direction>0)onClose(); return; }
+        select(target._id);
+        pause(false);
     };
-
-    return (
-        <div className="fixed inset-0 z-[9999] bg-black/90 flex items-center justify-center p-0 sm:p-4">
-            <div className="w-full max-w-md h-[100dvh] sm:h-[78vh] sm:max-h-[780px] rounded-none sm:rounded-[32px] overflow-hidden relative shadow-2xl border-0 sm:border border-white/10">
-                <div
-                    className="absolute inset-0"
-                    style={{ background: activeItem.type === 'text' ? activeItem.background || '#7c5cfc' : '#050505' }}
-                />
-
-                {activeItem.type !== 'text' && (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                        {activeItem.type === 'video' ? (
-                            <video src={activeItem.mediaUrl} autoPlay controls className="max-w-full max-h-full object-contain" />
-                        ) : (
-                            <img src={activeItem.mediaUrl} alt="" className="max-w-full max-h-full object-contain" />
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/60 pointer-events-none" />
-                    </div>
-                )}
-
-                <div className="absolute top-0 left-0 right-0 z-20 p-3 sm:p-4">
-                    <div className="flex gap-1.5 mb-4">
-                        {items.map((item, itemIndex) => (
-                            <div key={item._id} className="h-1 flex-1 rounded-full bg-white/20 overflow-hidden">
-                                {itemIndex < index ? (
-                                    <div className="h-full w-full bg-white" />
-                                ) : itemIndex === index ? (
-                                    <div
-                                        key={`${item._id}-${index}`}
-                                        className="h-full bg-white status-progress-fill"
-                                        style={{
-                                            animationDuration: `${DURATION_MS}ms`,
-                                            animationPlayState: isProgressPaused ? 'paused' : 'running',
-                                        }}
-                                    />
-                                ) : (
-                                    <div className="h-full w-0 bg-white" />
-                                )}
-                            </div>
-                        ))}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-white/20">
-                                {group.user.avatar ? (
-                                    <img src={group.user.avatar} alt={group.user.name} className="w-full h-full object-cover" />
-                                ) : (
-                                    <AvatarFallback name={group.user.name} />
-                                )}
-                            </div>
-                            <div>
-                                <h3 className="text-sm font-semibold text-white">{group.user.name}</h3>
-                                <p className="text-[11px] text-white/60">
-                                    {new Date(activeItem.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                                </p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                            {isOwn && (
-                                <>
-                                    <button onClick={() => setShowViewers((value) => !value)} className="p-2 rounded-full bg-white/10 hover:bg-white/15 text-white">
-                                        <Eye className="w-4 h-4" />
-                                    </button>
-                                    <button onClick={() => setShowDeleteConfirm(true)} className="p-2 rounded-full bg-white/10 hover:bg-white/15 text-white">
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
-                                </>
-                            )}
-                            <button onClick={onClose} className="p-2 rounded-full bg-white/10 hover:bg-white/15 text-white">
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <button
-                    onClick={() => setIndex((current) => Math.max(0, current - 1))}
-                    disabled={index === 0}
-                    className="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-white/10 text-white disabled:opacity-30 hidden sm:inline-flex"
-                >
-                    <ChevronLeft className="w-5 h-5" />
-                </button>
-
-                <button
-                    onClick={() => index < items.length - 1 ? setIndex((current) => current + 1) : onClose()}
-                    className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 z-20 p-2 rounded-full bg-white/10 text-white hidden sm:inline-flex"
-                >
-                    <ChevronRight className="w-5 h-5" />
-                </button>
-
-                <div className="absolute inset-0 z-10 flex items-center justify-center px-6 sm:px-8 py-24 pointer-events-none">
-                    <div className="text-center max-w-[90%] sm:max-w-[80%]">
-                        {activeItem.text && (
-                            <p className="text-white text-xl sm:text-2xl leading-relaxed whitespace-pre-wrap break-words drop-shadow-lg">
-                                {activeItem.text}
-                            </p>
-                        )}
-                    </div>
-                </div>
-
-                {isOwn && (
-                    <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-full bg-black/35 text-white/80 text-xs flex items-center gap-2">
-                        <Eye className="w-4 h-4" />
-                        <span>{activeItem.viewersCount} viewed</span>
-                    </div>
-                )}
-
-                {isOwn && showViewers && (
-                    <div className="absolute left-3 right-3 sm:left-auto sm:right-4 bottom-20 z-30 sm:w-[260px] rounded-3xl bg-black/65 backdrop-blur-xl border border-white/10 p-4 text-white max-h-[40vh] sm:max-h-none">
-                        <div className="flex items-center justify-between mb-3">
-                            <h4 className="text-sm font-semibold">Seen By</h4>
-                            <span className="text-xs text-white/50">{activeItem.viewersCount}</span>
-                        </div>
-                        <div className="space-y-3 max-h-52 overflow-y-auto">
-                            {(activeItem.viewers || []).length > 0 ? (
-                                activeItem.viewers
-                                    .slice()
-                                    .sort((a, b) => new Date(b.viewedAt) - new Date(a.viewedAt))
-                                    .map((viewer) => (
-                                        <div key={`${viewer.userId}-${viewer.viewedAt}`} className="flex items-center justify-between gap-3 text-xs">
-                                            <span className="font-medium text-white/90">{viewer.name}</span>
-                                            <span className="text-white/50">
-                                                {new Date(viewer.viewedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                                            </span>
-                                        </div>
-                                    ))
-                            ) : (
-                                <p className="text-xs text-white/50">No views yet</p>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {isOwn && showDeleteConfirm && (
-                    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 backdrop-blur-sm p-4">
-                        <div className="w-full max-w-xs rounded-3xl border border-white/10 bg-[#14141d]/90 p-5 text-white shadow-2xl">
-                            <h4 className="text-base font-semibold">Delete status?</h4>
-                            <p className="text-sm text-white/65 mt-2">
-                                Are you sure you want to delete this status?
-                            </p>
-                            <div className="mt-5 flex items-center justify-end gap-3">
-                                <button
-                                    type="button"
-                                    disabled={isDeleting}
-                                    onClick={() => setShowDeleteConfirm(false)}
-                                    className="px-4 py-2 rounded-xl bg-white/8 hover:bg-white/12 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={isDeleting}
-                                    onClick={handleDelete}
-                                    className="px-4 py-2 rounded-xl bg-red-500 hover:bg-red-600 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                                >
-                                    {isDeleting ? 'Deleting...' : 'Delete'}
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-                )}
+    useEffect(()=>{
+        const dialog=ref.current;
+        dialog.showModal();
+        const change=()=>setHidden(document.hidden);
+        document.addEventListener('visibilitychange',change);
+        return ()=>{dialog.close();document.removeEventListener('visibilitychange',change);};
+    },[]);
+    useEffect(()=>{hold(false);start.current=null;},[item._id]);
+    const remove=async()=>{
+        setBusy(true);
+        setError('');
+        try {
+            await deleteStatus(item._id);
+            if(items.length===1)onClose();
+            else select((items[index+1]||items[index-1])._id);
+            setPanel('');
+        } catch(e) {setError(e.message);}
+        finally {setBusy(false);}
+    };
+    return <dialog className="media-viewer story" ref={ref} aria-label="Status viewer"
+        onClick={e=>{if(e.target===ref.current&&!busy)onClose();}}
+        onCancel={e=>{e.preventDefault();if(!busy)panel?setPanel(''):onClose();}}
+        onKeyDown={e=>{
+            if(panel)return;
+            if(e.key==='ArrowLeft')move(-1);
+            if(e.key==='ArrowRight')move(1);
+            if(e.key===' ' && e.target.tagName!=='BUTTON'){e.preventDefault();pause(!paused);}
+        }}>
+        <article style={{background:item.type==='text'?item.background:'#10201f'}}>
+            <header><div className="story-count">{items.map((i,k)=><span key={i._id} data-active={k<=index}/>)}</div>
+                <span className="v-avatar">{user.avatar?<img src={user.avatar} alt=""/>:<AvatarFallback name={name}/>}</span>
+                <div><b>{name}</b><small>{new Date(item.createdAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small></div>
+                {item.type==='video' && <button aria-label={muted?'Unmute':'Mute'} onClick={()=>mute(!muted)}>{muted?<VolumeX/>:<Volume2/>}</button>}
+                <button aria-label={paused?'Play status':'Pause status'} onClick={()=>pause(!paused)}>{paused?<Play/>:<Pause/>}</button>
+                <button aria-label="Close status viewer" onClick={onClose}><X/></button>
+            </header>
+            <div className="story-body" key={item._id}
+                onPointerDown={e=>{
+                    if(panel || !e.isPrimary)return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    start.current={x:e.clientX,y:e.clientY,time:Date.now()};
+                    hold(true);
+                }}
+                onPointerCancel={()=>{start.current=null;hold(false);}}
+                onPointerUp={e=>{
+                    const origin=start.current;
+                    start.current=null;
+                    hold(false);
+                    if(!origin)return;
+                    const dx=e.clientX-origin.x;
+                    if(Math.abs(dx)>50)move(dx>0?-1:1);
+                    else if(Math.abs(e.clientY-origin.y)<15 && Date.now()-origin.time<320){
+                        const bounds=e.currentTarget.getBoundingClientRect();
+                        move(e.clientX-bounds.left<bounds.width*.32?-1:1);
+                    }
+                }}>
+                <Moment item={item} own={isOwn} paused={paused||held||hidden||!!panel} muted={muted} advance={()=>move(1)} stop={pause}/>
             </div>
-        </div>
-    );
+            {item.type!=='text' && item.text && <p className="story-caption" onFocus={()=>pause(true)} tabIndex={0}>{item.text}</p>}
+            <footer>
+                <button disabled={index===0} aria-label="Previous status" onClick={()=>move(-1)}><ChevronLeft/></button>
+                {isOwn?<><button onClick={()=>setPanel('views')}><Eye/>{item.viewersCount} {item.viewersCount===1?'view':'views'}</button>
+                    <button aria-label="Delete status" onClick={()=>setPanel('delete')}><Trash2/></button></>:<span>{index+1} of {items.length}</span>}
+                <button aria-label="Next status" onClick={()=>move(1)}><ChevronRight/></button>
+            </footer>
+            {panel && <section className="story-info">
+                <button aria-label="Dismiss" disabled={busy} onClick={()=>setPanel('')}><X/></button>
+                {panel==='views'?<><b>Viewed by</b>{item.viewers.length?item.viewers.map(v=>
+                    <p key={v.userId}>{v.name} · {new Date(v.viewedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</p>):<p>No views yet</p>}</>:
+                    <><b>Delete this status?</b><p>It will disappear for everyone.</p>
+                        {error && <p role="alert">{error}</p>}
+                        <button disabled={busy} onClick={remove}>{busy?'Deleting…':'Delete for everyone'}</button></>}
+            </section>}
+        </article>
+    </dialog>;
 }
