@@ -5,7 +5,8 @@ import { Fragment, useEffect, useRef, useCallback, useState, useLayoutEffect } f
 import usePlanning from '../plans/usePlanning';
 import PlanCard, { PlanStrip } from '../plans/PlanCard';
 import { PlanningPanel } from '../plans/Planning';
-import { CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, Check, X as CloseIcon, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
+import usePrivacy from '../../store/usePrivacy';
+import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import useStatusStore from '../../store/useStatusStore';
@@ -15,6 +16,9 @@ import ContactSafety from './ContactSafety';
 import ConversationSearch from './ConversationSearch';
 import CallSetup from '../call/CallSetup';
 import useCallStore from '../../store/useCallStore';
+import { PinnedStrip } from './MessageDetails';
+import ChatActions from './ChatActions';
+import ChatRequest from './ChatRequest';
 import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
 import TypingIndicator from './TypingIndicator';
@@ -33,8 +37,6 @@ export default function MessageArea({ onBack, onProfileClick }) {
         markAsSeen,
         togglePin,
         toggleArchiveChat,
-        deleteChat,
-        respondToRequest,
         pinnedMessages,
     } = useChatStore();
     const { user, removeContact } = useAuthStore();
@@ -53,6 +55,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const previousScrollHeightRef = useRef(0);
     const loadingOlderRef = useRef(false);
     const shouldStickToBottomRef = useRef(true);
+    const [manage,setManage]=useState('');
     const [showMenu, setShowMenu] = useState(false);
     const [showSearch, setShowSearch] = useState(false);
     const [contextId, setContextId] = useState(null);
@@ -459,6 +462,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 <button className="md:hidden" onClick={() => { setShowSearch(!showSearch); setShowMenu(false); }}>
                                     <Search size={16} /> Search
                                 </button>
+                                {!blocked && !isPendingRequest && participants.length <= 12 &&
+                                    <button onClick={()=>{ setShowMenu(false); usePrivacy.getState().open({tab:'letter',chatId:activeChat._id}); }}>
+                                        <Lock size={16}/> Encrypted message
+                                    </button>}
                                 {isCurrentUserGroupAdmin && <button onClick={() => { setShowMenu(false); planning.open('settings'); }}>
                                     <CalendarDays size={16} /> {activeChat.plansEnabled ? 'Planning settings' : 'Enable planning'}
                                 </button>}
@@ -511,18 +518,11 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                         Remove Contact
                                     </button>
                                 )}
-                                <button
-                                    onClick={() => {
-                                        if (window.confirm('Are you sure you want to delete this chat?')) {
-                                            deleteChat(activeChat._id);
-                                            onBack(); // Go back to list on mobile/desktop
-                                        }
-                                        setShowMenu(false);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-red-500/10 text-red-400 transition-colors"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                    Delete Chat
+                                <button onClick={()=>{setShowMenu(false);setManage('clear');}}>
+                                    <Eraser size={16}/> Clear chat
+                                </button>
+                                <button className="text-red-400" onClick={()=>{setShowMenu(false);setManage('delete');}}>
+                                    <Trash2 size={16}/> Delete chat
                                 </button>
                             </div>
                         )}
@@ -552,28 +552,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 </div>
             )}
 
-            {pinnedMessages.length > 0 && (
-                <button
-                    type="button"
-                    onClick={openChatDetails}
-                    className="mx-3.5 sm:mx-5 mt-3 rounded-2xl border border-primary-400/12 bg-primary-500/8 px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-primary-500/12 transition-colors animate-slide-up"
-                >
-                    <div className="min-w-0 flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-primary-500/14 text-primary-200 flex items-center justify-center flex-shrink-0">
-                            <Pin className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0">
-                            <p className="text-sm font-semibold">
-                                {pinnedMessages.length} pinned message{pinnedMessages.length === 1 ? '' : 's'}
-                            </p>
-                            <p className="text-xs opacity-55 truncate">
-                                {getPinnedPreview(pinnedMessages[0])}
-                            </p>
-                        </div>
-                    </div>
-                    <span className="badge-pill">Board</span>
-                </button>
-            )}
+            <PinnedStrip messages={pinnedMessages} summary={getPinnedPreview} jump={jumpToMessage}
+                canPin={!activeChat.isGroup || isCurrentUserGroupAdmin}/>
 
             {activeChat.plansEnabled && <PlanStrip model={planning} />}
             <PlanningPanel model={planning} />
@@ -583,6 +563,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 target={chatInfo.isGroup ? { chatId: activeChat._id, chatName: chatInfo.name, chatAvatar: chatInfo.avatar } : otherUser?._id}
                 person={chatInfo.isGroup ? null : otherUser} onClose={() => setCallSetup(null)} />}
 
+            {manage && <ChatActions chat={activeChat} person={direct?otherUser:chatInfo} initial={manage} close={()=>setManage('')}/>}
             {/* Messages */}
             <div
                 ref={messagesContainerRef}
@@ -593,39 +574,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 style={{ scrollbarGutter: 'stable', overflowAnchor: 'none' }}
                 onLoadCapture={() => { if (shouldStickToBottomRef.current) scrollToBottom('auto'); }}
             >
-                {isPendingRequest && !isRequester && (
-                    <div className="mb-4 glass-card p-4 rounded-2xl border border-primary-500/20">
-                        <p className="text-sm font-medium mb-2">{otherUser?.name} wants to chat with you</p>
-                        <p className="text-xs opacity-55 mb-3">Accept to reply, or reject to remove this request.</p>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                            <button
-                                onClick={async () => {
-                                    await respondToRequest(activeChat._id, 'accept');
-                                }}
-                                className="btn-primary px-4 py-2 text-sm"
-                            >
-                                <span className="flex items-center gap-2"><Check className="w-4 h-4" /> Accept</span>
-                            </button>
-                            <button
-                                onClick={async () => {
-                                    await respondToRequest(activeChat._id, 'reject');
-                                    onBack?.();
-                                }}
-                                className="btn-glass px-4 py-2 text-sm"
-                            >
-                                <span className="flex items-center gap-2"><CloseIcon className="w-4 h-4" /> Reject</span>
-                            </button>
-                        </div>
-                    </div>
-                )}
-
-                {isPendingRequest && isRequester && (
-                    <div className="mb-4 glass-card p-4 rounded-2xl border border-white/10">
-                        <p className="text-sm font-medium">Chat request sent</p>
-                        <p className="text-xs opacity-55 mt-1">They need to accept before replying.</p>
-                    </div>
-                )}
-
+                {direct && !blocked && (isPendingRequest || !hasMoreMessages) &&
+                    <ChatRequest chat={activeChat} person={otherUser} outgoing={isRequester}/>}
                 {isLoadingMessages && messages.length === 0 && (
                     <div className="flex justify-center py-8">
                         <div className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
@@ -668,6 +618,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                     className={highlightedMessageId === message._id ? 'jump-highlight' : ''}
                                 >
                                     <MessageBubble
+                                        canPin={!activeChat.isGroup || isCurrentUserGroupAdmin}
                                         message={message}
                                         jumpToMessage={jumpToMessage}
                                         isOwn={
@@ -712,14 +663,13 @@ export default function MessageArea({ onBack, onProfileClick }) {
             <div ref={messageInputWrapperRef} className="flex-shrink-0">
                 {safetyAction && <ContactSafety action={safetyAction} person={otherUser} close={() => setSafetyAction(null)} />}
                 {blocked ? <p className="p-5 text-center text-sm">You blocked this account. <button className="underline" onClick={() => setSafetyAction('Unblock')}>Unblock</button></p> :
-                <MessageInput
+                !isPendingRequest && <MessageInput
                     chatId={activeChat._id}
                     recipientId={isSavedMessagesChat ? null : otherUser?._id}
                     isGroup={chatInfo.isGroup}
                     isGroupAdmin={isCurrentUserGroupAdmin}
                     groupSettings={groupSettings}
                     disappearingMessages={disappearingMessages}
-                    disabled={isPendingRequest && !isRequester}
                 />}
             </div>
         </div>

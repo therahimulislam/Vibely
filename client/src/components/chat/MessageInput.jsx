@@ -8,13 +8,13 @@ import PendingMessages from './PendingMessages';
 // Message input with emoji picker, image upload, and floating send button
 
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
-import { ArrowUp, Smile, Image, X, Paperclip, FileText, BarChart3, Plus, Minus, Mic, Sparkles, Reply, CalendarDays, Clock3, Trash2, Edit3 } from 'lucide-react';
+import { ArrowUp, Smile, Image, X, Paperclip, FileText, BarChart3, Plus, Minus, Mic, Sparkles, Reply, CalendarDays } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
-import { EMOJI_LIST } from '../../utils/constants';
+import { EmojiPanel, SchedulePanel, ScheduledQueue } from './ComposeTools';
 
 export default function MessageInput({
     chatId,
@@ -71,6 +71,7 @@ export default function MessageInput({
         });
     };
     const [showScheduleComposer, setShowScheduleComposer] = useState(false);
+    const [scheduleError,setScheduleError] = useState('');
     const [scheduledFor, setScheduledFor] = useState(getDefaultScheduleTime());
     const [editingScheduledMessage, setEditingScheduledMessage] = useState(null);
     const [scheduledEditText, setScheduledEditText] = useState('');
@@ -86,7 +87,6 @@ export default function MessageInput({
         deleteScheduledMessage,
         updateScheduledMessage,
         scheduledMessages,
-        isLoadingScheduledMessages,
         addMessage,
         replyingTo,
         clearReplyingTo,
@@ -339,6 +339,15 @@ export default function MessageInput({
         }
     };
 
+    const startSchedule = () => {
+        setScheduledFor(getDefaultScheduleTime());
+        setScheduleError('');
+        setEditingScheduledMessage(null);
+        setShowScheduleComposer(true);
+        setShowAttach(false);
+        setShowEmoji(false);
+    };
+
     const handleScheduleMessage = async () => {
         if ((!text.trim() && !media) || isSending || composerDisabled || isRecording || (media && mediaBlocked)) return;
 
@@ -349,7 +358,7 @@ export default function MessageInput({
             const formData = new FormData();
             formData.append('chatId', chatId);
             formData.append('text', text.trim());
-            formData.append('scheduledFor', scheduledFor);
+            formData.append('scheduledFor', new Date(scheduledFor).toISOString());
             if (media) {
                 formData.append('media', media);
                 if (voice) formData.append('voice', JSON.stringify(voice));
@@ -376,7 +385,7 @@ export default function MessageInput({
             unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
-            console.error('Schedule error:', error);
+            setScheduleError(error.response?.data?.error || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -384,6 +393,7 @@ export default function MessageInput({
 
     const openScheduledEditor = (message) => {
         if (!message) return;
+        setScheduleError('');
         setEditingScheduledMessage(message);
         setScheduledEditText(message.text || '');
         setScheduledFor(formatDateTimeLocal(new Date(message.scheduledFor)));
@@ -404,11 +414,11 @@ export default function MessageInput({
         try {
             await updateScheduledMessage(editingScheduledMessage._id, {
                 text: scheduledEditText,
-                scheduledFor,
+                scheduledFor: new Date(scheduledFor).toISOString(),
             });
             closeScheduledPanel();
         } catch (error) {
-            console.error('Update scheduled message error:', error);
+            setScheduleError(error.response?.data?.error || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -469,71 +479,10 @@ export default function MessageInput({
                 setMention(null); setShowEmoji(false); setShowAttach(false); setShowGif(false);
             }
         }}>
+            {showAttach && <button className="share-dismiss" aria-label="Close attachment menu" onClick={()=>setShowAttach(false)}/>}
             {dragging && <div className="drop-zone">Drop a file to preview</div>}
-            {(isLoadingScheduledMessages || scheduledMessages.length > 0) && (
-                <div className="mb-3 glass-card rounded-2xl px-4 py-3 animate-slide-up">
-                    <div className="flex items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-2 min-w-0">
-                            <CalendarDays className="w-4 h-4 text-primary-300" />
-                            <div className="min-w-0">
-                                <p className="text-sm font-semibold">Scheduled messages</p>
-                                <p className="text-xs opacity-50">
-                                    {isLoadingScheduledMessages
-                                        ? 'Loading your upcoming queue...'
-                                        : `${scheduledMessages.length} waiting to be delivered`}
-                                </p>
-                            </div>
-                        </div>
-                        {!showScheduleComposer && (
-                            <button
-                                onClick={() => setShowScheduleComposer(true)}
-                                className="badge-pill hover:opacity-100 opacity-80 transition-opacity"
-                                disabled={composerDisabled}
-                            >
-                                <CalendarDays className="w-3.5 h-3.5" />
-                                Schedule
-                            </button>
-                        )}
-                    </div>
-
-                    {!isLoadingScheduledMessages && scheduledMessages.length > 0 && (
-                        <div className="space-y-2 max-h-40 overflow-y-auto">
-                            {scheduledMessages.slice(0, 4).map((message) => (
-                                <div
-                                    key={message._id}
-                                    className="rounded-2xl border border-white/8 bg-white/5 px-3 py-3 flex items-start justify-between gap-3"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-2 mb-1">
-                                            <Clock3 className="w-3.5 h-3.5 text-primary-300" />
-                                            <span className="text-xs font-medium text-primary-200">
-                                                {formatScheduledDate(message.scheduledFor)}
-                                            </span>
-                                        </div>
-                                        <p className="text-sm opacity-80 truncate">
-                                            {getReplyPreview(message)}
-                                        </p>
-                                    </div>
-                                    <button
-                                        onClick={() => openScheduledEditor(message)}
-                                        className="p-2 rounded-xl hover:bg-white/5 text-primary-200 flex-shrink-0"
-                                        title="Edit scheduled message"
-                                    >
-                                        <Edit3 className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => deleteScheduledMessage(message._id)}
-                                        className="p-2 rounded-xl hover:bg-red-500/10 text-red-300 flex-shrink-0"
-                                        title="Remove scheduled message"
-                                    >
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
+            {scheduledMessages.length > 0 && <ScheduledQueue rows={scheduledMessages} edit={openScheduledEditor}
+                create={startSchedule} remove={deleteScheduledMessage} format={formatScheduledDate}/>}
 
             {replyingTo && (
                 <div className="mb-3 glass-card rounded-2xl px-4 py-3 animate-slide-up">
@@ -559,73 +508,15 @@ export default function MessageInput({
                 </div>
             )}
 
-            {(showScheduleComposer || editingScheduledMessage) && (
-                <div className="mb-3 glass-card p-4 rounded-2xl animate-slide-up border border-primary-400/15">
-                    <div className="flex items-center justify-between gap-3 mb-3">
-                        <div>
-                            <h4 className="text-sm font-semibold">
-                                {editingScheduledMessage ? 'Edit scheduled message' : 'Schedule message'}
-                            </h4>
-                            <p className="text-xs opacity-45">
-                                {editingScheduledMessage
-                                    ? 'Adjust the caption or delivery time without rebuilding the whole draft.'
-                                    : 'Pick a date and time in your time zone.'}
-                            </p>
-                        </div>
-                        <button
-                            onClick={closeScheduledPanel}
-                            className="p-2 rounded-lg hover:bg-white/5"
-                        >
-                            <X className="w-4 h-4 opacity-60" />
-                        </button>
-                    </div>
-
-                    {editingScheduledMessage ? (
-                        <div className="mb-3 rounded-2xl border border-white/8 bg-white/5 px-3 py-3">
-                            <p className="text-xs uppercase tracking-[0.18em] opacity-40 mb-2">Scheduled draft</p>
-                            <textarea
-                                value={scheduledEditText}
-                                onChange={(event) => setScheduledEditText(event.target.value)}
-                                placeholder={editingScheduledMessage.fileUrl ? 'Add an optional caption...' : 'Message text'}
-                                className="input-glass py-2.5 text-sm resize-none min-h-[88px]"
-                            />
-                            {editingScheduledMessage.fileUrl && (
-                                <p className="text-xs opacity-45 mt-2">
-                                    Attached {editingScheduledMessage.type === 'document' ? 'document' : editingScheduledMessage.type} will be sent with this draft.
-                                </p>
-                            )}
-                        </div>
-                    ) : null}
-
-                    <label className="text-xs uppercase tracking-[0.18em] opacity-45 block mb-2">
-                        Deliver on
-                    </label>
-                    <input
-                        type="datetime-local"
-                        value={scheduledFor}
-                        min={formatDateTimeLocal(new Date(Date.now() + 60000))}
-                        onChange={(event) => setScheduledFor(event.target.value)}
-                        className="input-glass py-2.5 text-sm"
-                    />
-
-                    <div className="mt-3 flex items-center justify-between gap-3">
-                        <p className="text-xs opacity-50">
-                            {editingScheduledMessage
-                                ? 'Your queued message will keep its media and update instantly.'
-                                : text.trim() || media
-                                    ? 'This draft will be removed from the composer after scheduling.'
-                                    : 'Add text or media, then choose when to deliver it.'}
-                        </p>
-                        <button
-                            onClick={editingScheduledMessage ? handleUpdateScheduledMessage : handleScheduleMessage}
-                            disabled={composerDisabled || isSending || isRecording || (editingScheduledMessage ? (!scheduledEditText.trim() && !editingScheduledMessage.fileUrl) : (!text.trim() && !media))}
-                            className="btn-primary px-4 py-2 text-sm disabled:opacity-40 disabled:cursor-not-allowed"
-                        >
-                            {editingScheduledMessage ? 'Save changes' : 'Schedule it'}
-                        </button>
-                    </div>
-                </div>
-            )}
+            {(showScheduleComposer || editingScheduledMessage) && <SchedulePanel
+                editing={!!editingScheduledMessage} text={editingScheduledMessage ? scheduledEditText : text}
+                changeText={editingScheduledMessage ? setScheduledEditText : setText}
+                file={editingScheduledMessage ? editingScheduledMessage.fileName ||
+                    (['image','video','audio','document'].includes(editingScheduledMessage.type) && editingScheduledMessage.type) : media?.name}
+                once={editingScheduledMessage ? editingScheduledMessage.viewOnce?.enabled : viewOnceEnabled}
+                pending={isSending} disabled={composerDisabled || isRecording} when={scheduledFor}
+                changeTime={setScheduledFor} format={formatDateTimeLocal} error={scheduleError}
+                send={editingScheduledMessage?handleUpdateScheduledMessage:handleScheduleMessage} close={closeScheduledPanel}/>}
 
             {showPollComposer && (
                 <div className="mb-3 glass-card p-4 rounded-2xl animate-slide-up">
@@ -702,41 +593,27 @@ export default function MessageInput({
 
             {media && <AttachmentPreview file={media} src={mediaPreview} type={mediaType} voice={voice}
                 pending={isSending} progress={uploadProgress} error={uploadError} retry={handleSend}
+                replace={file => {
+                    if (file.size > 50 * 1024 ** 2) return toast.error('Cropped photo exceeds 50 MB');
+                    setMedia(file);
+                    setMediaPreview(URL.createObjectURL(file));
+                    setUploadError('');
+                    uploadId.current = null;
+                }}
                 remove={clearSelectedMedia} viewOnce={viewOnceEnabled} toggleViewOnce={() => setViewOnceEnabled(v => !v)} />}
 
-            {/* Full emoji picker */}
-            {showEmoji && (
-                <div className="mb-2 glass-card p-3 animate-slide-up">
-                    <div className="flex items-center justify-between mb-2 px-1">
-                        <div className="text-[10px] uppercase tracking-widest opacity-35">Emojis</div>
-                        <button onClick={() => setShowEmoji(false)} className="opacity-50 hover:opacity-100">
-                            <X className="w-3.5 h-3.5" />
-                        </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1 max-h-40 overflow-y-auto no-scrollbar">
-                        {EMOJI_LIST.map((emoji) => (
-                            <button
-                                key={emoji}
-                                onClick={() => {
-                                    const input = inputRef.current;
-                                    const start = input.selectionStart;
-                                    const value = text.slice(0, start) + emoji + text.slice(input.selectionEnd);
-                                    if (value.length > 16000) return;
-                                    setText(value);
-                                    requestAnimationFrame(() => {
-                                        input.focus();
-                                        input.setSelectionRange(start + emoji.length, start + emoji.length);
-                                    });
-                                }}
-                                className="p-1.5 rounded-lg hover:bg-white/10 transition-transform hover:scale-125 text-xl flex items-center justify-center w-9 h-9"
-                                title="Add emoji"
-                            >
-                                {emoji}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
+            {showEmoji && <EmojiPanel close={()=>setShowEmoji(false)} choose={emoji=>{
+                const input=inputRef.current;
+                const start=input.selectionStart;
+                const value=text.slice(0,start)+emoji+text.slice(input.selectionEnd);
+                if (value.length>16000) return;
+                setText(value);
+                setShowEmoji(false);
+                requestAnimationFrame(()=>{
+                    input.focus();
+                    input.setSelectionRange(start+emoji.length,start+emoji.length);
+                });
+            }}/>}
 
             {showGif && <GifPicker close={() => setShowGif(false)}
                 upload={() => {
@@ -776,64 +653,24 @@ export default function MessageInput({
                 {/* Attach Menu */}
                 <div className="relative">
                     {showAttach && (
-                        <div className="absolute bottom-full mb-2 left-0 right-auto glass-card p-2 min-w-[190px] max-w-[min(16rem,calc(100vw-2rem))] pop-menu flex flex-col gap-1 z-20 animate-slide-up">
-                            <button disabled={!!media || mediaBlocked} onClick={() => { setShowGif(v => !v); setShowEmoji(false); setShowAttach(false); }}>
-                                <Sparkles size={16} /> GIF
-                            </button>
-                            <button disabled={isRecording} onClick={() => {
-                                setEditingScheduledMessage(null);
-                                setShowScheduleComposer(current => !current);
-                                if (!showScheduleComposer) setScheduledFor(getDefaultScheduleTime());
+                        <div className="share-menu spring-in" role="group" aria-label="Share and create">
+                            <button disabled={!!media || mediaBlocked} onClick={()=>{
+                                setIsDocument(false);
+                                fileInputRef.current.accept="image/*,video/*";
+                                fileInputRef.current.click();
                                 setShowAttach(false);
-                            }}>
-                                <CalendarDays size={16} /> Schedule
-                            </button>
-                            <button
-                                onClick={() => {
-                                    if (mediaBlocked) {
-                                        toast.error('Only admins can share media right now');
-                                        return;
-                                    }
-                                    setIsDocument(false);
-                                    if (fileInputRef.current) fileInputRef.current.accept = "image/*,video/*";
-                                    fileInputRef.current?.click();
-                                }}
-                                className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/10 text-sm transition-colors text-left"
-                            >
-                                <Image className="w-4 h-4 text-purple-400" />
-                                <span>Gallery</span>
-                            </button>
-                            <button
-                                onClick={() => {
-                                    if (mediaBlocked) {
-                                        toast.error('Only admins can share media right now');
-                                        return;
-                                    }
-                                    setIsDocument(true);
-                                    if (fileInputRef.current) fileInputRef.current.accept = "*";
-                                    fileInputRef.current?.click();
-                                }}
-                                className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/10 text-sm transition-colors text-left"
-                            >
-                                <FileText className="w-4 h-4 text-blue-400" />
-                                <span>Document</span>
-                            </button>
-                            {isGroup && (
-                                <button
-                                    onClick={() => {
-                                        if (pollBlocked) {
-                                            toast.error('Only admins can create polls right now');
-                                            return;
-                                        }
-                                        setShowPollComposer(true);
-                                        setShowAttach(false);
-                                    }}
-                                    className="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/10 text-sm transition-colors text-left"
-                                >
-                                    <BarChart3 className="w-4 h-4 text-emerald-400" />
-                                    <span>Poll</span>
-                                </button>
-                            )}
+                            }}><Image size={20}/>Gallery</button>
+                            <button disabled={!!media || mediaBlocked} onClick={()=>{
+                                setIsDocument(true);
+                                fileInputRef.current.accept="*";
+                                fileInputRef.current.click();
+                                setShowAttach(false);
+                            }}><FileText size={20}/>Document</button>
+                            <button disabled={!!media || mediaBlocked} onClick={()=>{setShowGif(true);setShowAttach(false);}}>
+                                <Sparkles size={20}/>GIF</button>
+                            <button disabled={isRecording} onClick={startSchedule}><CalendarDays size={20}/>Schedule</button>
+                            {isGroup && <button disabled={pollBlocked} onClick={()=>{setShowPollComposer(true);setShowAttach(false);}}>
+                                <BarChart3 size={20}/>Poll</button>}
                         </div>
                     )}
                     <button

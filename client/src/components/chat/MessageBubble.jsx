@@ -3,16 +3,18 @@
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-    CalendarDays, Bookmark, Check, CheckCheck, Clock3, Download, Edit3, EyeOff,
-    FileText, Forward, Info, Reply, SmilePlus, Star, Trash2, X, Pin
+    CalendarDays, Bookmark, Check, CheckCheck, Download, EyeOff,
+    FileText, Forward, Info, Reply, SmilePlus, Star, MoreHorizontal, X, Pin
 } from 'lucide-react';
+import { Lock } from 'lucide-react';
+import usePrivacy from '../../store/usePrivacy';
 import useSocket from '../../hooks/useSocket';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import useReminderStore from '../../store/useReminderStore';
 import useLongPress from '../../hooks/useLongPress';
 import { formatTime } from '../../utils/formatters';
-import { EMOJI_LIST } from '../../utils/constants';
+import { MessageDetails, ReactionList } from './MessageDetails';
 import AvatarFallback from '../ui/AvatarFallback';
 import VoicePlayer from './VoicePlayer';
 import { fileSize } from '../../utils/conversation';
@@ -42,45 +44,9 @@ const canEditOwnMessage = (message, isOwn) => {
     return Date.now() - createdAt <= EDIT_WINDOW_MS;
 };
 
-const formatFullDateTime = (value) => {
-    if (!value) return 'Unavailable';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return 'Unavailable';
-    return date.toLocaleString([], {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    });
-};
-
-// Compact emoji reaction clusters
-function ReactionList({ reactions, onReact }) {
-    const groups = reactions.reduce((acc, r) => {
-        const key = r.emoji;
-        acc[key] = acc[key] || { emoji: key, count: 0, users: [] };
-        acc[key].count += 1;
-        acc[key].users.push(r.userId?.name || '');
-        return acc;
-    }, {});
-
-    return Object.values(groups).map(({ emoji, count, users }) => (
-        <button
-            key={emoji}
-            onClick={() => onReact(emoji)}
-            className="reaction-pill"
-            title={users.filter(Boolean).join(', ')}
-        >
-            <span>{emoji}</span>
-            {count > 1 && <span className="text-[10px] font-semibold opacity-70">{count}</span>}
-        </button>
-    ));
-}
-
 export default memo(MessageBubble);
 
-function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile, onPlanAction, planActionType }) {
+function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile, onPlanAction, planActionType }) {
     const formatDateTimeLocal = (d) => {
         const p = (v) => `${v}`.padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -103,17 +69,13 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const [customReminderAt, setCustomReminderAt] = useState(() => formatDateTimeLocal(new Date(Date.now() + 3600000)));
     const [viewOnceViewer, setViewOnceViewer] = useState(null);
     const [showInfoModal, setShowInfoModal] = useState(false);
-    const [messageInfo, setMessageInfo] = useState(null);
-    const [isLoadingMessageInfo, setIsLoadingMessageInfo] = useState(false);
-
-
     const { emitReaction, emitDeleteMessage, emitEditMessage } = useSocket();
     const userId = useAuthStore(state => state.user?._id);
     const {
         votePoll, setReplyingTo, toggleStarMessage, togglePinMessage,
         forwardMessage, ensureSavedMessagesChat, fetchBookmarkCollections,
         createBookmarkCollection, toggleMessageInBookmarkCollection,
-        openViewOnceMessage, fetchMessageInfo,
+        openViewOnceMessage,
     } = useChatStore.getState();
     const chats = useChatStore(state => showForwardModal ? state.chats : null);
     const bookmarkCollections = useChatStore(state => showBookmarkModal ? state.bookmarkCollections : null);
@@ -135,7 +97,7 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const isStarred = (message.starredBy || []).some(e => sameId(e?._id || e, userId));
     const isPinnedMessage = !!message.isPinned;
     const isViewOnceMedia = !!message.viewOnce?.enabled && ['image', 'video'].includes(message.type);
-    const planAction = onPlanAction && !message.viewOnce?.enabled && !message.expiresAt && /^[a-f0-9]{24}$/i.test(message._id)
+    const planAction = onPlanAction && message.type !== 'sealed' && !message.viewOnce?.enabled && !message.expiresAt && /^[a-f0-9]{24}$/i.test(message._id)
         ? tab => onPlanAction(tab, {source: {id:message._id, selected:selection, poll:message.type === 'poll' ? message.poll : null}}) : null;
     const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, userId));
     const viewOnceLabel = message.type === 'video' ? 'View once video' : 'View once photo';
@@ -156,7 +118,7 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const forwardTargets = useMemo(() => {
         const q = forwardQuery.trim().toLowerCase();
         return (chats || []).map(chat => {
-            if (!chat || sameId(chat._id, message.chatId)) return null;
+            if (!chat || chat.requestStatus !== 'accepted' || sameId(chat._id, message.chatId)) return null;
             if (chat.isSavedMessages) return { chatId: chat._id, name: 'Saved Messages', subtitle: 'Personal cloud', avatar: '', isGroup: false, isSavedMessages: true };
             if (chat.isGroup) return { chatId: chat._id, name: chat.groupName || 'Group Chat', subtitle: `${(chat.participants || []).filter(Boolean).length} members`, avatar: chat.groupAvatar, isGroup: true };
             const p = (chat.participants || []).filter(Boolean).find(e => !sameId(e._id, userId));
@@ -210,20 +172,16 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const handleOpenViewOnce = async () => {
         if (isOwn || hasViewedViewOnce || isOpeningViewOnce) return;
         setIsOpeningViewOnce(true);
-        try { const d = await openViewOnceMessage(message._id); setViewOnceViewer({ mediaUrl: d.mediaUrl, type: d.type, durationSeconds: d.durationSeconds }); } finally { setIsOpeningViewOnce(false); }
-    };
-    const handleOpenInfo = async () => {
-        setShowInfoModal(true);
-        setIsLoadingMessageInfo(true);
         try {
-            const info = await fetchMessageInfo(message._id);
-            setMessageInfo(info);
-        } catch (error) {
-            setShowInfoModal(false);
-        } finally {
-            setIsLoadingMessageInfo(false);
-        }
+            const d = await openViewOnceMessage(message._id);
+            setViewOnceViewer({ mediaUrl: d.mediaUrl, type: d.type, durationSeconds: d.durationSeconds });
+        } catch {
+            // The store reports expired and already-opened messages.
+        } finally { setIsOpeningViewOnce(false); }
     };
+    const handleOpenInfo = () => setShowInfoModal(true);
+    const selectedReaction=message.reactions?.find(row=>sameId(row.userId?._id || row.userId,userId))?.emoji;
+    const pin=canPin && !isViewOnceMedia ? ()=>togglePinMessage(message._id).catch(()=>{}) : null;
 
     const StatusIcon = () => {
         if (!isOwn) return null;
@@ -262,54 +220,16 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                 >
 
                     <span aria-hidden="true" className="swipe-cue"><Reply size={17} /></span>
-                    {/* ── Floating action pill — appears above bubble on hover ── */}
-                    <div className={`absolute -top-9 ${isOwn ? 'right-0' : 'left-0'} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto`}>
+                    <div className={`hover-tools ${isOwn ? 'right-0' : 'left-0'}`}>
                         <div className="msg-action-pill">
-                            <ActionBtn icon={<SmilePlus className="w-3.5 h-3.5" />} title="React" onClick={() => setShowReactions(v => !v)} />
-                            <ActionBtn icon={<Reply className="w-3.5 h-3.5" />} title="Reply" onClick={() => setReplyingTo(message)} />
-                            <ActionBtn
-                                icon={<Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-amber-300 text-amber-300' : ''}`} />}
-                                title={isStarred ? 'Unstar' : 'Star'}
-                                onClick={() => toggleStarMessage(message._id)}
-                            />
-                            {!isViewOnceMedia && <ActionBtn icon={<Forward className="w-3.5 h-3.5" />} title="Forward" onClick={() => setShowForwardModal(true)} />}
-                            {!isViewOnceMedia && (
-                                <ActionBtn
-                                    icon={<Pin className={`w-3.5 h-3.5 ${isPinnedMessage ? 'text-primary-300' : ''}`} />}
-                                    title={isPinnedMessage ? 'Unpin' : 'Pin'}
-                                    onClick={() => togglePinMessage(message._id)}
-                                />
-                            )}
-                            {planAction && <ActionBtn icon={<CalendarDays size={14} />} title="Planning actions" onClick={showActions} />}
-                            <ActionBtn icon={<Bookmark className="w-3.5 h-3.5" />} title="Bookmark" onClick={() => setShowBookmarkModal(true)} />
-                            <ActionBtn icon={<Clock3 className="w-3.5 h-3.5" />} title="Remind me" onClick={() => setShowReminderModal(true)} />
-                            {isOwn && <ActionBtn icon={<Info className="w-3.5 h-3.5" />} title="Info" onClick={handleOpenInfo} />}
-                            {isOwn && message.type === 'text' && canEditMessage && (
-                                <ActionBtn icon={<Edit3 className="w-3.5 h-3.5" />} title="Edit" onClick={() => { setIsEditing(true); setEditText(message.text); }} />
-                            )}
-                            {isOwn && (
-                                <>
-                                    <ActionBtn icon={<Trash2 className="w-3.5 h-3.5" />} title="Delete for me" danger onClick={() => handleDelete('me')} />
-                                    <ActionBtn icon={<Trash2 className="w-3.5 h-3.5 text-red-400" />} title="Delete for everyone" danger onClick={() => handleDelete('everyone')} />
-                                </>
-                            )}
+                            <ActionBtn icon={<SmilePlus size={16}/>} title="React" onClick={()=>setShowReactions(true)}/>
+                            <ActionBtn icon={<Reply size={16}/>} title="Reply" onClick={()=>setReplyingTo(message)}/>
+                            {pin && <ActionBtn icon={<Pin size={16}/>} title={isPinnedMessage?'Unpin':'Pin'} onClick={pin}/>}
+                            <ActionBtn icon={<Info size={16}/>} title="Info" onClick={handleOpenInfo}/>
+                            {planAction && <ActionBtn icon={<CalendarDays size={16}/>} title="Planning actions" onClick={showActions}/>}
+                            <ActionBtn icon={<MoreHorizontal size={16}/>} title="Message options" onClick={showActions}/>
                         </div>
                     </div>
-
-                    {/* Reaction picker — scrollable for large emoji list */}
-                    {showReactions && (
-                        <div className={`absolute -top-14 ${isOwn ? 'right-0' : 'left-0'} glass-card z-30 animate-bounce-in`}
-                            style={{ width: 'min(320px, 90vw)' }}>
-                            <div className="flex flex-wrap gap-0.5 p-2 max-h-36 overflow-y-auto">
-                                {EMOJI_LIST.map(emoji => (
-                                    <button key={emoji} onClick={() => handleReaction(emoji)}
-                                        className="p-1.5 rounded-xl hover:bg-white/10 transition-transform hover:scale-125 text-lg leading-none">
-                                        {emoji}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
 
                     {/* Sender name (group) */}
                     {isGroup && !isOwn && showAvatar && sender.name && (
@@ -319,12 +239,7 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                     {/* Bubble */}
                     <div className={`${isOwn ? 'bubble-sent' : 'bubble-received'} ${message.type === 'text' && !isEditing ? 'text-bubble' : ''} px-3.5 py-2.5`}>
 
-                        {isPinnedMessage && (
-                            <div className="flex items-center gap-1.5 mb-2">
-                                <Pin className="w-3 h-3 text-white/50" />
-                                <span className="text-[10px] font-bold uppercase tracking-widest opacity-50">Pinned</span>
-                            </div>
-                        )}
+                        {isPinnedMessage && <div className="pin-mark"><Pin size={13}/>Pinned</div>}
 
                         {message.forwardedFrom?.senderName && (
                             <div className="flex items-center gap-1.5 mb-2 pb-2 border-b border-white/10">
@@ -376,27 +291,13 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                         {isViewOnceMedia && (
                             <button type="button" onClick={handleOpenViewOnce}
                                 disabled={isOwn || hasViewedViewOnce || isOpeningViewOnce}
-                                className={`mb-2 w-full rounded-[16px] border px-4 py-3.5 text-left transition-all ${
-                                    isOwn || hasViewedViewOnce
-                                        ? 'border-white/8 cursor-default opacity-75'
-                                        : 'border-primary-400/25 hover:border-primary-300/40 hover:bg-primary-500/10'
-                                }`}
-                                style={{ background: isOwn || hasViewedViewOnce ? 'rgba(255,255,255,0.04)' : 'rgba(8,105,84,0.08)' }}
-                            >
-                                <div className="flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-[14px] flex items-center justify-center text-white"
-                                        style={{ background: 'var(--gradient-primary)', boxShadow: '0 6px 16px rgba(8,105,84,0.30)' }}>
-                                        <EyeOff className="w-5 h-5" />
-                                    </div>
-                                    <div className="min-w-0">
-                                        <p className="text-sm font-semibold">{viewOnceLabel}</p>
-                                        <p className="text-xs opacity-50 mt-0.5">
-                                            {isOwn
-                                                ? (message.viewOnce?.views || []).length > 0 ? 'Opened' : 'Opens once per recipient'
-                                                : hasViewedViewOnce ? 'Already viewed' : isOpeningViewOnce ? 'Opening…' : 'Tap to open'}
-                                        </p>
-                                    </div>
-                                </div>
+                                className="once-card">
+                                <EyeOff/>
+                                <span><b>{viewOnceLabel}</b>
+                                    <small>{isOwn
+                                        ? (message.viewOnce?.views || []).length > 0 ? 'Opened' : 'Once per recipient · '+(message.viewOnce.durationSeconds||10)+'s'
+                                        : hasViewedViewOnce ? 'Already viewed' : isOpeningViewOnce ? 'Opening…' : 'Tap to open · '+(message.viewOnce.durationSeconds||10)+'s'}</small>
+                                </span>
                             </button>
                         )}
 
@@ -447,6 +348,12 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                             </div>
                         )}
 
+                        {message.type === 'sealed' &&
+                            <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
+                                onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
+                                <Lock size={19}/><span><b className="block text-sm">Encrypted message</b>
+                                    <span className="text-xs opacity-80">Open privately</span></span>
+                            </button>}
                         {/* Text / editing */}
                         {isEditing ? (
                             <div className="flex items-center gap-2 mt-1">
@@ -470,7 +377,8 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                         )}
 
                         {/* Timestamp row */}
-                        <div className="bubble-time flex items-center gap-1 mt-1 justify-end">
+                        <button type="button" title="Message details" onClick={handleOpenInfo}
+                            className="bubble-time flex items-center gap-1 mt-1 justify-end">
                             {isStarred && <Star className="w-3 h-3 text-amber-300 fill-current" />}
                             {isPinnedMessage && <Pin className="w-3 h-3 text-primary-200/70" />}
                             {message.isEdited && <span className="text-[10px] italic opacity-35">edited</span>}
@@ -478,13 +386,13 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                                 {formatTime(message.createdAt)}
                             </span>
                             <StatusIcon />
-                        </div>
+                        </button>
                     </div>
 
                     {/* Reactions row */}
                     {message.reactions?.length > 0 && (
                         <div className={`flex flex-wrap gap-1 mt-1 ${isOwn ? 'justify-end' : 'justify-start'}`}>
-                            <ReactionList reactions={message.reactions} onReact={handleReaction} />
+                            <ReactionList reactions={message.reactions} react={handleReaction} />
                         </div>
                     )}
                 </div>
@@ -591,33 +499,18 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                 <ViewOnceMediaViewer mediaUrl={viewOnceViewer.mediaUrl} type={viewOnceViewer.type}
                     durationSeconds={viewOnceViewer.durationSeconds} onClose={() => setViewOnceViewer(null)} />
             )}
-            {showInfoModal && (
-                <PremiumModal
-                    title="Message Info"
-                    subtitle="See when this message was sent, edited, and read."
-                    onClose={() => {
-                        setShowInfoModal(false);
-                        setMessageInfo(null);
-                    }}
-                >
-                    {isLoadingMessageInfo ? (
-                        <div className="flex items-center justify-center py-10">
-                            <div className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
-                        </div>
-                    ) : (
-                        <MessageInfoCard message={message} messageInfo={messageInfo} />
-                    )}
-                </PremiumModal>
-            )}
-
-            {/* Long-press / right-click context bottom sheet */}
-            {showContextSheet && (
+            {showInfoModal && <MessageDetails message={message} own={isOwn} summary={getMessageSnippet(message)}
+                close={()=>setShowInfoModal(false)}/>}
+            {(showContextSheet || showReactions) && (
                 <MessageContextSheet
+                    summary={getMessageSnippet(message)}
+                    reactionsOnly={showReactions}
+                    selected={selectedReaction}
                     message={message}
                     isOwn={isOwn}
                     isStarred={isStarred}
                     isPinned={isPinnedMessage}
-                    onClose={() => setShowContextSheet(false)}
+                    onClose={()=>{setShowContextSheet(false);setShowReactions(false);}}
                     onPlan={planAction && planActionType === 'create' ? () => planAction('create') : null}
                     onEditPlan={planAction && planActionType === 'edit' ? () => planAction('edit') : null}
                     onDecision={planAction ? () => planAction('decide') : null}
@@ -625,10 +518,10 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                     onReply={() => setReplyingTo(message)}
                     onStar={() => toggleStarMessage(message._id)}
                     onForward={() => setShowForwardModal(true)}
-                    onPin={() => togglePinMessage(message._id)}
+                    onPin={pin}
                     onBookmark={() => setShowBookmarkModal(true)}
                     onRemind={() => setShowReminderModal(true)}
-                    onInfo={isOwn ? handleOpenInfo : null}
+                    onInfo={handleOpenInfo}
                     canEdit={canEditMessage}
                     onEdit={() => { setIsEditing(true); setEditText(message.text); setShowContextSheet(false); }}
                     onDeleteMe={() => handleDelete('me')}
@@ -674,104 +567,6 @@ function EmptyState({ text }) {
     return (
         <div className="rounded-[18px] border border-dashed border-white/10 bg-white/3 px-4 py-5 text-center text-sm opacity-45">
             {text}
-        </div>
-    );
-}
-
-function MessageInfoCard({ message, messageInfo }) {
-    const safeInfo = messageInfo || {};
-    const readBy = Array.isArray(safeInfo.readBy) ? safeInfo.readBy : [];
-    const pendingReaders = Array.isArray(safeInfo.pendingReaders) ? safeInfo.pendingReaders : [];
-
-    return (
-        <div className="space-y-4">
-            <div className="rounded-[18px] border border-white/8 bg-white/4 px-4 py-3">
-                <p className="text-sm font-semibold mb-1">Message</p>
-                <p className="text-sm opacity-70 break-words whitespace-pre-wrap">
-                    {message?.text || getMessageSnippet(message)}
-                </p>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-                <InfoBlock label="Sent" value={formatFullDateTime(safeInfo.createdAt || message?.createdAt)} />
-                <InfoBlock
-                    label="Edit Window"
-                    value={safeInfo.canEdit && safeInfo.editableUntil
-                        ? `Until ${formatFullDateTime(safeInfo.editableUntil)}`
-                        : 'Ended'}
-                />
-                <InfoBlock
-                    label="Edited"
-                    value={safeInfo.isEdited
-                        ? formatFullDateTime(safeInfo.editedAt || safeInfo.updatedAt)
-                        : 'Not edited'}
-                />
-                <InfoBlock label="Status" value={safeInfo.status ? `${safeInfo.status}`.replace(/^./, (char) => char.toUpperCase()) : 'Sent'} />
-            </div>
-
-            <div className="rounded-[18px] border border-white/8 bg-white/4 p-4">
-                <div className="flex items-center justify-between gap-3 mb-3">
-                    <div>
-                        <p className="text-sm font-semibold">Read Receipts</p>
-                        <p className="text-xs opacity-45 mt-0.5">See who has read this message and when.</p>
-                    </div>
-                    <span className="badge-pill !bg-primary-500/15 !text-primary-200">
-                        {readBy.length} read
-                    </span>
-                </div>
-
-                {readBy.length > 0 ? (
-                    <div className="space-y-2">
-                        {readBy.map((entry) => {
-                            const person = entry.user || {};
-                            return (
-                                <div key={`${person._id || person.username || 'reader'}-${entry.seenAt || ''}`} className="flex items-center gap-3 rounded-2xl border border-white/8 bg-white/5 px-3 py-3">
-                                    <div className="w-10 h-10 rounded-full overflow-hidden ring-1 ring-white/10 flex-shrink-0">
-                                        {person.avatar ? (
-                                            <img src={person.avatar} alt={person.name} className="w-full h-full object-cover" />
-                                        ) : (
-                                            <AvatarFallback name={person.name} className="text-sm" />
-                                        )}
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                        <p className="text-sm font-semibold truncate">{person.name || 'Reader'}</p>
-                                        <p className="text-xs opacity-45 truncate">
-                                            {person.username ? `@${person.username}` : 'Read receipt'}
-                                        </p>
-                                    </div>
-                                    <p className="text-xs opacity-55 text-right flex-shrink-0">
-                                        {formatFullDateTime(entry.seenAt)}
-                                    </p>
-                                </div>
-                            );
-                        })}
-                    </div>
-                ) : (
-                    <EmptyState text="No one has read this message yet." />
-                )}
-            </div>
-
-            {pendingReaders.length > 0 && (
-                <div className="rounded-[18px] border border-white/8 bg-white/4 p-4">
-                    <p className="text-sm font-semibold mb-3">Still Waiting On</p>
-                    <div className="flex flex-wrap gap-2">
-                        {pendingReaders.map((person) => (
-                            <span key={person._id} className="badge-pill">
-                                {person.name || person.username || 'Member'}
-                            </span>
-                        ))}
-                    </div>
-                </div>
-            )}
-        </div>
-    );
-}
-
-function InfoBlock({ label, value }) {
-    return (
-        <div className="rounded-[18px] border border-white/8 bg-white/4 px-4 py-3">
-            <p className="text-[10px] uppercase tracking-widest opacity-38 mb-1.5">{label}</p>
-            <p className="text-sm font-medium opacity-80">{value}</p>
         </div>
     );
 }

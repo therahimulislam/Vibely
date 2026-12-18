@@ -14,6 +14,7 @@ const defaults = { text: '', filter: 'all', senderId: '', from: '', to: '' };
 
 function preview(message) {
     if (message.isDeleted) return 'Deleted message';
+    if (message.type === 'sealed') return 'Encrypted message';
     if (message.viewOnce?.enabled) return 'View once ' + (message.type === 'video' ? 'video' : 'photo');
     if (message.type === 'poll') return message.poll?.question;
     return [message.type === 'document' && message.fileName, message.text].filter(Boolean).join(' · ')
