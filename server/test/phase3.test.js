@@ -398,3 +398,33 @@ test('new direct chats require recipient approval across every send path, includ
     await request('messages/send',peer,'POST',{chatId,text:'new message'},201);
     assert.equal((await request('messages/'+chatId,alice)).messages.length,1);
 });
+
+test('thread calls are paged by owner and chat, and clearing a chat keeps personal call history', async () => {
+    const group = await Chat.create({isGroup:true,groupName:'Studio',groupOwner:alice.user._id,
+        participants:[alice.user._id,bob.user._id]});
+    const History = mongoose.models.CallHistory;
+    const record = (owner,chatId) => ({owner,chatId,trace:randomUUID(),kind:'audio',startedAt:new Date(),endedAt:new Date()});
+    await History.insertMany([
+        ...Array.from({length:41},()=>record(alice.user._id,group.id)),
+        record(alice.user._id,chat.id),record(bob.user._id,group.id),
+    ]);
+    const path = 'security/calls?chatId='+group.id;
+    const summaries = async () => (await request('security/calls?latest=1',alice)).calls.filter(c=>c.chatId===group.id);
+    const page = await request(path,alice);
+    assert.deepEqual(await summaries(), [page.calls[0]]);
+    await request(path+'&latest=1',alice,'GET',null,400);
+    assert.equal(page.calls.length,40);
+    assert.ok(page.calls.every(c=>c.chatId===group.id && c.result==='missed'));
+    const older = await request(path+'&before='+page.next,alice);
+    assert.equal(older.calls.length,1);
+    assert.equal(older.next,null);
+    await request('security/calls?chatId=invalid',alice,'GET',null,400);
+    await request('chats/'+group.id+'/history',alice,'DELETE');
+    assert.deepEqual(await summaries(), []);
+    assert.equal((await request(path,alice)).calls.length,0);
+    assert.equal((await request(path,bob)).calls.length,1);
+    assert.ok((await request('security/calls',alice)).calls.some(c=>c.chatId===group.id));
+    const fresh = await History.create(record(alice.user._id,group.id));
+    assert.deepEqual((await request(path,alice)).calls.map(c=>c._id),[fresh.id]);
+    assert.deepEqual((await summaries()).map(c=>c._id),[fresh.id]);
+});

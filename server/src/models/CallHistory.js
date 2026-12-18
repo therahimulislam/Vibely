@@ -12,7 +12,9 @@ const schema = new Schema({
     joinedAt: Date,
     endedAt: Date,
     declined: Boolean,
+    hiddenInChat: Boolean,
 });
 schema.index({owner:1,_id:-1});
+schema.index({owner:1,chatId:1,_id:-1});
 schema.index({trace:1,owner:1},{unique:true});
 module.exports = model('CallHistory',schema);

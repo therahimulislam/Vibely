@@ -56,6 +56,28 @@
 .v-person [data-missed=true], .v-person [data-missed=true] svg { color: var(--gold); font-weight: 700; }
 .history-line { gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: -8px; }
 .history-call { width: 40px; padding: 0; background: var(--soft); }
+.call-outcome { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.call-outcome svg { flex: none; color: var(--green); }
+.call-outcome[data-missed=true], .call-outcome[data-missed=true] svg { color: var(--gold); }
+.thread-call { display: flex; margin: 10px 0; }
+.thread-call[data-outgoing=true] { justify-content: flex-end; }
+.thread-call button {
+  max-width: 100%; display: flex; align-items: center; text-align: left; gap: 10px;
+  padding: 12px 14px; background: var(--pane); border: 1px solid var(--line);
+  border-radius: 20px 20px 20px 6px; box-shadow: 0 2px 6px #08292208;
+}
+.thread-call[data-outgoing=true] button { background: var(--soft); border-radius: 20px 20px 6px 20px; }
+.thread-call button:not(:disabled):hover { border-color: var(--green); }
+.thread-call .call-symbol {
+  display: grid; place-items: center; flex: none; width: 39px; height: 39px; border-radius: 50%;
+  color: var(--green); background: var(--soft);
+}
+.thread-call[data-outgoing=true] .call-symbol { background: var(--pane); }
+.thread-call[data-missed=true] .call-symbol { color: var(--gold); background: color-mix(in srgb, var(--gold) 13%, var(--pane)); }
+.thread-call strong { display: block; font-size: 14px; margin-bottom: 2px; }
+.thread-call strong::first-letter { text-transform: uppercase; }
+.thread-call time { align-self: end; white-space: nowrap; font-size: 11px; color: var(--muted); }
+.older-calls { display: block; margin: 8px auto; color: var(--green); font-size: 13px; padding: 8px 16px; }
 .schedule-date { background: var(--soft); color: var(--green); padding: 16px; border-radius: 18px; gap: 14px; }
 .schedule-presets, .schedule-fields { display: flex; gap: 8px; }
 .schedule-fields label, .schedule-presets button { flex: 1; }

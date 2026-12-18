@@ -4,6 +4,7 @@
 const Chat = require('../models/Chat');
 const User = require('../models/User');
 const Message = require('../models/Message');
+const CallHistory = require('../models/CallHistory');
 const fs = require('fs');
 const { uploadAvatar } = require('../services/cloudinaryService');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
@@ -389,7 +390,7 @@ exports.toggleArchiveChat = async (req, res) => {
         res.status(500).json({ error: 'Server error' });
     }
 };
-// DELETE /api/chats/:id - Delete chat for current user
+// DELETE /api/chats/:id/history - Keep the owner's separate Calls list intact.
 exports.clearChat = async (req,res,next) => {
     try {
         const chat = await Chat.findOne({_id:req.params.id,participants:req.userId});
@@ -399,6 +400,9 @@ exports.clearChat = async (req,res,next) => {
         await Message.updateMany({
             chatId:chat._id, createdAt:{$lte:through}, deletedFor:{$ne:req.userId},
         },{$addToSet:{deletedFor:req.userId}}, {timestamps:false});
+        await CallHistory.updateMany({
+            owner:req.userId, chatId:chat._id, startedAt:{$lte:through}, hiddenInChat:{$ne:true},
+        },{$set:{hiddenInChat:true}});
         await Chat.updateOne({_id:chat._id,lastMessage:chat.lastMessage},
             {$set:{['unreadCount.'+req.userId]:0}}, {timestamps:false});
         req.app.get('io')?.to('user:'+req.userId).emit('historyCleared',{chatId:String(chat._id)});

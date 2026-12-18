@@ -50,7 +50,7 @@ export default function ChatActions({chat,person,open,close,initial=''}) {
         </div>
         {confirm ? <>
             <p>{removing?'This removes the conversation from your inbox. It can return when a new message arrives.':
-                'Remove all existing messages from your history on every device. This chat will stay in your inbox.'}</p>
+                'Remove messages and call entries from this conversation on all your devices. The chat stays in your inbox and your Calls list stays intact.'}</p>
             {removing && <label className="erase-choice"><input type="checkbox" disabled={busy} checked={erase} onChange={e=>setErase(e.target.checked)}/>Also clear my chat history</label>}
             <small className="muted">Only your account is affected. Clearing history cannot be undone. Scheduled messages stay in the queue.</small>
             {error && <p role="alert">{error}</p>}

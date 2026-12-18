@@ -1,11 +1,12 @@
+const { Types } = require('mongoose');
 const History = require('../models/CallHistory');
 const Call = require('../models/Call');
 
 // Keep the live call available if historical storage is temporarily unavailable.
-async function save(io, owners, action) {
+async function save(io, chatId, owners, action) {
     try {
         await action();
-        for (const id of owners) io.to('user:'+id).emit('historyChanged');
+        for (const id of owners) io.to('user:'+id).emit('historyChanged', {chatId:String(chatId)});
     } catch {
         console.error('Call history update unavailable');
     }
@@ -13,7 +14,7 @@ async function save(io, owners, action) {
 function begin(io, call, offline = false) {
     const owners = [call.host, ...(call.to ? [call.to] : call.invited)];
     const now = new Date();
-    return save(io, owners, () => History.insertMany(owners.map(owner=>({
+    return save(io, call.chatId, owners, () => History.insertMany(owners.map(owner=>({
         owner, trace:call.trace, chatId:call.chatId, group:!!call.room, kind:call.kind,
         startedAt:now, outgoing:owner === call.host, endedAt:offline ? now : undefined,
     }))));
@@ -21,7 +22,7 @@ function begin(io, call, offline = false) {
 function answer(io,call,id) {
     const owners = [call.host,id];
     const joinedAt = new Date();
-    return save(io,owners,async ()=>{
+    return save(io,call.chatId,owners,async ()=>{
         await History.updateMany({
             trace:call.trace,owner:{$in:owners},joinedAt:null,endedAt:null,
         },{$set:{joinedAt}});
@@ -38,17 +39,35 @@ function finish(io,call,{owner,declined=false}={}) {
     if (!call?.trace) return;
     const owners = owner ? [owner] : [call.host,...(call.to ? [call.to] :
         [...call.invited,...call.peers.map(peer=>peer.id)])];
-    return save(io,new Set(owners),()=>History.updateMany({
+    return save(io,call.chatId,new Set(owners),()=>History.updateMany({
         trace:call.trace,endedAt:null,...(owner ? {owner} : {}),
     },{$set:{endedAt:new Date(),declined}}));
 }
 async function list(req,res,next) {
     try {
-        const {before} = req.query;
-        if (before && !/^[a-f0-9]{24}$/.test(before)) return res.status(400).json({error:'Invalid cursor'});
-        const results = await History.find({owner:req.userId,...(before ? {_id:{$lt:before}} : {})})
-            .sort({_id:-1}).limit(41).lean();
-        const rows = results.slice(0,40);
+        const {before, chatId, latest} = req.query;
+        if (latest != null && (latest !== '1' || chatId != null || before != null)) {
+            return res.status(400).json({error:'Invalid call summary query'});
+        }
+        const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
+        const filter = {owner:req.userId};
+        if (before != null) {
+            if (!validId(before)) return res.status(400).json({error:'Invalid cursor'});
+            filter._id = {$lt:before};
+        }
+        if (chatId != null) {
+            if (!validId(chatId)) return res.status(400).json({error:'Invalid chat'});
+            filter.chatId = chatId;
+            filter.hiddenInChat = {$ne:true};
+        }
+        // A busy thread must not push other chats' previews off the first page.
+        const results = latest ? await History.aggregate([
+            {$match:{owner:new Types.ObjectId(req.userId),hiddenInChat:{$ne:true}}},
+            {$sort:{chatId:1,_id:-1}},
+            {$group:{_id:'$chatId',latest:{$first:'$$ROOT'}}},
+            {$replaceRoot:{newRoot:'$latest'}},
+        ]) : await History.find(filter).sort({_id:-1}).limit(41).lean();
+        const rows = latest ? results : results.slice(0,40);
         const pending = rows.filter(row=>!row.endedAt).map(row=>row.trace);
         const active = new Set(pending.length ? await Call.distinct('trace',{
             trace:{$in:pending}, expiresAt:{$gt:new Date()},
@@ -60,14 +79,14 @@ async function list(req,res,next) {
             return {_id,chatId,kind,group,outgoing,startedAt,result,
                 seconds:joinedAt && endedAt ? Math.max(0,Math.round((endedAt-joinedAt)/1000)) : null};
         });
-        res.json({calls,next:results.length>40 ? rows.at(-1)._id : null});
+        res.json({calls,next:!latest && results.length>40 ? rows.at(-1)._id : null});
     } catch(err) { next(err); }
 }
 async function remove(req,res,next) {
     try {
         if (!/^[a-f0-9]{24}$/.test(req.params.id)) return res.sendStatus(400);
-        await History.deleteOne({_id:req.params.id,owner:req.userId});
-        req.app.get('io')?.to('user:'+req.userId).emit('historyChanged');
+        const removed = await History.findOneAndDelete({_id:req.params.id,owner:req.userId});
+        if (removed) req.app.get('io')?.to('user:'+req.userId).emit('historyChanged',{chatId:String(removed.chatId)});
         res.sendStatus(204);
     } catch(err) {next(err);}
 }

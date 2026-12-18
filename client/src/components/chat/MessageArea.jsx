@@ -1,7 +1,7 @@
 // client/src/components/chat/MessageArea.jsx
 // Main chat message area with header, messages, and input
 
-import { Fragment, useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useCallback, useState, useLayoutEffect } from 'react';
 import usePlanning from '../plans/usePlanning';
 import PlanCard, { PlanStrip } from '../plans/PlanCard';
 import { PlanningPanel } from '../plans/Planning';
@@ -15,6 +15,8 @@ import useOutbox from '../../store/useOutbox';
 import ContactSafety from './ContactSafety';
 import ConversationSearch from './ConversationSearch';
 import CallSetup from '../call/CallSetup';
+import CallRecord from '../call/CallRecord';
+import useCallHistory from '../../hooks/useCallHistory';
 import useCallStore from '../../store/useCallStore';
 import { PinnedStrip } from './MessageDetails';
 import ChatActions from './ChatActions';
@@ -47,6 +49,11 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const [safetyAction, setSafetyAction] = useState(null);
     const [callSetup, setCallSetup] = useState(null);
     const callBusy = useCallStore(state => state.isInCall || state.isCalling || state.isReceivingCall);
+    const history = useCallHistory({
+        chatId:activeChat && !activeChat.isSavedMessages &&
+            (activeChat.isGroup || activeChat.requestStatus === 'accepted') ? activeChat._id : null,
+    });
+    const callScroll = useRef(null);
     const messagesContainerRef = useRef(null);
     const messageRefs = useRef({});
     const messageInputWrapperRef = useRef(null);
@@ -232,6 +239,17 @@ export default function MessageArea({ onBack, onProfileClick }) {
         });
     }, []);
 
+    useLayoutEffect(() => {
+        const container = messagesContainerRef.current;
+        if (!container) return;
+        if (callScroll.current != null && !history.loading) {
+            container.scrollTop += container.scrollHeight - callScroll.current;
+            callScroll.current = null;
+        } else if (shouldStickToBottomRef.current && !loadingOlderRef.current) {
+            scrollToBottom('auto');
+        }
+    }, [history.calls, history.loading, scrollToBottom]);
+
     const requestOlderMessages = useCallback(() => {
         const container = messagesContainerRef.current;
         if (!container || !hasMoreMessages || isLoadingMessages || loadingOlderRef.current) return;
@@ -379,12 +397,22 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
     // Group messages by date
     const anchor = plan && messages.findLast(message => Date.parse(message.createdAt) <= Date.parse(plan.createdAt));
-    const groupedMessages = messages.reduce((groups, msg) => {
-        const date = new Date(msg.createdAt).toDateString();
-        if (!groups[date]) groups[date] = [];
-        groups[date].push(msg);
+    // Only merge calls into the displayed message window. Receipts, message cursors and
+    // planning sources must still operate on the original list of messages.
+    const groupedMessages = useMemo(() => {
+        const first = hasMoreMessages && messages.length ? Date.parse(messages[0].createdAt) : 0;
+        const timeline = history.calls
+            .filter(call => Date.parse(call.startedAt) >= first)
+            .map(call => ({ call, createdAt:call.startedAt }));
+        timeline.push(...messages);
+        timeline.sort((a,b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        const groups = {};
+        for (const row of timeline) {
+            const day = new Date(row.createdAt).toDateString();
+            (groups[day] ??= []).push(row);
+        }
         return groups;
-    }, {});
+    }, [history.calls, messages, hasMoreMessages]);
 
     // Use fallback if name is missing but it's a valid chat (e.g. group with no name)
     if (!chatInfo.name && !otherUser && !activeChat.isGroup && !isSavedMessagesChat) return null;
@@ -593,6 +621,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     </div>
                 )}
 
+                {history.error && <button className="older-calls" onClick={history.reload}>Couldn’t load calls · Retry</button>}
                 {plan && !anchor && !hasMoreMessages && <PlanCard model={planning} inline />}
                 {Object.entries(groupedMessages).map(([date, msgs]) => (
                     <div key={date}>
@@ -607,7 +636,17 @@ export default function MessageArea({ onBack, onProfileClick }) {
                             </span>
                         </div>
 
-                        {msgs.map((message, index) => (
+                        {msgs.map((message, index) => message.call ? (
+                            <Fragment key={'call-' + message.call._id}>
+                                {history.next && message.call === history.calls.at(-1) &&
+                                    <button className="older-calls" disabled={history.loading} onClick={()=>{
+                                        callScroll.current = messagesContainerRef.current.scrollHeight;
+                                        history.older();
+                                    }}>Load older calls</button>}
+                                <CallRecord call={message.call} canCall={!callBusy && !blocked && !isPendingRequest}
+                                    onCall={setCallSetup}/>
+                            </Fragment>
+                        ) : (
                             <Fragment key={message._id}>
                                 <div
                                     ref={(node) => {
