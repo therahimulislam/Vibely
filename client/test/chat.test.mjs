@@ -19,6 +19,7 @@ const A = { _id: 'A' }, B = { _id: 'B' };
 const message = (chatId, id = chatId) => ({ _id: id, chatId, senderId: 'peer', createdAt: '2026-12-17' });
 let pending;
 beforeEach(() => {
+    state().clearCachedHistory();
     store.setState(store.getInitialState(), true);
     auth.setState({ user: { _id: 'me' }, isAuthenticated: true });
     store.setState({ chats: [A,B] });
@@ -56,6 +57,53 @@ test('A → B → A drops stale pages and searches, including same chat', async 
     assert.deepEqual(state().messages.map(m => m._id), ['fresh']);
     assert.deepEqual(state().messageSearchResults, []);
 });
+test('warm chat paint excludes short-lived data, reconciles stale rows and respects logout', async () => {
+    await loadChat(A)(message('A','old'),message('A','remove'),
+        {...message('A','secret'),viewOnce:{enabled:true}}, {...message('A','timed'),expiresAt:'2099-01-01'},
+        {...message('A','sealed'),type:'sealed'}, {...message('A','envelope'),privateEnvelope:{}},
+        {...message('A','quoted'),replyTo:{...message('A','once'),viewOnce:{enabled:true}}});
+    await loadChat(B)();
+    state().removeMessage('remove');
+    const refresh = loadChat(A);
+    assert.deepEqual(state().messages.map(m=>m._id),['old']);
+    state().addMessage(message('A','live'));
+    await refresh(message('A','fresh'));
+    assert.deepEqual(state().messages.map(m=>m._id).sort(),['fresh','live']);
+    auth.setState({user:{_id:'another'}});
+    const newUser = loadChat(A);
+    assert.equal(state().messages.length,0);
+    await newUser();
+});
+
+test('recent chat pages expire, stay bounded and invalidate after membership changes', async () => {
+    const now = Date.now;
+    const clock = now();
+    try {
+        Date.now = () => clock;
+        const group = { ...A, participants:[{_id:'me'},{_id:'peer'}] };
+        await loadChat(group)(message('A','personal'));
+        let refresh = loadChat({...group,participants:[{_id:'me'}]});
+        assert.equal(state().messages.length,0);
+        await refresh();
+        await loadChat(A)(message('A','expired'));
+        Date.now = () => clock + 180001;
+        refresh = loadChat(A);
+        assert.equal(state().messages.length,0);
+        await refresh(message('A','oldest'));
+        for (let i=0; i<12; i++) {
+            const id='chat'+i;
+            await loadChat({_id:id})(message(id));
+        }
+        refresh = loadChat(A);
+        assert.equal(state().messages.length,0);
+        await refresh(message('A'));
+        auth.setState({user:{_id:'me',blockedUsers:['peer']}});
+        refresh=loadChat(A);
+        assert.equal(state().messages.length,0);
+        await refresh();
+    } finally {Date.now=now;}
+});
+
 test('duplicate background event adds only one unread', async () => {
     await loadChat(B)();
     state().addMessage(message('A'));
@@ -247,4 +295,41 @@ test('reconfirmation compares with the version each attendee answered', async ()
     assert.equal(previousDetails(plan,'b',events).location,'Cafe');
     assert.equal(previousDetails(plan,'c',events),null);
     assert.equal(previousDetails(plan,'a',[]),null);
+});
+
+test('key backups are bound to one account, passphrase and authenticated file', async () => {
+    const {wrap, unwrap}=await vite.ssrLoadModule('/src/utils/vault.js');
+    const data={privateKey:'fictional private key bytes'};
+    const secret='a unique passphrase for tests';
+    const backup=await wrap('alice',secret,data);
+    assert.notEqual(backup,await wrap('alice',secret,data));
+    assert.equal(backup.includes('fictional'),false);
+    assert.deepEqual(await unwrap('alice',secret,backup),data);
+    await assert.rejects(unwrap('bob',secret,backup));
+    await assert.rejects(unwrap('alice','incorrect password',backup));
+    const damaged=JSON.parse(backup);
+    damaged.data=(damaged.data[0]==='a'?'b':'a')+damaged.data.slice(1);
+    await assert.rejects(unwrap('alice',secret,JSON.stringify(damaged)));
+});
+
+test('the service worker ignores untrusted notification text and links',async()=>{
+    const {readFile}=await import('node:fs/promises');
+    const {runInNewContext}=await import('node:vm');
+    const worker=await readFile(new URL('../public/sw.js',import.meta.url),'utf8');
+    const handlers={}, notifications=[];
+    let opened;
+    const self={addEventListener:(event,handler)=>{handlers[event]=handler;},
+        registration:{showNotification:(title,options)=>notifications.push({title,...options})},
+        clients:{matchAll:async()=>[],openWindow:async url=>{opened=url;}}};
+    runInNewContext(worker,{self});
+    let ready;
+    const event={data:{json:()=>({body:'secret',silent:true,url:'https://example.com/'})},
+        notification:{close:()=>{}},waitUntil:promise=>{ready=promise;}};
+    handlers.push(event);
+    await ready;
+    assert.equal(notifications[0].body,'You have a new message.');
+    assert.equal(notifications[0].silent,true);
+    handlers.notificationclick(event);
+    await ready;
+    assert.equal(opened,'/');
 });

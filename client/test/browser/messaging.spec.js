@@ -27,12 +27,12 @@ test('cold start shows the login form without an incoming call', async ({ page }
     await expect(page.getByLabel('Email address')).toBeFocused();
 });
 
-async function signIn(page, username) {
+async function signIn(page, username, chat = /Weekend Club/) {
     await page.goto('/');
     await page.getByLabel('Email address').fill(username + '@example.com');
     await page.getByLabel('Password', { exact: true }).fill('local-fixture');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
-    await expect(page.getByRole('button', { name: /Weekend Club/ })).toBeVisible();
+    if (chat) await expect(page.getByRole('button', { name: chat })).toBeVisible();
     await expect(page.getByText('@' + username, { exact: true })).toBeVisible();
 }
 
@@ -285,6 +285,7 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await peer.getByRole('button', { name: 'Accept', exact: true }).click();
         const audio = page.locator('audio').first();
         await expect.poll(() => audio.evaluate(a => a.currentTime), { timeout: 10000 }).toBeGreaterThan(.1);
+        await expect(page.getByLabel('Connection quality')).toContainText('Direct', {timeout:10000});
         await page.getByRole('button', { name: 'Unmute', exact: true }).click();
         await page.getByLabel('Silence').click();
         await expect(audio).toHaveJSProperty('muted', true);
@@ -295,6 +296,20 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await page.getByLabel('Restore call').click();
         await page.getByLabel('End call', { exact: true }).click();
         await expect(peer.getByLabel('End call', { exact: true })).toHaveCount(0);
+        await page.getByLabel('Call history').click();
+        const calls = page.getByRole('dialog',{name:'Call history'});
+        await expect(calls).toContainText('Kabir Bose');
+        await expect(calls).toContainText('sec');
+        await calls.getByText('Missed',{exact:true}).click();
+        await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
+        await calls.getByText('All',{exact:true}).click();
+        await capture(page,'recent-calls');
+        await calls.getByLabel('Call Kabir Bose again').first().click();
+        await expect(setup.getByText('Start audio call')).toBeEnabled();
+        await setup.getByLabel('Close',{exact:true}).click();
+        await calls.getByLabel('Remove call with Kabir Bose').first().click();
+        await page.getByRole('button',{name:'Remove',exact:true}).click();
+        await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
     } finally {
         await context.close();
     }
@@ -609,4 +624,565 @@ test('organizers must review a newer plan before replacing it from the message m
     await expect(sheet.getByRole('button',{name:'Save changes'})).toBeDisabled();
     await sheet.getByRole('button',{name:'Review latest version'}).click();
     await expect(sheet.getByText('Late walk by the lake')).toBeVisible();
+});
+
+test('automatic keys survive a lost enrollment response, verify both fingerprints and recover on a fresh device', async ({page,browser,baseURL}) => {
+    test.setTimeout(60000);
+    const other = await browser.newContext({baseURL, viewport:{width:390,height:844}});
+    const replacement = await browser.newContext({baseURL});
+    const peer = await other.newPage();
+    await page.setViewportSize({width:1280,height:940});
+    const password = 'fixture-only recovery phrase';
+    const dialog = p => p.getByRole('dialog');
+    const button = (p,name) => p.getByRole('button',{name,exact:true});
+    const settings = async p => {
+        await button(p,'Inbox menu').click();
+        await button(p,'Privacy & recovery').click();
+    };
+    const enroll = async p => {
+        await settings(p);
+        await expect(dialog(p).getByRole('switch',{name:'Hide notification previews'})).toHaveAttribute('aria-checked','true');
+        if (p === page) {
+            await dialog(p).getByRole('switch',{name:'Hide typing'}).click();
+            await expect(dialog(p).getByRole('switch',{name:'Hide typing'})).toHaveAttribute('aria-checked','true');
+            await capture(p,'privacy');
+        }
+        await p.getByRole('button',{name:/Encryption & recovery/}).click();
+        await expect(p.getByText('Key ready on this browser')).toBeVisible();
+        const fingerprint = await dialog(p).locator('code').textContent();
+        await button(p,'Back up key').click();
+        await p.getByLabel('Backup passphrase').fill(password);
+        await p.getByLabel('Repeat passphrase').fill(password);
+        const saved = p.waitForEvent('download');
+        await button(p,'Download key backup').click();
+        const backup = await readFile(await (await saved).path());
+        expect(backup.toString()).not.toContain(password);
+        await button(p,'Close privacy').click();
+        return {fingerprint,backup};
+    };
+    const trust = async (p,fp) => {
+        await expect(dialog(p).locator('code')).toHaveText(fp);
+        await expect(button(p,'Trust verified keys')).toBeDisabled();
+        await dialog(p).getByLabel('Fingerprint matches').check();
+        await button(p,'Trust verified keys').click();
+    };
+    const outgoing = [];
+    const text = 'Book the quiet table near the window.';
+    page.on('request',req=>{ if (req.postData()) outgoing.push(req.postData()); });
+    try {
+        const published = [];
+        await page.route('**/security/key',async route => {
+            published.push(route.request().postDataJSON());
+            const response = await route.fetch();
+            expect(response.status()).toBe(200);
+            // Lose the response after publication and retry with the saved local key.
+            await route.abort('failed');
+        },{ times:1 });
+        await signIn(page,'lina',/Iris Park/);
+        await expect.poll(()=>published.length).toBe(1);
+        expect(Object.keys(published[0])).toEqual(['publicKey']);
+        await settings(page);
+        await page.getByRole('button',{name:/Encryption & recovery/}).click();
+        await button(page,'Retry key setup').click();
+        await expect(page.getByText('Key ready on this browser')).toBeVisible();
+        const original = await dialog(page).locator('code').textContent();
+        const saved = await page.evaluate(async () => {
+            const db = await new Promise(resolve=>{
+                const req = indexedDB.open('vibely-keys');
+                req.onsuccess=()=>resolve(req.result);
+            });
+            const record = await new Promise(resolve=>{
+                const req=db.transaction('identities').objectStore('identities').getAll();
+                req.onsuccess=()=>resolve(req.result[0]);
+            });
+            db.close();
+            return {extractable:record.wrappingKey.extractable,encrypted:record.encrypted.byteLength};
+        });
+        expect(saved.extractable).toBe(false);
+        expect(saved.encrypted).toBeGreaterThan(100);
+        await page.reload();
+        await signIn(peer,'iris',/Lina Patel/);
+        const a = await enroll(page);
+        expect(a.fingerprint).toBe(original);
+        const b = await enroll(peer);
+        await page.getByRole('button',{name:/Iris Park/}).first().click();
+        await button(page,'Conversation options').click();
+        await button(page,'Encrypted message').click();
+        await trust(page,b.fingerprint);
+        await page.getByLabel('Private message').fill(text);
+        await page.getByLabel('Encrypted attachment').setInputFiles({name:'secret.txt',mimeType:'text/plain',buffer:Buffer.from('lamp')});
+        await button(page,'Send encrypted').click();
+        await expect(button(page,'Open encrypted message')).toBeVisible();
+        expect(outgoing.join(' ')).not.toContain(text);
+        expect(outgoing.join(' ')).not.toContain('secret.txt');
+        expect(outgoing.join(' ')).not.toContain(password);
+        await peer.getByRole('button',{name:/Lina Patel.*Encrypted message/}).click();
+        await button(peer,'Open encrypted message').click();
+        await trust(peer,a.fingerprint);
+        await expect(dialog(peer).getByText(text)).toBeVisible();
+        const file = peer.waitForEvent('download');
+        await button(peer,'secret.txt').click();
+        expect((await readFile(await (await file).path())).toString()).toBe('lamp');
+        const restored = await replacement.newPage();
+        await signIn(restored,'iris',/Lina Patel/);
+        await restored.getByRole('button',{name:/Lina Patel.*Encrypted message/}).click();
+        await button(restored,'Open encrypted message').click();
+        await restored.getByLabel('Key backup').setInputFiles({name:'backup.vibely', mimeType:'application/octet-stream',buffer:b.backup});
+        await restored.getByLabel('Key passphrase').fill(password);
+        await button(restored,'Restore key').click();
+        await trust(restored,a.fingerprint);
+        await expect(dialog(restored).getByText(text)).toBeVisible();
+        // An imported passphrase-protected key keeps its unlock rule after reload.
+        await restored.reload();
+        await settings(restored);
+        await restored.getByRole('button',{name:/Encryption & recovery/}).click();
+        await expect(restored.getByText('Unlock this device')).toBeVisible();
+        await restored.getByLabel('Key passphrase').fill(password);
+        await button(restored,'Unlock key').click();
+        await expect(dialog(restored).locator('code')).toHaveText(b.fingerprint);
+    } finally { await other.close(); await replacement.close(); }
+});
+
+test('profile settings save edits, preview themes and sign out into a fresh document', async ({page, request})=>{
+    test.setTimeout(45000);
+    await page.setViewportSize({width:1280,height:920});
+    await signIn(page,'nora',null);
+    const open = () => page.getByTitle('Profile and settings').click();
+    const profile = page.getByRole('dialog',{name:'Profile and settings'});
+    const button = name => profile.getByRole('button',{name});
+    await open();
+    await expect(profile.getByText('Only this browser')).toBeVisible();
+    await expect(profile.getByText(/Key ready/)).toBeVisible();
+    await expect.poll(()=>profile.locator('.account-cover').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+    await capture(page,'profile-settings');
+    await button('Edit profile').click();
+    await profile.getByLabel('Display name').fill('Nora Ahmed');
+    await profile.getByLabel('Bio').fill('Looking for a good sunset.');
+    await profile.getByLabel('Website').fill('nora.example.com');
+    await button('Save changes').click();
+    await expect(profile.getByText('Profile saved')).toBeVisible();
+    await expect(profile.getByText('Nora Ahmed')).toBeVisible();
+    await button('Edit profile').click();
+    await expect(profile.getByLabel('Website')).toHaveValue('https://nora.example.com');
+    await profile.getByLabel('Display name').fill('Discard this');
+    await page.keyboard.press('Escape');
+    await expect(profile.getByText('Nora Ahmed')).toBeVisible();
+    await profile.locator('input[type=file]').setInputFiles('client/public/icons/vibely.svg');
+    await expect(profile.getByText('Adjust profile photo')).toBeVisible();
+    await button('Cancel crop').click();
+    await button('Ocean').click();
+    await expect(button('Ocean')).toHaveAttribute('aria-pressed','true');
+    await expect(button('Ocean')).toBeEnabled();
+    await profile.getByRole('switch',{name:'Dark mode'}).click();
+    await page.setViewportSize({width:390,height:844});
+    await expect(profile.getByRole('switch',{name:'Dark mode'})).toHaveAttribute('aria-checked','true');
+    await expect(profile.getByText('Profile saved')).toHaveCount(0);
+    await capture(page,'profile-mobile');
+    await profile.locator('input[type=file]').setInputFiles('client/public/icons/vibely.svg');
+    await button('Use photo').click();
+    await expect(profile.getByText('Photo updated')).toBeVisible();
+    await expect.poll(()=>profile.locator('.account-photo img').evaluate(img=>img.naturalWidth)).toBe(512);
+    await page.setViewportSize({width:320,height:680});
+    expect(await profile.evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
+    await button(/Active devices/).click();
+    await expect(profile.getByText('Active now')).toBeVisible();
+    await expect(profile.getByText('Local device').first()).toBeVisible();
+    await expect(profile.getByText(/127\.0\.0\.1/).first()).toBeVisible();
+    await button('Back to settings').click();
+    await button(/Privacy & recovery/).click();
+    await page.getByRole('button',{name:/Encryption & recovery/}).click();
+    const fingerprint = await page.locator('dialog.safe-dialog code').textContent();
+    await page.getByLabel('Close privacy').click();
+    await page.evaluate(()=>{ window.oldDocument = true; });
+    const token = await page.evaluate(()=>localStorage.getItem('accessToken'));
+    await button('Sign out').click();
+    await page.getByRole('dialog',{name:'Sign out of Vibely?'}).getByRole('button',{name:'Sign out',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect.poll(()=>page.evaluate(()=>!!window.oldDocument)).toBe(false);
+    expect(await page.evaluate(()=>localStorage.getItem('refreshToken'))).toBeNull();
+    expect((await request.get(fixture+'/api/auth/me',{headers:{Authorization:'Bearer '+token}})).status()).toBe(401);
+    await signIn(page,'nora',null);
+    await open();
+    await expect(profile.getByText('Nora Ahmed')).toBeVisible();
+    await expect(button('Ocean')).toHaveAttribute('aria-pressed','true');
+    await button(/Privacy & recovery/).click();
+    await page.getByRole('button',{name:/Encryption & recovery/}).click();
+    await expect(page.locator('dialog.safe-dialog code')).toHaveText(fingerprint);
+});
+
+test('inbox sign-out clears both tabs and reloads even if the logout endpoint fails', async ({page})=>{
+    await signIn(page,'riya');
+    const tab=await page.context().newPage();
+    await tab.goto('/');
+    await expect(tab.getByText('@riya',{exact:true})).toBeVisible();
+    for (const p of [page,tab]) await p.evaluate(()=>{ window.oldDocument = true; });
+    await page.route('**/auth/logout',route=>route.abort('failed'));
+    await page.getByRole('button',{name:'Inbox menu'}).click();
+    await page.getByRole('button',{name:'Sign out',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Sign out',exact:true}).click();
+    await expect(page.getByText(/Signed out on this browser/)).toBeVisible();
+    for (const p of [page,tab]) {
+        await expect(p.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+        await expect.poll(()=>p.evaluate(()=>!!window.oldDocument)).toBe(false);
+        expect(await p.evaluate(()=>localStorage.getItem('accessToken'))).toBeNull();
+    }
+});
+
+test('two fresh tabs publish the same automatic key and reuse it without a second enrollment', async ({page, context, request})=>{
+    const account = await fixtureLogin(request, 'ira');
+    const second = await context.newPage();
+    await context.addInitScript(({accessToken,refreshToken})=>{
+        localStorage.setItem('accessToken',accessToken);
+        localStorage.setItem('refreshToken',refreshToken);
+    }, {accessToken:account.accessToken, refreshToken:account.refreshToken});
+
+    // Hold the first registration until both tabs have observed an unregistered account.
+    const seen = [];
+    let release;
+    const pending = new Promise(resolve=>{release=resolve;});
+    await context.route('**/security/key', async route=>{
+        seen.push(route.request().postDataJSON().publicKey);
+        if (seen.length === 2) release();
+        await pending;
+        await route.continue();
+    });
+    try {
+        await Promise.all([page.goto('/'),second.goto('/')]);
+        await expect.poll(()=>seen.length,{timeout:12000}).toBe(2);
+        expect(seen[0]).toBeTruthy();
+        expect(seen[0]).toEqual(seen[1]);
+        for (const tab of [page,second]) {
+            await tab.getByTitle('Profile and settings').click();
+            await expect(tab.getByText(/Key ready/)).toBeVisible();
+        }
+        await second.reload();
+        await second.getByTitle('Profile and settings').click();
+        await expect(second.getByText(/Key ready/)).toBeVisible();
+        expect(seen).toHaveLength(2);
+    } finally {
+        release();
+    }
+});
+
+test('emoji search and local scheduling support editing and cancelling on a phone',async({page})=>{
+    await page.setViewportSize({width:390,height:844});
+    await signIn(page,'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    const message=page.getByRole('textbox',{name:'Message',exact:true});
+    await message.fill('Meet for ');
+    await page.getByRole('button',{name:'Emoji',exact:true}).click();
+    await capture(page,'emoji-mobile');
+    await page.getByLabel('Find an emoji').fill('coffee');
+    await page.getByRole('button',{name:/coffee/}).click();
+    await expect(message).toHaveValue(/Meet for ☕/);
+    await page.getByTitle('Attach file').click();
+    await page.getByRole('button',{name:'Schedule',exact:true}).click();
+    const schedule=page.getByRole('dialog',{name:'Schedule message'});
+    await schedule.getByRole('button',{name:/Tomorrow/}).click();
+    await expect(schedule.locator('input[type=time]')).toHaveValue('09:00');
+    await capture(page,'schedule-mobile');
+    await schedule.getByText('Schedule it').click();
+    const queue=page.getByRole('button',{name:/Scheduled \(1\)/});
+    await queue.click();
+    await page.getByLabel('Edit scheduled message',{exact:true}).click();
+    await page.getByLabel('Scheduled text').fill('Tomorrow morning');
+    await page.getByText('Save changes',{exact:true}).click();
+    await queue.click();
+    await expect(page.getByText('Tomorrow morning',{exact:true})).toBeVisible();
+    await page.getByLabel('Remove scheduled message').click();
+    await page.getByRole('button',{name:'Remove',exact:true}).click();
+    await expect(queue).toHaveCount(0);
+});
+
+test('reopening a chat displays cached messages while the new request is held',async({page})=>{
+    await signIn(page,'riya');
+    const open=()=>page.getByRole('button',{name:/Tara Roy/}).click();
+    await open();
+    await expect(page.getByRole('log')).toContainText('Lunch is at our place.');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    await expect(page.getByRole('log')).toContainText('spare camera');
+    let release;
+    const wait=new Promise(resolve=>{release=resolve;});
+    const match=/\/api\/messages\/[a-f0-9]{24}\?page=1/;
+    await page.route(match, async route=>{await wait;await route.continue();});
+    const requested=page.waitForRequest(match);
+    try {
+        await open();
+        await requested;
+        await expect(page.getByRole('log')).toContainText('Lunch is at our place.',{timeout:1200});
+    } finally {release();}
+});
+
+test('a new account finds a person from the inbox and creates a group across searches',async({page})=>{
+    await page.setViewportSize({width:360,height:780});
+    await signIn(page,'nora',null);
+    const search=page.getByLabel('Search chats and people');
+    await search.fill('@ayaan');
+    await page.getByRole('button',{name:/Ayaan Ali/}).click();
+    await page.getByRole('button',{name:'Send request'}).click();
+    await expect(page.getByText('Chat request sent')).toBeVisible();
+    await expect(page.getByRole('textbox',{name:'Message',exact:true})).toHaveCount(0);
+    await expect(page.locator('.thread-header')).toContainText('Ayaan Ali');
+    await page.getByLabel('Back to chats').click();
+    await page.getByLabel('New chat',{exact:true}).click();
+    await page.getByRole('button',{name:'Create Group'}).click();
+    await page.getByLabel('Group name').fill('Sunday sketch club');
+    await page.getByLabel('Group photo').setInputFiles('docs/screens/sign-in.png');
+    await page.getByRole('button',{name:'Done',exact:true}).click();
+    await expect(page.getByAltText('Group icon preview')).toBeVisible();
+    for(const name of ['Mira Shah','Tara Roy']){
+        await page.getByLabel('Find people').fill(name);
+        await page.locator('.creation-panel .v-person').filter({hasText:name}).click();
+    }
+    await page.getByLabel('Find people').fill('');
+    await expect(page.locator('.creation-panel .v-person').first()).toBeVisible();
+    await capture(page,'create-group');
+    await page.getByRole('button',{name:'Create group (2)'}).click();
+    await expect(page.locator('.thread-header')).toContainText('Sunday sketch club');
+});
+
+test('view once photos open for the recipient and stay closed on a second visit',async({page,browser})=>{
+    const peer=await browser.newPage({viewport:{width:390,height:844}});
+    try {
+        await signIn(peer,'mira');
+        await signIn(page,'riya');
+        await page.getByRole('button',{name:/Mira Shah/}).click();
+        await peer.getByRole('button',{name:/Riya Sen/}).click();
+        const chooser=page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button',{name:'Gallery'}).click();
+        await (await chooser).setFiles('docs/screens/sign-in.png');
+        const width=()=>page.getByAltText('Photo preview').evaluate(img=>img.naturalWidth);
+        await expect.poll(width).toBeGreaterThan(0);
+        const original=await width();
+        await page.getByRole('button',{name:'Crop',exact:true}).click();
+        await page.getByRole('button',{name:'Done',exact:true}).click();
+        await expect.poll(width).toBeGreaterThan(0);
+        await expect.poll(width).toBeLessThan(original);
+        await page.getByRole('button',{name:'View once',exact:true}).click();
+        await expect(page.getByText(/Screenshots are possible/)).toBeVisible();
+        await page.getByRole('button',{name:/Preview · 10s/}).click();
+        await expect(page.getByText('Sender preview')).toBeVisible();
+        await page.keyboard.press('PrintScreen');
+        await expect(page.getByRole('dialog',{name:'View once'})).toHaveCount(0);
+        await capture(page,'one-time-photo');
+        await page.getByLabel('Send message').click();
+        const card=peer.getByRole('log').getByRole('button',{name:/View once photo/}).last();
+        await card.click();
+        const viewer=peer.getByRole('dialog',{name:'View once'});
+        await expect.poll(()=>viewer.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+        expect(await viewer.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(false);
+        await peer.evaluate(()=>window.dispatchEvent(new Event('blur')));
+        await expect(viewer).toHaveCount(0);
+        await expect(card).toBeDisabled();
+        await peer.getByLabel('Back to chats').click();
+        await peer.getByRole('button',{name:/Riya Sen/}).click();
+        await expect(card).toBeDisabled();
+    } finally {await peer.close();}
+});
+
+test('mutual contacts share, view and delete status photos and text across phone and laptop',async({page,browser})=>{
+    const peer=await browser.newPage();
+    await page.setViewportSize({width:390,height:844});
+    try {
+        await signIn(page,'riya');
+        await signIn(peer,'mira');
+        await page.getByTitle('Status updates').click();
+        await peer.getByTitle('Status updates').click();
+        const add=page.getByRole('button',{name:/Add a status/});
+        await add.click();
+        await page.getByLabel('Status text').fill('A walk by the lake');
+        await page.getByLabel('Dusk').click();
+        await page.getByRole('button',{name:'Post status'}).click();
+        await add.click();
+        await page.getByLabel('Status file').setInputFiles('docs/screens/sign-in.png');
+        await page.getByLabel('Caption').fill('A new beginning');
+        await page.getByRole('button',{name:'Crop',exact:true}).click();
+        await page.getByRole('button',{name:'Done',exact:true}).click();
+        await expect(page.getByAltText('Status preview')).toBeVisible();
+        await capture(page,'status-post');
+        await page.getByRole('button',{name:'Post status'}).click();
+        const tile=peer.locator('.status-tile').filter({hasText:'Riya Sen'});
+        await expect(tile.locator('.status-sample small')).toHaveText('2');
+        await capture(peer,'status-library');
+        await tile.click();
+        const viewer=peer.getByRole('dialog',{name:'Status viewer'});
+        await viewer.getByLabel('Pause status').click();
+        await expect(viewer).toContainText('A walk by the lake');
+        await peer.keyboard.press('ArrowRight');
+        await viewer.getByLabel('Pause status').click();
+        await expect(viewer).toContainText('A new beginning');
+        await expect.poll(()=>viewer.getByAltText('Status photo').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+        await peer.keyboard.press('Escape');
+        await peer.getByLabel('Refresh statuses').click();
+        await expect(tile).not.toContainText('New ·');
+        await page.locator('.status-tile').click();
+        const own=page.getByRole('dialog',{name:'Status viewer'});
+        await own.getByLabel('Pause status').click();
+        await own.getByText('1 view').click();
+        await expect(own).toContainText('Mira Shah');
+        await own.getByLabel('Dismiss').click();
+        await capture(page,'status-viewer');
+        for(let i=0;i<2;i++){
+            await own.getByLabel('Delete status').click();
+            await own.getByText('Delete for everyone').click();
+            await expect(own.getByText('Delete for everyone')).toHaveCount(0);
+        }
+        await expect(tile).toHaveCount(0);
+        await page.getByLabel('Back to chats').click();
+        await expect(page.getByLabel('New chat',{exact:true})).toBeVisible();
+    } finally {await peer.close();}
+});
+
+test('status video upload supports mobile playback, pause and resume',async({page})=>{
+    await page.setViewportSize({width:320,height:680});
+    await signIn(page,'tara');
+    await page.getByTitle('Status updates').click();
+    await page.getByRole('button',{name:/Add a status/}).click();
+    // The browser runs with a synthetic camera. No real devices are used.
+    const clip=await page.evaluate(async()=>{
+        const camera=await navigator.mediaDevices.getUserMedia({video:{width:160,height:120}});
+        const recorder=new MediaRecorder(camera,{mimeType:'video/webm'});
+        const recorded=new Promise(resolve=>{recorder.ondataavailable=async e=>resolve([...new Uint8Array(await e.data.arrayBuffer())]);});
+        recorder.start();
+        await new Promise(resolve=>setTimeout(resolve,3000));
+        recorder.stop();
+        camera.getTracks().forEach(track=>track.stop());
+        return recorded;
+    });
+    await page.getByLabel('Status file').setInputFiles({name:'test.webm',mimeType:'video/webm',buffer:Buffer.from(clip)});
+    await page.getByRole('button',{name:'Post status'}).click();
+    await page.locator('.status-tile').click();
+    const viewer=page.getByRole('dialog',{name:'Status viewer'});
+    const video=viewer.locator('video');
+    await expect.poll(()=>video.evaluate(v=>v.currentTime)).toBeGreaterThan(.1);
+    await viewer.getByLabel('Pause status').click();
+    await expect(video).toHaveJSProperty('paused',true);
+    await viewer.getByLabel('Unmute').click();
+    await expect(video).toHaveJSProperty('muted',false);
+    await viewer.getByLabel('Play status').click();
+    await expect(video).toHaveJSProperty('paused',false);
+    await expect(viewer).toHaveCount(0,{timeout:8000});
+});
+
+test('two new people approve a request, react, inspect seen times and manage pinned messages',async({page,browser})=>{
+    test.setTimeout(50000);
+    const peer=await browser.newPage({viewport:{width:375,height:812}});
+    try {
+        await signIn(page,'zoe',null);
+        await signIn(peer,'alex',null);
+        await page.getByLabel('Search chats and people').fill('@alex');
+        await page.getByRole('button',{name:/Alex Soto/}).click();
+        await expect(peer.locator('.chat-row')).toHaveCount(0);
+        await page.getByRole('button',{name:'Send request'}).click();
+        await expect(page.getByText('Chat request sent')).toBeVisible();
+        await expect(page.getByLabel('Send message')).toHaveCount(0);
+        await peer.getByRole('button',{name:'Requests 1'}).click();
+        await peer.locator('.chat-row').filter({hasText:'Zoe Lane'}).click();
+        await expect(peer.getByLabel('Send message')).toHaveCount(0);
+        await capture(peer,'incoming-request');
+        await peer.getByRole('button',{name:'Accept',exact:true}).click();
+        await expect(page.getByRole('log')).toContainText('Alex Soto accepted your request');
+        const text=page.getByRole('textbox',{name:'Message',exact:true});
+        await text.fill('Meet at the fountain');
+        await text.press('Enter');
+        const bubble=peer.getByRole('log').getByText('Meet at the fountain',{exact:true});
+        await bubble.click({button:'right'});
+        const menu=peer.getByRole('dialog',{name:'Message options'});
+        await expect(menu).toBeVisible();
+        await capture(peer,'message-options');
+        await menu.getByRole('button',{name:'More reactions'}).click();
+        await menu.getByLabel('Find an emoji').fill('coffee');
+        await menu.getByRole('button',{name:/coffee/}).click();
+        await page.getByLabel(/☕ reactions/).click();
+        await expect(page.getByRole('dialog',{name:'Reactions'})).toContainText('Alex Soto');
+        await page.keyboard.press('Escape');
+        const row=page.getByRole('log').locator('.message-touch').filter({hasText:'Meet at the fountain'});
+        await row.getByTitle('Message details').click();
+        const info=page.getByRole('dialog',{name:'Message details'});
+        await expect(info).toContainText('Seen by 1 of 1');
+        await expect(info).toContainText('Alex Soto');
+        await expect(info).toContainText(/Seen · .*\d\d:\d\d/);
+        await capture(page,'seen-time');
+        await page.keyboard.press('Escape');
+        await bubble.click({button:'right'});
+        await menu.getByRole('button',{name:'Pin',exact:true}).click();
+        await page.getByRole('button',{name:'View all · 1'}).click();
+        await page.getByRole('dialog',{name:'Pinned messages'}).getByRole('button',{name:'Unpin'}).click();
+        await expect(peer.getByLabel('Jump to latest pin')).toHaveCount(0);
+
+        const chat=page.locator('.chat-row').filter({hasText:'Alex Soto'});
+        await chat.dblclick();
+        const actions=page.getByRole('dialog',{name:'Chat options'});
+        await actions.getByRole('button',{name:'Clear chat'}).click();
+        await page.getByRole('button',{name:'Clear chat',exact:true}).click();
+        await expect(row).toHaveCount(0);
+        await expect(bubble).toBeVisible();
+        await page.reload();
+        await chat.click();
+        await expect(page.getByRole('log')).toBeVisible();
+        await expect(row).toHaveCount(0);
+        await peer.getByLabel('Back to chats').click();
+        const other=peer.locator('.chat-row').filter({hasText:'Zoe Lane'});
+        await other.dispatchEvent('pointerdown',{pointerType:'touch',isPrimary:true,button:0});
+        const sheet=peer.getByRole('dialog',{name:'Chat options'});
+        await expect(sheet).toBeVisible();
+        await other.dispatchEvent('pointerup',{pointerType:'touch',isPrimary:true});
+        await capture(peer,'chat-options');
+        await sheet.getByRole('button',{name:'Delete chat'}).click();
+        await peer.getByRole('button',{name:'Delete chat',exact:true}).click();
+        await expect(other).toHaveCount(0);
+        await expect(chat).toBeVisible();
+    } finally {await peer.close();}
+});
+
+test('document previews stay local and support text, Office and paged PDFs on mobile',async({page,browser})=>{
+    const pdfPage=await browser.newPage();
+    await pdfPage.setContent(`<style>
+        body{font:24px Arial;color:#153d37;margin:0} article{padding:50px} h1{font-size:62px;letter-spacing:-2px}
+        header{font-weight:bold;color:#086954;letter-spacing:6px;font-size:19px;border-bottom:3px solid #086954;padding-bottom:20px}
+        h2{font-size:28px;color:#086954;margin-top:45px}p{line-height:1.45}small{color:#866030}
+        </style><article><header>WEEKEND CLUB</header><h1>Our Sunday walk</h1><p>Meet at the garden gates at 8.</p></article>
+        <article style="break-before:page"><header>WEEKEND CLUB</header><h1>Sunday at the park</h1>
+        <small>PHOTO WALK &nbsp; / &nbsp; LODHI GARDEN</small>
+        <h2>8:00 &nbsp; Meet at Gate 3</h2><p>Bring your camera, a bottle of water and a spare roll of film.</p>
+        <h2>8:30 &nbsp; Walk to the lake</h2><p>Follow the path toward the bridge. Watch for kingfishers along the bank.</p>
+        <h2>9:30 &nbsp; Tea and breakfast</h2><p>Meet under the trees for a picnic and share your favorite shot.</p></article>`);
+    const buffer=await pdfPage.pdf();
+    await pdfPage.close();
+    await page.setViewportSize({width:390,height:844});
+    await signIn(page,'kabir');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    let uploads=0;
+    page.on('request',r=>{if(r.url().endsWith('/messages/send'))uploads++;});
+    async function attach(name,mimeType,buffer) {
+        const chooser=page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button',{name:'Document',exact:true}).click();
+        await (await chooser).setFiles({name,mimeType,buffer});
+    }
+    await attach('notes.txt','text/plain',Buffer.from('A private draft before sending'));
+    await expect(page.getByLabel('Attachment preview')).toContainText('A private draft');
+    await page.getByLabel('Remove attachment').click();
+    const {zipSync,strToU8}=await import('fflate');
+    await attach('trip.docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        Buffer.from(zipSync({'word/document.xml':strToU8('<w:document xmlns:w="urn:word"><w:p><w:t>Lake walk</w:t></w:p></w:document>')})));
+    await expect(page.getByLabel('Attachment preview')).toContainText('Lake walk');
+    await page.getByLabel('Remove attachment').click();
+    await attach('Sunday itinerary.pdf','application/pdf',buffer);
+    await page.getByLabel('Expand document preview').click();
+    const preview=page.getByRole('dialog',{name:'Document preview'});
+    await expect(preview).toContainText('1 / 2');
+    await preview.getByLabel('Next page').click();
+    await expect(preview).toContainText('2 / 2');
+    await expect.poll(()=>preview.locator('canvas').evaluate(c=>c.width)).toBeGreaterThan(400);
+    await preview.getByLabel('Zoom in').click();
+    await expect(preview.getByLabel('Reset zoom')).toHaveText('150%');
+    await preview.getByLabel('Reset zoom').click();
+    await capture(page,'document-preview');
+    await page.keyboard.press('Escape');
+    expect(uploads).toBe(0);
+    await page.getByLabel('Send message').click();
+    await expect(page.getByRole('log')).toContainText('Sunday itinerary.pdf');
 });

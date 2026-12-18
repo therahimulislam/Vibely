@@ -5,10 +5,11 @@ const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
 
-async function start(port = 0) {
+async function start(port = 0, clustered = false) {
     Object.assign(process.env, {
         NODE_ENV: 'test', CLIENT_URL: 'http://127.0.0.1:5180',
         JWT_SECRET: randomBytes(32).toString('hex'), REFRESH_SECRET: randomBytes(32).toString('hex'),
+        SOCKET_CLUSTER:'', TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'', VAPID_PUBLIC_KEY:'', VAPID_PRIVATE_KEY:'', VAPID_SUBJECT:'',
         REVIEWER_IDS: '', EMAIL_SCRIPT_URL: '', GOOGLE_CLIENT_ID: '',
     });
     const codes = new Map();
@@ -31,6 +32,7 @@ async function start(port = 0) {
     const server = http.createServer(media.app);
     const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
     app.set('io', io);
+    if (clustered) await require('../src/services/infrastructure').configureCluster(io,true);
     require('../src/sockets').initializeSocket(io);
     await Promise.all(Object.values(mongoose.models).map(model => model.init()));
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
@@ -56,6 +58,9 @@ if (require.main === module) {
             const username = name.split(' ')[0].toLowerCase();
             return User.create({ name, username, email: username + '@example.com', password: 'local-fixture', isVerified: true });
         }));
+        // A mutual pair can see each other's 24-hour updates.
+        await User.updateOne({_id:users[0]._id},{$addToSet:{contacts:users[1]._id}});
+        await User.updateOne({_id:users[1]._id},{$addToSet:{contacts:users[0]._id}});
         for (const [i, name] of ['Weekend Club', 'Mira Shah', 'Ayaan Ali', 'Ira Kapoor', 'Kabir Bose', 'Tara Roy'].entries()) {
             const chat = await Chat.create({
                 participants: (i ? [users[0],users[i]] : users).map(u=>u._id), groupName: i ? '' : name,
@@ -96,6 +101,19 @@ if (require.main === module) {
                 setInterval(() => dispatchReminders(fixture.io).catch(console.error), 30000).unref();
             }
         }
+        // Zoe and Alex start without a direct chat so the request flow works in the demo.
+        const names = process.env.VIBELY_BROWSER_TEST === '1'
+            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto']
+            : ['Zoe Lane','Alex Soto'];
+        const people = await Promise.all(names.map(name => {
+            const username = name.split(' ')[0].toLowerCase();
+            return User.create({name, username, email:username+'@example.com', password:'local-fixture', isVerified:true});
+        }));
+        if (process.env.VIBELY_BROWSER_TEST === '1') {
+            await Chat.create({participants:people.slice(0,2).map(person=>person._id)});
+        }
+        const {dispatchDueScheduledMessages} = require('../src/services/cronService');
+        setInterval(()=>dispatchDueScheduledMessages(fixture.io).catch(console.error), 5000).unref();
         console.log('Fictional accounts ready at', fixture.url);
         process.on('SIGINT', async () => { await fixture.stop(); process.exit(0); });
     })();

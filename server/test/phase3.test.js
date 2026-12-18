@@ -1,0 +1,400 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createECDH, createHmac, randomBytes, randomUUID } = require('node:crypto');
+const mongoose = require('mongoose');
+const { Server } = require('socket.io');
+const { io } = require('../../client/node_modules/socket.io-client');
+const { start } = require('./fixture');
+let app, second, alice, bob, chat, User, Chat, Message;
+async function request(endpoint, account, method='GET', body, status=200) {
+    const response = await fetch(app.url+'/api/'+endpoint,{method,headers:{
+        'Content-Type':'application/json',Authorization:'Bearer '+account?.accessToken,
+    },body:body == null ? undefined : JSON.stringify(body)});
+    const data = await response.json().catch(()=>({}));
+    assert.equal(response.status,status, endpoint+' '+(data.error||response.status));
+    return data;
+}
+async function wait(s,event) {
+    try { return (await once(s,event,{signal:AbortSignal.timeout(6000)}))[0]; }
+    catch { throw Error('Timeout waiting for '+event); }
+}
+const login = username => request('auth/login',null,'POST',{email:username+'@example.com',password:'test-pass',deviceId:randomUUID()});
+before(async()=>{
+    app = await start(0,true);
+    ({User,Chat,Message}=mongoose.models);
+    for (const username of ['alice','bobby']) {
+        await User.create({username,name:username,email:username+'@example.com',password:'test-pass',isVerified:true});
+    }
+    alice=await login('alice');
+    bob=await login('bobby');
+    chat=await Chat.create({participants:[alice.user._id,bob.user._id]});
+});
+after(async()=>{
+    if (second) { second.closing=true; await second.close(); }
+    if (app) await app.stop();
+});
+
+test('production preflight rejects insecure origins, weak secrets and broken provider settings', async () => {
+    const {validateDeployment} = require('../src/services/infrastructure');
+    const config = {
+        NODE_ENV:'production', CLIENT_URL:'https://app.example.com', CLIENT_URLS:'',
+        JWT_SECRET:randomBytes(32).toString('hex'), REFRESH_SECRET:randomBytes(32).toString('hex'),
+        TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'0',
+        VAPID_PRIVATE_KEY:'', VAPID_PUBLIC_KEY:'', VAPID_SUBJECT:'',
+    };
+    const previous = Object.fromEntries(Object.keys(config).map(key => [key,process.env[key]]));
+    try {
+        Object.assign(process.env,config);
+        assert.doesNotThrow(validateDeployment);
+        for (const overrides of [
+            {CLIENT_URL:''}, {CLIENT_URL:'https://*.example.com'}, {CLIENT_URL:'http://app.example.com'},
+            {JWT_SECRET:'short'}, {JWT_SECRET:config.REFRESH_SECRET}, {TURN_RELAY_ONLY:'1'},
+            {VAPID_SUBJECT:'mailto:ops@example.com'},
+        ]) {
+            Object.assign(process.env,config,overrides);
+            assert.throws(validateDeployment);
+        }
+        const pair = require('web-push').generateVAPIDKeys();
+        Object.assign(process.env,config,{VAPID_SUBJECT:'mailto:ops@example.com',
+            VAPID_PRIVATE_KEY:pair.privateKey,VAPID_PUBLIC_KEY:pair.publicKey});
+        assert.doesNotThrow(validateDeployment);
+        process.env.VAPID_PUBLIC_KEY = require('web-push').generateVAPIDKeys().publicKey;
+        assert.throws(validateDeployment,/matching VAPID/);
+    } finally {
+        for (const [key,value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+    assert.equal((await request('health')).status,'ok');
+    assert.equal((await request('ready')).ready,true);
+});
+
+test('relay credentials are scoped, time limited and never downgrade a relay-only call',async()=>{
+    await request('security/ice',null,'GET',null,401);
+    await request('security',bob,'PATCH',{relayOnly:true},503);
+    process.env.TURN_SECRET=randomBytes(32).toString('hex');
+    process.env.TURN_URLS='turns:relay.example.com:5349?transport=tcp,turn:relay.example.com:3478';
+    try {
+        await request('security',bob,'PATCH',{relayOnly:true,hideTyping:true});
+        const config=await request('security/ice',bob);
+        assert.equal(config.iceTransportPolicy,'relay');
+        const server=config.iceServers[0];
+        assert.equal(server.urls.length,2);
+        assert.ok(config.expiresAt > Date.now()/1000 && config.expiresAt <= Date.now()/1000+3600);
+        assert.equal(server.credential,createHmac('sha1',process.env.TURN_SECRET).update(server.username).digest('base64'));
+        assert.equal(JSON.stringify(config).includes(process.env.TURN_SECRET),false);
+        assert.notEqual((await request('security/ice',alice)).iceServers[0].username,server.username);
+        process.env.TURN_URLS='';
+        await request('security/ice',bob,'GET',null,503);
+        await request('security',bob,'PATCH',{relayOnly:false,hideTyping:false});
+    } finally {process.env.TURN_SECRET='';process.env.TURN_URLS='';}
+});
+
+test('sealed delivery keeps envelopes out of history, checks membership and rejects forwarding',async()=>{
+    const {generateIdentity,unlockIdentity,seal,unseal} = await import('../../client/src/utils/vault.js');
+    const secret='local recovery phrase for testing';
+    const [a,b]=await Promise.all([generateIdentity(alice.user._id,secret),generateIdentity(bob.user._id,secret)]);
+    await request('security/key',alice,'POST',{publicKey:a.publicKey});
+    await request('security/key',bob,'POST',{publicKey:b.publicKey});
+    await request('security/key',alice,'POST',{publicKey:b.publicKey},409);
+    const id = await unlockIdentity(alice.user._id,secret,a.backup,a.keyId);
+    const api = 'security/letters/';
+    const {members} = await request('security/keys/'+chat.id,alice);
+    const payload = await seal(id,chat.id,members,'highly private',null);
+    await request(api+chat.id,alice,'POST',{...payload,recipients:payload.recipients.slice(1)},409);
+    const {message}=await request(api+chat.id,alice,'POST',payload,201);
+    assert.equal(message.text,'');
+    assert.equal(message.privateEnvelope,undefined);
+    const history = await request('messages/'+chat.id,bob);
+    assert.equal(JSON.stringify(history).includes(payload.ciphertext),false);
+    const letter=await request(api+message._id,bob);
+    const recipient=await unlockIdentity(bob.user._id,secret,b.backup,b.keyId);
+    assert.equal((await unseal(recipient,letter,message)).text,'highly private');
+    await assert.rejects(unseal(recipient,{...letter,chatId:randomUUID()},message));
+    await assert.rejects(unseal(recipient,{...letter,ciphertext:letter.ciphertext.slice(0,-32)},message));
+    await request('messages/'+message._id+'/forward',bob,'POST',{chatId:chat.id},400);
+    await Chat.updateOne({_id:chat.id},{$pull:{participants:bob.user._id}});
+    try { await request(api+message._id,bob,'GET',null,404); }
+    finally { await Chat.updateOne({_id:chat.id},{$push:{participants:bob.user._id}}); }
+    await request('messages/'+message._id+'?type=everyone',alice,'DELETE');
+    assert.equal((await Message.findById(message._id).select('+privateEnvelope')).privateEnvelope,undefined);
+});
+
+test('push sends a generic payload once, honors mutes and revoked sessions, prunes stale endpoints',async()=>{
+    const push=require('../src/services/push');
+    const {Job,Subscription}=require('../src/models/Push');
+    const browser=await login('bobby');
+    const keys=require('web-push').generateVAPIDKeys();
+    Object.assign(process.env,{VAPID_PUBLIC_KEY:keys.publicKey,VAPID_PRIVATE_KEY:keys.privateKey,VAPID_SUBJECT:'mailto:test@example.com'});
+    const ecdh=createECDH('prime256v1');
+    const entry={endpoint:'https://fcm.googleapis.com/fcm/send/fixture',keys:{
+        auth:randomBytes(16).toString('base64url'),p256dh:ecdh.generateKeys().toString('base64url'),
+    }};
+    const events=[];
+    const send=async (endpoint,payload)=>events.push(JSON.parse(payload));
+    const queue=async (mock=send)=>{
+        const msg=await Message.create({chatId:chat.id,senderId:alice.user._id,text:'do not include in notification'});
+        await push.enqueue(msg);
+        await Job.updateMany({},{$set:{due:new Date(0)}});
+        await Promise.all([push.drain(mock),push.drain(mock)]);
+    };
+    try {
+        await request('security/push',browser,'PUT',{...entry,endpoint:'https://localhost/unsafe'},400);
+        await request('security/push',browser,'PUT',entry,204);
+        await queue();
+        assert.deepEqual(events,[{kind:'message',silent:false}]);
+        await request('users/chat-notifications',browser,'PUT',{chatId:chat.id,mutedUntil:new Date(Date.now()+60000)});
+        await queue();
+        assert.equal(events.length,1);
+        await request('users/chat-notifications',browser,'PUT',{chatId:chat.id});
+        await queue(async()=>{throw Object.assign(Error(),{statusCode:410});});
+        assert.equal(await Subscription.countDocuments(),0);
+        await request('security/push',browser,'PUT',entry,204);
+        await request('auth/logout',browser,'POST',{});
+        assert.equal(await Subscription.countDocuments(),0);
+        await queue();
+        assert.equal(events.length,1);
+        assert.equal(await Subscription.countDocuments(),0);
+    } finally {process.env.VAPID_PRIVATE_KEY='';process.env.VAPID_PUBLIC_KEY='';process.env.VAPID_SUBJECT='';}
+});
+
+test('two Socket.IO servers share delivery, call signaling, rate limits and session revocation',async t=>{
+    const {configureCluster,limiterStore}=require('../src/services/infrastructure');
+    const listener = require('node:http').createServer();
+    second=new Server(listener);
+    await configureCluster(second,true);
+    require('../src/sockets').initializeSocket(second);
+    listener.listen(0,'127.0.0.1');
+    if (!second.httpServer.listening) await once(second.httpServer,'listening');
+    const other=await login('bobby');
+    const connect=(url,account)=>io(url,{transports:['websocket'],auth:{token:account.accessToken},reconnection:false});
+    const caller=connect(app.url,alice);
+    const peer=connect('http://127.0.0.1:'+second.httpServer.address().port,other);
+    try {
+        await Promise.all([wait(caller,'connect'),wait(peer,'connect')]);
+        for(let i=0;i<75 && await app.io.of('/').adapter.serverCount()<2;i++) await new Promise(resolve=>setTimeout(resolve,100));
+        assert.equal(await app.io.of('/').adapter.serverCount(),2);
+        const activity = [];
+        for (const event of ['userTyping','userStopTyping']) peer.on(event,()=>activity.push(event));
+        await request('security',alice,'PATCH',{hideTyping:true});
+        caller.emit('typing',{chatId:chat.id});
+        caller.emit('stopTyping',{chatId:chat.id});
+        const message=wait(peer,'receiveMessage');
+        caller.emit('sendMessage',{chatId:chat.id,clientMessageId:randomUUID(),text:'Across replicas'});
+        assert.equal((await message).message.text,'Across replicas');
+        const receipts = new Set();
+        const receive = ({message})=>receipts.add(message._id);
+        peer.on('receiveMessage',receive);
+        const sent = [];
+        const times = [];
+        for (let batch=0;batch<8;batch++) await Promise.all(Array.from({length:4},async()=>{
+            const start = performance.now();
+            const ack = await caller.timeout(8000).emitWithAck('sendMessage',{
+                chatId:chat.id,clientMessageId:randomUUID(),text:'Replica delivery check',
+            });
+            assert.ok(ack.message?._id);
+            sent.push(ack.message._id);
+            times.push(performance.now()-start);
+        }));
+        for (let i=0;i<100 && receipts.size<sent.length;i++) await new Promise(resolve=>setTimeout(resolve,30));
+        peer.off('receiveMessage',receive);
+        assert.equal(new Set(sent).size,32);
+        assert.deepEqual(new Set(sent),receipts);
+        assert.equal(await Message.countDocuments({_id:{$in:sent}}),32);
+        t.diagnostic('32 local cross-node sends, four concurrent, p95 ack '+Math.ceil(times.sort((a,b)=>a-b)[30])+' ms');
+        assert.deepEqual(activity,[]);
+        await request('security',alice,'PATCH',{hideTyping:false});
+        const typing = wait(peer,'userTyping');
+        caller.emit('typing',{chatId:chat.id});
+        assert.equal((await typing).userId,alice.user._id);
+        const stopped = wait(peer,'userStopTyping');
+        caller.emit('stopTyping',{chatId:chat.id});
+        assert.equal((await stopped).userId,alice.user._id);
+        assert.deepEqual(activity,['userTyping','userStopTyping']);
+        await request('security',bob,'PATCH',{disableCalls:true});
+        const denied = wait(caller,'callError');
+        caller.emit('callUser',{callId:randomUUID(),recipientId:bob.user._id,offer:{type:'offer'}});
+        await denied;
+        await request('security',bob,'PATCH',{disableCalls:false});
+        const callId=randomUUID();
+        const ring=wait(peer,'incomingCall');
+        caller.emit('callUser',{callId,recipientId:bob.user._id,offer:{type:'offer'},callType:'audio'});
+        assert.equal((await ring).callId,callId);
+        const answered=wait(caller,'callAnswered');
+        peer.emit('answerCall',{callId,answer:{type:'answer'}});
+        assert.equal((await answered).responderId,bob.user._id);
+        const restart=wait(peer,'restartOffer');
+        caller.emit('restartOffer',{callId,description:{type:'offer'}});
+        assert.equal((await restart).senderId,alice.user._id);
+        const ended=wait(caller,'callEnded');
+        peer.emit('endCall',{callId});
+        await ended;
+        const mine = (await request('security/calls',alice)).calls[0];
+        const theirs = (await request('security/calls',bob)).calls[0];
+        assert.equal(mine.result,'answered');
+        assert.equal(mine.outgoing,true);
+        assert.equal(theirs.outgoing,false);
+        assert.equal(mine.chatId,chat.id);
+        assert.equal(mine.trace,undefined);
+        await request('security/calls/'+theirs._id,alice,'DELETE',null,204);
+        assert.equal((await request('security/calls',bob)).calls.length,1);
+        await request('security/calls/'+mine._id,alice,'DELETE',null,204);
+        assert.equal((await request('security/calls',alice)).calls.length,0);
+        const missedId=randomUUID();
+        const ringing=wait(peer,'incomingCall');
+        caller.emit('callUser',{callId:missedId,recipientId:bob.user._id,offer:{type:'offer'}});
+        await ringing;
+        const missed=wait(peer,'callEnded');
+        caller.emit('endCall',{callId:missedId});
+        await missed;
+        assert.equal((await request('security/calls',bob)).calls[0].result,'missed');
+        const stores=[limiterStore('test',true).store,limiterStore('test',true).store];
+        for (const store of stores) store.init({windowMs:60000});
+        assert.equal((await stores[0].increment('tester')).totalHits,1);
+        assert.equal((await stores[1].increment('tester')).totalHits,2);
+        const group = await Chat.create({participants:chat.participants,groupOwner:alice.user._id,isGroup:true,groupName:'Remote'});
+        const invite=wait(peer,'incomingCall');
+        caller.emit('startGroupCall',{chatId:group.id,callType:'audio'});
+        assert.equal((await invite).chatId,group.id);
+        const joined=wait(caller,'groupParticipantJoined');
+        peer.emit('joinGroupCall',{chatId:group.id});
+        assert.equal((await joined).participant._id,bob.user._id);
+        const removed=wait(peer,'groupCallEnded');
+        await request('chats/'+group.id+'/members/'+bob.user._id,alice,'DELETE');
+        assert.equal((await removed).chatId,group.id);
+        const entry = (await request('security/calls',bob)).calls[0];
+        assert.equal(entry.group,true);
+        assert.equal(entry.kind,'audio');
+        caller.emit('leaveGroupCall',{chatId:group.id});
+        const disconnected=wait(peer,'disconnect');
+        await request('auth/logout',other,'POST',{});
+        await disconnected;
+    } finally {caller.disconnect();peer.disconnect();}
+});
+
+test('encrypted database snapshot restores to empty storage, excluding live sessions and expired content',async()=>{
+    const {backup,restore}=require('../src/scripts/backup');
+    const db=mongoose.connection.db;
+    const target=db.client.db('restore_fixture');
+    const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'vibely-restore-'));
+    const file=path.join(tmp,'test.vibelydb');
+    const key=randomBytes(32);
+    await Message.create({chatId:chat.id,senderId:bob.user._id,text:'archive evidence'});
+    await Message.create({chatId:chat.id,senderId:bob.user._id,text:'expired',expiresAt:new Date(0)});
+    try {
+        await backup(db,file,key);
+        const encrypted=await fs.readFile(file);
+        assert.equal(encrypted.includes(Buffer.from('alice@example.com')),false);
+        await assert.rejects(restore(target,file,randomBytes(32)));
+        const damaged = path.join(tmp,'damaged');
+        encrypted[Math.floor(encrypted.length/2)] ^= 1;
+        await fs.writeFile(damaged,encrypted);
+        await assert.rejects(restore(target,damaged,key));
+        assert.equal((await target.listCollections().toArray()).length,0);
+        await restore(target,file,key);
+        assert.equal(await target.collection('messages').countDocuments({text:'expired'}),0);
+        assert.equal(await target.collection('messages').countDocuments({text:'archive evidence'}),1);
+        const user=await target.collection('users').findOne({username:'alice'});
+        assert.deepEqual(user.sessions,[]);
+        assert.equal(user.email,'alice@example.com');
+        await assert.rejects(restore(target,file,key),/empty/);
+    } finally {await fs.rm(tmp,{recursive:true,force:true});}
+});
+
+test('device location uses a local IP lookup, identifies private networks and normalizes mapped IPv4',()=>{
+    const locate = require('../src/services/deviceLocation');
+    assert.deepEqual(locate('::ffff:8.8.8.8',ip=>ip==='8.8.8.8'?{city:'Mountain View',region:'CA',country:'US'}:null),
+        {ip:'8.8.8.8',location:'Mountain View, CA, United States'});
+    assert.equal(locate('192.168.1.4').location,'Private network');
+    assert.equal(locate('::1').location,'Local device');
+    assert.equal(locate('untrusted').location,'Location unavailable');
+});
+
+test('status visibility, duplicate views, styling and expiry are enforced by the API',async()=>{
+    const owner=await User.create({username:'host',name:'Host',email:'host@example.com',password:'test-pass',isVerified:true});
+    const account=await login('host');
+    await request('status',account,'POST',{text:'x'.repeat(501)},400);
+    const {status}=await request('status',account,'POST',{text:'hello',background:'url(https://example.org/track)'},201);
+    assert.equal(status.background,'#086954');
+    const view='status/'+status._id+'/view';
+    await request(view,alice,'PATCH',null,403);
+    await User.updateOne({_id:owner._id},{$addToSet:{contacts:alice.user._id}});
+    await request(view,alice,'PATCH',null,403);
+    await User.updateOne({_id:alice.user._id},{$addToSet:{contacts:owner._id}});
+    await Promise.all([request(view,alice,'PATCH'),request(view,alice,'PATCH')]);
+    const seen=(await request('status',alice)).statuses.find(g=>g.user._id===owner.id).items[0];
+    assert.equal(seen.isViewed,true);
+    assert.deepEqual(seen.viewers,[]);
+    assert.equal((await request('status',account)).myStatuses.items[0].viewers.length,1);
+    await request('status/'+status._id,alice,'DELETE',null,404);
+    await mongoose.models.Status.updateOne({_id:status._id},{expiresAt:new Date(0)});
+    await request(view,alice,'PATCH',null,404);
+    assert.equal((await request('status',account)).myStatuses,null);
+});
+
+test('default handles cover short and non-Latin names, including older signed-in accounts',async()=>{
+    const pair=await Promise.all(['Li','李明'].map((name,i)=>User.create({name,email:'private'+i+'@example.org',isVerified:true})));
+    for(const user of pair) {
+        assert.match(user.username,/^[a-z0-9._]{3,30}$/);
+        assert.ok(!user.username.includes('private'));
+    }
+    await User.updateOne({_id:alice.user._id},{$unset:{username:1}});
+    const first=await request('auth/me',alice);
+    assert.ok(first.user.username);
+    assert.equal((await request('auth/me',alice)).user.username,first.user.username);
+});
+
+test('new direct chats require recipient approval across every send path, including mutual contacts',async()=>{
+    const person=await User.create({name:'Kiran',username:'kiran',email:'kiran@example.com',password:'test-pass',
+        isVerified:true,contacts:[alice.user._id]});
+    await User.updateOne({_id:alice.user._id},{$addToSet:{contacts:person._id}});
+    const peer=await login('kiran');
+    const open=()=>fetch(app.url+'/api/chats/create',{method:'POST',headers:{
+        Authorization:'Bearer '+alice.accessToken,'Content-Type':'application/json',
+    },body:JSON.stringify({participantId:person.id})}).then(r=>r.json());
+    const [first,second]=await Promise.all([open(),open()]);
+    const chatId=first.chat._id;
+    assert.equal(chatId,second.chat._id);
+    assert.equal(first.chat.requestStatus,'pending');
+    const path='chats/'+chatId+'/request';
+    await request(path,alice,'PATCH',{action:'accept'},403);
+    for(const account of [alice,peer]){
+        await request('messages/send',account,'POST',{chatId,text:'test'},403);
+        await request('messages/scheduled',account,'POST',{chatId,text:'test',scheduledFor:new Date(Date.now()+60000)},403);
+    }
+    const upload=new FormData();
+    upload.append('chatId',chatId);
+    upload.append('media',new Blob(['test'],{type:'text/plain'}),'test.txt');
+    const denied=await fetch(app.url+'/api/messages/send',{method:'POST',body:upload,headers:{Authorization:'Bearer '+alice.accessToken}});
+    assert.equal(denied.status,403);
+    const source=await Message.create({chatId:chat.id,senderId:alice.user._id,text:'source'});
+    await request('messages/'+source.id+'/forward',alice,'POST',{chatId},403);
+    assert.equal(await Message.countDocuments({chatId}),0);
+    const accepted=await request(path,peer,'PATCH',{action:'accept'});
+    assert.equal(accepted.chat.acceptedBy,person.id);
+    assert.ok(accepted.chat.acceptedAt);
+    const {message}=await request('messages/send',alice,'POST',{chatId,text:'hello'},201);
+    await Promise.all([alice,peer].map(user=>request('messages/'+message._id+'/react',user,'POST',{emoji:'❤️'})));
+    assert.equal((await Message.findById(message._id)).reactions.length,2);
+    await request('messages/'+message._id+'/react',alice,'POST',{emoji:'❤️'});
+    assert.equal((await Message.findById(message._id)).reactions.length,1);
+    await request('messages/'+message._id+'/react',alice,'POST',{emoji:'invalid'},400);
+    await request('messages/'+message._id+'/pin',peer,'POST',{});
+    await request('messages/seen',peer,'PATCH',{chatId,through:message._id});
+    const info=(await request('messages/'+message._id+'/info',alice)).messageInfo;
+    assert.equal(info.pinnedBy._id,person.id);
+    assert.ok(info.readBy[0].seenAt);
+    await request('chats/'+chatId+'/history',bob,'DELETE',null,404);
+    await request('chats/'+chatId+'/history',alice,'DELETE');
+    assert.equal((await request('messages/'+chatId,alice)).messages.length,0);
+    assert.equal((await request('messages/pins/'+chatId,alice)).pinnedMessages.length,0);
+    assert.equal((await request('chats',alice)).chats.find(row=>row._id===chatId).lastMessage,null);
+    assert.equal((await request('messages/'+chatId,peer)).messages.length,1);
+    await request('messages/send',peer,'POST',{chatId,text:'new message'},201);
+    assert.equal((await request('messages/'+chatId,alice)).messages.length,1);
+});

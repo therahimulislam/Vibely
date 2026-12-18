@@ -27,7 +27,19 @@ module.exports = async function installMediaFixture(port) {
         files.set(id, { path: file, mime });
         return { publicId: id, resourceType: resource === 'auto' ? mime.split('/')[0] : resource, url: 'local' };
     };
-    storage.uploadAvatar = async () => { throw new Error('Avatar uploads are disabled in the demo'); };
+    storage.uploadAvatar = async source => {
+        // The profile cropper exports PNG. Use the same temporary store as other demo media.
+        const file = await fs.open(source, 'r');
+        try {
+            const header = Buffer.alloc(8);
+            await file.read(header);
+            if (header.toString('hex') !== '89504e470d0a1a0a') throw Error('Expected a cropped PNG.');
+        } finally {
+            await file.close();
+        }
+        const item = await storage.uploadFile(source, 'avatars', 'image', 'image/png');
+        return { ...item, url: storage.mediaGrant(item, 86400) };
+    };
     storage.deleteImage = async id => {
         if (files.has(id)) await fs.unlink(files.get(id).path);
         files.delete(id);
