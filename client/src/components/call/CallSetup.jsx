@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, Video } from 'lucide-react';
 import Modal from '../ui/Modal';
 import AvatarFallback from '../ui/AvatarFallback';
-import useWebRTC from '../../hooks/useWebRTC';
+import useWebRTC, { fetchIce } from '../../hooks/useWebRTC';
 import { monitorInput } from '../../utils/audio';
 import useOutbox from '../../store/useOutbox';
 import { getSocket } from '../../hooks/useSocket';
@@ -11,6 +11,8 @@ const stop = stream => stream?.getTracks().forEach(track => track.stop());
 
 export default function CallSetup({ type, target, name, person, onClose }) {
     const { startCall } = useWebRTC();
+    const [config,setConfig] = useState(null);
+    const [networkError,setNetworkError] = useState('');
     const [mode, setMode] = useState(type);
     const [devices, setDevices] = useState([]);
     const [mic, setMic] = useState('');
@@ -75,6 +77,16 @@ export default function CallSetup({ type, target, name, person, onClose }) {
         };
     }, [video, mic, camera, attempt]);
 
+    useEffect(()=>{
+        let active = true;
+        setConfig(null);
+        setNetworkError('');
+        fetchIce().then(next=>{if(active)setConfig(next);}).catch(err=>{
+            if (active) setNetworkError(err.response?.data?.error || 'Cannot reach the calling service.');
+        });
+        return ()=>{active=false;};
+    },[attempt,online]);
+
     const place = () => {
         if (!getSocket()?.connected || !local.current) return;
         const stream = local.current;
@@ -82,7 +94,7 @@ export default function CallSetup({ type, target, name, person, onClose }) {
         stream.getTracks().forEach(track => { track.onended = null; });
         // Transfer ownership. Only the active call may release these tracks now.
         local.current = null;
-        startCall(target, mode, person, stream);
+        startCall(target, mode, person, stream, config);
         onClose();
     };
     const selector = (kind, label, value, change) => {
@@ -115,13 +127,17 @@ export default function CallSetup({ type, target, name, person, onClose }) {
                 {status === 'ready' && !muted && <div className="mic-meter"><i ref={meter} /></div>}
                 {error && <button className="font-semibold" onClick={() => setAttempt(v => v + 1)}>Retry</button>}
             </div>
+            {networkError ? <p role="alert" className="text-sm">{networkError} <button className="underline" onClick={()=>setAttempt(v=>v+1)}>Retry</button></p> :
+                <p className="muted text-xs">{!config ? 'Checking call network…' : config.iceTransportPolicy==='relay' ?
+                    'Relay only · your IP is hidden from participants' : config.iceServers.length ?
+                    'Automatic connection · relay available' : 'Local calling · no relay configured'}</p>}
             {selector('audioinput', 'Microphone', mic, setMic)}
             {video && selector('videoinput', 'Camera', camera, setCamera)}
             <div className="flex gap-2 justify-between items-center">
                 <button className="filters-action" onClick={() => setMode(video ? 'audio' : 'video')}>
                     {video ? 'Audio only' : 'Use video'}
                 </button>
-                <button className="round-action" disabled={!online || status !== 'ready'} onClick={place}>
+                <button className="round-action" disabled={!online || !config || status !== 'ready'} onClick={place}>
                     {video ? <Video size={17} /> : <Phone size={17} />} Start {mode} call
                 </button>
             </div>

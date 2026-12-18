@@ -509,7 +509,11 @@ function CallView({ silenced, toggleSound }) {
                             <p className="text-white font-semibold text-sm truncate">{title}</p>
                             <div className="flex items-center gap-1.5">
                                 <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                <span className="text-white/50 text-xs">{statusLabel}</span>
+                                <span className="text-white/80 text-xs">{statusLabel}</span>
+                                {callMode==='direct' && isConnected && primaryParticipant?.relayed != null &&
+                                    <span className="text-white/70 text-xs" aria-label="Connection quality">
+                                        · {primaryParticipant.relayed?'Relay':'Direct'}{primaryParticipant.latency!=null && ' · '+primaryParticipant.latency+' ms'}
+                                    </span>}
                             </div>
                         </div>
                     </div>

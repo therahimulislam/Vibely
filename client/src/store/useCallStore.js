@@ -163,6 +163,8 @@ const useCallStore = create((set, get) => ({
                     avatar: participant?.avatar || state.remoteParticipants[userId]?.avatar || '',
                     username: participant?.username || state.remoteParticipants[userId]?.username || '',
                     stream: participant?.stream ?? state.remoteParticipants[userId]?.stream ?? null,
+                    relayed: participant?.relayed ?? state.remoteParticipants[userId]?.relayed,
+                    latency: participant?.latency ?? state.remoteParticipants[userId]?.latency,
                     reconnecting: participant?.reconnecting ?? state.remoteParticipants[userId]?.reconnecting ?? false,
                     isConnected: participant?.isConnected ?? state.remoteParticipants[userId]?.isConnected ?? false,
                     isMuted: participant?.isMuted ?? state.remoteParticipants[userId]?.isMuted ?? false,
