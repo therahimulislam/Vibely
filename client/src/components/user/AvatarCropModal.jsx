@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Check, X } from 'lucide-react';
 import Cropper from 'react-easy-crop';
 import ReactCrop from 'react-image-crop';
@@ -27,6 +27,7 @@ export default function AvatarCropModal({
     outputQuality = 0.92,
     maskShape = 'circle',
     flexible = false,
+    portalTarget,
 }) {
     const [crop, setCrop] = useState({ x: 0, y: 0 }); // for react-easy-crop
     const [zoom, setZoom] = useState(1);
@@ -38,15 +39,13 @@ export default function AvatarCropModal({
     const [completedCrop, setCompletedCrop] = useState(null);
     const imageRef = useRef(null);
 
-    const generatedPreviewUrl = useMemo(() => (src ? '' : URL.createObjectURL(file)), [file, src]);
-    const previewUrl = src || generatedPreviewUrl;
+    const [previewUrl, setPreviewUrl] = useState(src);
     const aspect = outputWidth / outputHeight;
-
-    useEffect(() => () => {
-        if (generatedPreviewUrl) {
-            URL.revokeObjectURL(generatedPreviewUrl);
-        }
-    }, [generatedPreviewUrl]);
+    useEffect(() => {
+        const url = src || URL.createObjectURL(file);
+        setPreviewUrl(url);
+        return () => { if (!src) URL.revokeObjectURL(url); };
+    }, [file, src]);
 
     const onCropComplete = useCallback((croppedArea, croppedAreaPixels) => {
         setCroppedAreaPixels(croppedAreaPixels);
@@ -111,11 +110,12 @@ export default function AvatarCropModal({
         }
     };
 
+    if (!previewUrl) return null;
     return createPortal(
         <div className="fixed inset-0 z-[10000] bg-black flex flex-col animate-in fade-in duration-200">
             {/* Header */}
             <div className="flex items-center justify-between p-4 bg-gradient-to-b from-black/80 to-transparent absolute top-0 left-0 right-0 z-50">
-                <button onClick={onCancel} className="p-2 -ml-2 rounded-full hover:bg-white/10 text-white transition-colors">
+                <button aria-label="Cancel crop" onClick={onCancel} className="p-2 -ml-2 rounded-full hover:bg-white/10 text-white transition-colors">
                     <X className="w-6 h-6" />
                 </button>
                 <div className="text-center text-white pointer-events-none">
@@ -123,7 +123,7 @@ export default function AvatarCropModal({
                 </div>
                 <button 
                     onClick={handleConfirm} 
-                    disabled={isProcessing || (flexible && (!completedCrop || completedCrop.width === 0))}
+                    disabled={isProcessing || (flexible ? !completedCrop?.width : !croppedAreaPixels)}
                     className="py-1.5 px-4 -mr-2 rounded-full hover:bg-white/10 text-emerald-400 font-medium text-[16px] transition-colors disabled:opacity-50"
                 >
                     {isProcessing ? 'Wait...' : confirmLabel}
@@ -191,7 +191,7 @@ export default function AvatarCropModal({
                     <div className="backdrop-blur-xl bg-[#1c1c1e]/80 rounded-full py-3 px-6 flex items-center gap-4 border border-white/10 w-full max-w-sm shadow-2xl">
                         <span className="text-white/40 text-xl leading-none font-light mb-1">−</span>
                         <input 
-                            type="range" 
+                            type="range" aria-label="Photo zoom"
                             min={1} 
                             max={3} 
                             step={0.01} 
@@ -204,6 +204,6 @@ export default function AvatarCropModal({
                 </div>
             )}
         </div>,
-        document.body
+        portalTarget || document.body
     );
 }

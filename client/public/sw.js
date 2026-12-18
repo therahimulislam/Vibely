@@ -32,3 +32,21 @@ self.addEventListener('fetch', event => {
         }
     })());
 });
+
+// Delivery metadata never controls the notification text, icon or destination.
+self.addEventListener('push', event => {
+    let silent = true;
+    try { silent = event.data?.json()?.silent !== false; } catch { /* Keep a private alert. */ }
+    event.waitUntil(self.registration.showNotification('Vibely', {
+        body: 'You have a new message.', tag: 'vibely-inbox', silent,
+        icon: '/icons/vibely.svg', badge: '/icons/vibely.svg',
+    }));
+});
+self.addEventListener('notificationclick', event => {
+    event.notification.close();
+    event.waitUntil((async () => {
+        const windows = await self.clients.matchAll({type:'window',includeUncontrolled:true});
+        const app = windows.find(client => new URL(client.url).origin === self.location.origin);
+        return app ? app.focus() : self.clients.openWindow('/');
+    })());
+});

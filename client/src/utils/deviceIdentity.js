@@ -1,0 +1,82 @@
+import { createKeyPair, identityFromBytes, keyFingerprint, keySlot, pack } from './vault';
+
+// A record and its non-extractable wrapping key commit together. The API never
+// receives the private bytes, device key or a passphrase.
+const storeName = 'identities';
+const associatedData = uid => new TextEncoder().encode(JSON.stringify(['vibely-device', 1, uid]));
+
+function openDatabase() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open('vibely-keys', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(Error('Close older Vibely tabs and try again.'));
+    });
+}
+
+async function recordFor(uid, candidate) {
+    const db = await openDatabase();
+    try {
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(storeName, candidate ? 'readwrite' : 'readonly');
+            const store = tx.objectStore(storeName);
+            const read = store.get(uid);
+            read.onsuccess = () => {
+                // A second tab can have finished generating a key while this tab was busy.
+                if (!read.result && candidate) store.add(candidate, uid);
+            };
+            tx.oncomplete = () => resolve(read.result || candidate);
+            tx.onabort = () => reject(tx.error || Error('Could not save the device key.'));
+        });
+    } finally {
+        db.close();
+    }
+}
+
+async function protect(uid, bytes) {
+    const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encrypted = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: associatedData(uid) }, wrappingKey, bytes
+    );
+    return { wrappingKey, encrypted, iv };
+}
+
+export async function openDeviceIdentity(uid, expected) {
+    const record = await recordFor(uid);
+    if (!record) throw Error('Restore your key backup on this browser.');
+    const bytes = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: record.iv, additionalData: associatedData(uid) },
+        record.wrappingKey, record.encrypted
+    );
+    const identity = await identityFromBytes(uid, new Uint8Array(bytes));
+    if (expected && identity.keyId !== expected) throw Error('This device has a different key.');
+    return { ...identity, automatic: true };
+}
+
+export async function prepareDevice(uid, expected, publish, current) {
+    // Keep passphrase-protected keys under their original unlock policy.
+    if (localStorage.getItem(keySlot(uid))) return { mode: 'manual', keyId: expected };
+    if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) {
+        throw Error('Automatic keys need a secure browser with local storage.');
+    }
+    const record = await recordFor(uid);
+    // On a returning browser wait until the encrypted UI opens before loading
+    // OpenPGP and decrypting the private key. That path verifies the actual bytes.
+    if (expected && record?.keyId === expected) return { mode: 'ready', keyId: expected };
+    if (!record && expected) return { mode: 'restore', keyId: expected };
+    if (!record) {
+        const pair = await createKeyPair();
+        const candidate = await protect(uid, pair.privateKey);
+        candidate.keyId = await keyFingerprint(pair.publicKey);
+        if (!current()) return;
+        await recordFor(uid, candidate);
+    }
+    // Re-read and validate the durable copy before publishing, even on retries.
+    const identity = await openDeviceIdentity(uid);
+    if (!current()) return;
+    if (!expected) expected = await publish(pack(identity.key.toPublic().write()));
+    if (identity.keyId !== expected) return { mode: 'restore', keyId: expected };
+    return { mode: 'ready', keyId: expected };
+}

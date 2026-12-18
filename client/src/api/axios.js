@@ -6,21 +6,37 @@ const api = axios.create({ baseURL: API_URL });
 let epoch = 0;
 let renewing;
 
-export function endSession() {
+let leaving = false;
+function leaveAccount() {
+    if (leaving) return;
+    leaving = true;
     epoch++;
     renewing = null;
+    window.dispatchEvent(new Event('vibely:logout'));
+    // Replace the document as well as the route, including on a remote revocation.
+    window.location.replace('/login');
+}
+
+export function endSession() {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
-    window.dispatchEvent(new Event('vibely:logout'));
+    leaveAccount();
 }
 
 // Never apply an in-flight response to a different session, including other tabs.
 if (typeof window !== 'undefined') window.addEventListener('storage', event => {
     if (event.key === 'refreshToken' || event.key === null) {
+        if (!localStorage.getItem('refreshToken')) return leaveAccount();
         epoch++;
+        renewing = null;
         window.dispatchEvent(new Event('vibely:logout'));
-        if (localStorage.getItem('refreshToken')) window.location.reload();
+        window.location.reload();
     }
+});
+
+// A Back navigation can restore a frozen page without re-running React startup.
+if (typeof window !== 'undefined') window.addEventListener('pageshow', event => {
+    if (event.persisted) window.location.reload();
 });
 
 export function refreshAccess() {

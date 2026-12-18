@@ -208,12 +208,17 @@ const useAuthStore = create((set, get) => ({
 
     // Logout
     logout: async () => {
+        if (get().signingOut) return;
+        const login = localStorage.getItem('refreshToken');
+        set({ signingOut: true });
         try {
             await api.post('/auth/logout', {}, { timeout: 5000 });
         } catch (error) {
-            if (error.code !== 'ERR_CANCELED') console.warn('Server sign-out could not be confirmed.');
+            if (error.code !== 'ERR_CANCELED' && login === localStorage.getItem('refreshToken')) {
+                sessionStorage.setItem('vibely:signout-unconfirmed', '1');
+            }
         } finally {
-            if (get().isAuthenticated) endSession();
+            if (login === localStorage.getItem('refreshToken')) endSession();
         }
     },
 
@@ -333,7 +338,9 @@ if (typeof window !== 'undefined') {
     window.addEventListener('vibely:logout', () => {
         unsynced.clear();
         savePending(null);
-        useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error: null });
+        // The document is being replaced. Keep the router from mounting Login
+        // early and consuming the next page's sign-out status.
+        useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: true, error: null });
     });
 }
 

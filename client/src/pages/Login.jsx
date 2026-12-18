@@ -18,9 +18,11 @@ export default function Login() {
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
+    const [localOnly] = useState(() => sessionStorage.getItem('vibely:signout-unconfirmed') === '1');
     const [formError, setFormError] = useState(useAuthStore.getState().error || '');
 
     useEffect(() => {
+        sessionStorage.removeItem('vibely:signout-unconfirmed');
         const code = location.state?.invite;
         if (code && /^[a-z0-9_-]{1,96}$/i.test(code)) sessionStorage.setItem('vibely:invite', code);
         if (location.state?.email) {
@@ -77,7 +79,9 @@ export default function Login() {
     return (
         <AuthLayout>
             <h1>Welcome back</h1>
-            <p className="muted text-sm mt-2 mb-8">Sign in to continue your conversations.</p>
+            {localOnly ? <p role="status" className="text-sm mt-2 mb-8">
+                Signed out on this browser. The server couldn’t confirm sign-out. Check Active devices when you reconnect.
+            </p> : <p className="muted text-sm mt-2 mb-8">Sign in to continue your conversations.</p>}
             <form onSubmit={handleSubmit} className="space-y-4">
                 <label htmlFor="login-email">Email address</label>
                 <div className="relative">

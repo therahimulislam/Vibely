@@ -14,9 +14,12 @@ import StatusPage from '../components/status/StatusPage';
 import StatusComposerModal from '../components/status/StatusComposerModal';
 import StatusViewer from '../components/status/StatusViewer';
 import { PenLine } from 'lucide-react';
+import SecurityCenter from '../components/security/SecurityCenter';
+import usePrivacy from '../store/usePrivacy';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function Chat() {
+    const privacy = usePrivacy(state=>state.view);
     const { fetchChats, activeChat } = useChatStore();
     const { user } = useAuthStore();
     const { myStatuses, statuses, fetchStatuses, isLoading: isLoadingStatuses } = useStatusStore();
@@ -79,7 +82,13 @@ export default function Chat() {
     }, [activeChat?._id]);
 
     const handleBack = () => useChatStore.getState().setActiveChat(null);
-    const handleOpenStatusPage = (open = true) => setWorkspaceView(open ? 'status' : 'chats');
+    const handleOpenStatusPage = (open = true) => {
+        if(open) fetchStatuses();
+        setWorkspaceView(open ? 'status' : 'chats');
+    };
+    useEffect(()=>{
+        if(activeStatusUserId && !activeStatusGroup) setActiveStatusUserId(null);
+    },[activeStatusUserId,activeStatusGroup]);
     const handleOpenStatusGroup = (group, isOwn = false) => {
         setActiveStatusUserId(group?.user?._id || null);
         setIsOwnStatusGroup(isOwn);
@@ -138,6 +147,7 @@ export default function Chat() {
                 )}
             </div>
 
+            {privacy && <SecurityCenter view={privacy}/>}
             {/* User Profile Drawer */}
             {profileView?.mode === 'self' && (
                 <UserProfile onClose={() => setProfileView(null)} />

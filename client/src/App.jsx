@@ -6,6 +6,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'rea
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { Toaster } from 'react-hot-toast';
 import useAuthStore from './store/useAuthStore';
+import usePrivacy from './store/usePrivacy';
 import useThemeStore from './store/useThemeStore';
 import useSocket from './hooks/useSocket';
 import { applyChatThemePreset, DEFAULT_CHAT_THEME } from './utils/themePresets';
@@ -132,6 +133,11 @@ export default function App() {
         initialize();
         initializeTheme();
     }, [initialize, initializeTheme]);
+
+    // Covers password, Google, verified signup and restored sessions without delaying the inbox.
+    useEffect(() => {
+        if (user?._id) usePrivacy.getState().prepare(user._id);
+    }, [user?._id]);
 
     useEffect(() => {
         const userTheme = user?.preferences?.chatTheme;

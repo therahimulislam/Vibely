@@ -1,0 +1,120 @@
+// Portable backups use a passphrase. Automatic enrollment uses the browser's
+// non-extractable wrapping key in deviceIdentity.js.
+const utf8 = new TextEncoder();
+const parse = bytes => JSON.parse(new TextDecoder('utf-8', { fatal:true }).decode(bytes));
+const encode = value => utf8.encode(JSON.stringify(value));
+export const keySlot = uid => 'vibely:vault:1:' + uid;
+export function pack(bytes) {
+    let output = '';
+    for (let i=0; i<bytes.length; i+=16384) output += String.fromCharCode(...bytes.subarray(i,i+16384));
+    return btoa(output);
+}
+export const unpack = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+export const keyFingerprint = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+    octet => octet.toString(16).padStart(2, '0')).join('');
+
+async function derive(secret, salt) {
+    const base = await crypto.subtle.importKey('raw', utf8.encode(secret), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({name:'PBKDF2', hash:'SHA-256', iterations:600000, salt}, base,
+        {name:'AES-GCM',length:256}, false, ['encrypt','decrypt']);
+}
+export async function wrap(uid, secret, data) {
+    if (secret.trim().length < 14) throw Error('Choose a passphrase of at least 14 characters.');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await derive(secret, salt);
+    const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encode(['vibely',1,uid])},key,encode(data));
+    return JSON.stringify({v:1,salt:pack(salt),iv:pack(iv),data:pack(new Uint8Array(ciphertext))});
+}
+export async function unwrap(uid, secret, file) {
+    try {
+        const envelope = JSON.parse(file);
+        const iv = unpack(envelope.iv), salt = unpack(envelope.salt);
+        if (iv.length !== 12 || salt.length !== 16 || envelope.v !== 1) throw Error();
+        const key = await derive(secret, salt);
+        return parse(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:encode(['vibely',1,uid])},key,unpack(envelope.data)));
+    } catch { throw Error('Check the passphrase, account and backup file.'); }
+}
+
+export async function createKeyPair() {
+    const pgp = await import('openpgp');
+    return pgp.generateKey({type:'curve25519', userIDs:[{name:'Vibely'}], format:'binary',config:{v6Keys:true}});
+}
+
+export async function generateIdentity(uid, secret) {
+    const key = await createKeyPair();
+    const backup = await wrap(uid,secret,{privateKey:pack(key.privateKey)});
+    return { backup, publicKey:pack(key.publicKey), keyId:await keyFingerprint(key.publicKey) };
+}
+
+async function readIdentity(uid, secret, backup) {
+    if (!backup || backup.length > 32000) throw Error('Choose a Vibely key backup.');
+    const {privateKey} = await unwrap(uid,secret,backup);
+    return identityFromBytes(uid,unpack(privateKey));
+}
+
+export async function identityFromBytes(uid, binaryKey) {
+    const pgp = await import('openpgp');
+    const key = await pgp.readPrivateKey({binaryKey});
+    const publicBytes = key.toPublic().write();
+    const keyId = await keyFingerprint(publicBytes);
+    if (!key.isDecrypted()) throw Error('Unable to unlock the private key.');
+    await key.validate();
+    return {uid,key,keyId};
+}
+
+// Retry an interrupted enrollment without replacing its private key.
+export async function resumeEnrollment(uid, secret, backup) {
+    const {key} = await readIdentity(uid, secret, backup);
+    return pack(key.toPublic().write());
+}
+
+export async function unlockIdentity(uid, secret, backup, expected) {
+    const identity = await readIdentity(uid, secret, backup);
+    if (!expected || identity.keyId !== expected) throw Error('This key does not match your account.');
+    return identity;
+}
+
+const config = {maxDecompressedMessageSize:1800000};
+async function readPublic(member) {
+    const bytes = unpack(member.publicKey);
+    if (bytes.length > 6144 || member.keyId !== await keyFingerprint(bytes)) throw Error('A public key changed. Verify it again.');
+    const pgp = await import('openpgp');
+    const key = await pgp.readKey({binaryKey:bytes,config});
+    if (key.isPrivate() || await keyFingerprint(key.write()) !== member.keyId) throw Error('Unexpected public key format.');
+    return key;
+}
+export async function seal(identity, chatId, members, text, file) {
+    if (!members.some(row => row.id === identity.uid && row.keyId === identity.keyId)) throw Error('Your key is no longer current.');
+    if (file?.size > 1048576) throw Error('Choose a file up to 1 MB.');
+    if (text.length > 16000 || (!file && !text.trim())) throw Error('Write a message or attach a file.');
+    const pgp = await import('openpgp');
+    const recipients = members.map(row => [row.id,row.keyId]);
+    const clientMessageId = crypto.randomUUID();
+    const content = {v:1, chatId, clientMessageId, recipients, sender:identity.uid, text,
+        file:file && { name:file.name, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
+    const message = await pgp.createMessage({binary:encode(content)});
+    const ciphertext = await pgp.encrypt({message, encryptionKeys:await Promise.all(members.map(readPublic)),
+        signingKeys:identity.key,format:'binary',config:{...config,aeadProtect:true}});
+    return {ciphertext:pack(ciphertext),recipients,clientMessageId};
+}
+export async function unseal(identity, envelope, reference) {
+    const pgp = await import('openpgp');
+    const {author, ciphertext, recipients} = envelope;
+    if (author.id !== (reference.senderId?._id || reference.senderId) || reference.chatId !== envelope.chatId ||
+        reference.clientMessageId !== envelope.clientMessageId ||
+        !recipients.some(([uid,keyId]) => uid === identity.uid && keyId === identity.keyId) ||
+        !recipients.some(([uid,keyId]) => uid === author.id && keyId === author.keyId)) throw Error('Unexpected participants.');
+    const message = await pgp.readMessage({binaryMessage:unpack(ciphertext),config});
+    const {data, signatures} = await pgp.decrypt({message, decryptionKeys:identity.key, expectSigned:true,
+        verificationKeys:await readPublic(author), format:'binary', config});
+    await signatures[0].verified;
+    const body = parse(data);
+    if (body.v !== 1 || body.sender !== author.id || body.clientMessageId !== envelope.clientMessageId ||
+        body.chatId !== envelope.chatId || JSON.stringify(body.recipients) !== JSON.stringify(recipients) ||
+        typeof body.text !== 'string' || body.text.length > 16000 ||
+        (body.file && (typeof body.file.name !== 'string' || typeof body.file.bytes !== 'string' || unpack(body.file.bytes).length > 1048576))) {
+        throw Error('Message verification failed.');
+    }
+    return body;
+}
