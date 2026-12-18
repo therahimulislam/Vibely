@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from 'react';
 import useLongPress from '../../hooks/useLongPress';
 import ChatActions from './ChatActions';
 import { formatTime, formatMessagePreview } from '../../utils/formatters';
-import { Phone, PhoneMissed, Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
+import { MapPin, Phone, PhoneMissed, Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
 
 
 const MessageTypeIcon = ({ lastMsg }) => {
     if (!lastMsg) return null;
+    if (lastMsg.type === 'location') return <MapPin size={13}/>;
     if (lastMsg.viewOnce?.enabled) return <Camera className="w-3 h-3 flex-shrink-0 opacity-70" />;
     if (lastMsg.type === 'image' || lastMsg.imageUrl) return <Camera className="w-3 h-3 flex-shrink-0 opacity-70" />;
     if (lastMsg.type === 'video' || lastMsg.videoUrl) return <Video className="w-3 h-3 flex-shrink-0 opacity-70" />;

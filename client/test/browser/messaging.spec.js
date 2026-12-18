@@ -1539,6 +1539,66 @@ test('contact details save contacts and open the correct pinned message and link
     await page.getByRole('dialog',{name:'Remove contact?'}).getByRole('button',{name:'Remove',exact:true}).click();
     await expect(page.locator('.thread-header')).toContainText('Kabir Bose');
 });
+test('sharing tray, quick actions and fixed and live locations work between two chats', async ({ page, context, browser, baseURL }) => {
+    await page.setViewportSize({ width: 810, height: 693 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation({ latitude: 28.5945, longitude: 77.22, accuracy: 12 });
+    await signIn(page, 'riya');
+    await page.getByRole('button', { name: /Weekend Club/ }).click();
+    await page.getByTitle('Attach file').click();
+    const tray = page.getByRole('group', { name: 'Share and create' });
+    await expect(tray.getByRole('button', { name: 'Poll' })).toBeInViewport();
+    await capture(page, 'share-tray');
+    await page.keyboard.press('Escape');
+    await expect(tray).toBeHidden();
+    const bubble = page.getByRole('log').locator('.message-touch').last();
+    await bubble.scrollIntoViewIfNeeded();
+    await bubble.hover();
+    const bar = bubble.getByLabel('Message actions');
+    await expect(bar).toHaveCSS('opacity','1');
+    if (process.env.VIBELY_CAPTURE === '1') await page.screenshot({ path:'docs/screens/message-actions.png', animations:'disabled' });
+    await bar.getByTitle('React').click();
+    await expect(page.getByRole('dialog',{name:'React to message'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /Mira Shah/ }).first().click();
+    await expect(page.locator('.thread-header').getByRole('heading', {name:'Mira Shah'})).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(page.getByLabel('Back to chats')).toBeVisible();
+    await expect(page.getByRole('log').locator('.message-touch').first()).toBeVisible();
+    const open = async () => {
+        await page.getByTitle('Attach file').click();
+        await tray.getByRole('button', { name: 'Location' }).click({timeout: 4000});
+    };
+    await open();
+    await page.getByRole('button',{name:'Send current location'}).click();
+    const link = p => p.getByRole('link', { name: 'Open location in OpenStreetMap' });
+    await expect(link(page)).toHaveAttribute('href', /28.5945/);
+    const other = await browser.newContext({ baseURL });
+    try {
+        const peer = await other.newPage();
+        await signIn(peer, 'mira');
+        await peer.getByRole('button', { name: /Riya Sen/ }).first().click();
+        await expect(link(peer)).toHaveCount(1);
+        await open();
+        await page.getByRole('button',{name:/Live location/}).click();
+        const choices = page.getByRole('group', {name:'Share for'});
+        await expect(choices.getByRole('button')).toHaveCount(6);
+        await choices.getByText('30 min').click();
+        await capture(page,'share-location');
+        await page.getByRole('button',{name:'Share live location'}).click();
+        await expect(link(peer)).toHaveCount(2);
+        await page.getByLabel('Back to chats').click();
+        await page.getByRole('button',{name:/Weekend Club/}).click();
+        await context.setGeolocation({ latitude:28.6, longitude:77.25, accuracy:10 });
+        await expect(link(peer).last()).toHaveAttribute('href', /28.6&mlon=77.25/, {timeout: 17000});
+        await capture(peer, 'location-message');
+        await page.getByRole('button',{name:'Stop sharing'}).click();
+        await expect(peer.getByRole('log')).toContainText('Live location ended');
+        await expect(link(peer)).toHaveCount(1);
+        await expect(link(peer)).toHaveAttribute('href', /28.5945/);
+    } finally { await other.close(); }
+});
 test('scheduled photos and videos use the same encoder as direct uploads and documents keep the original bytes', async ({ page, request }) => {
     test.setTimeout(60000);
     await page.setViewportSize({width:390,height:844});
@@ -1618,4 +1678,40 @@ test('scheduled photos and videos use the same encoder as direct uploads and doc
     const scheduled = await submit(true);
     expect(scheduled.type).toBe('document');
     expect((await bytes(scheduled)).equals(file.buffer)).toBe(true);
+});
+test('denying a location or selecting an undecodable video never sends a fallback', async ({page}) => {
+    await page.setViewportSize({width:320,height:660});
+    await page.addInitScript(() => {
+        window.locationRequests = 0;
+        Object.defineProperty(navigator,'geolocation',{value:{
+            getCurrentPosition(_ok, fail) {
+                window.locationRequests++;
+                fail({code:1});
+            },
+        }});
+    });
+    await signIn(page,'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    let sent = 0;
+    page.on('request', r => {
+        if (r.method()==='POST' && /\/messages\/(send|location|scheduled)$/.test(r.url())) sent++;
+    });
+    await page.getByTitle('Attach file').click();
+    const tray = page.getByLabel('Share and create');
+    await tray.getByText('Location',{exact:true}).click();
+    const panel = page.getByRole('dialog',{name:'Share location'});
+    await expect(panel).toBeVisible();
+    expect(await page.evaluate(()=>window.locationRequests)).toBe(0);
+    await panel.getByText('Send current location').click();
+    await expect(panel.getByRole('alert')).toContainText('Location access is off');
+    expect(await page.evaluate(()=>window.locationRequests)).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.getByTitle('Attach file').click();
+    const event = page.waitForEvent('filechooser');
+    await tray.getByText('Gallery').click();
+    await (await event).setFiles({name:'broken.mp4',mimeType:'video/mp4',buffer:Buffer.from('unreadable')});
+    await page.getByLabel('Send message',{exact:true}).click();
+    await expect(page.getByLabel('Attachment preview').getByRole('alert')).toContainText('Choose Document');
+    await page.getByLabel('Remove attachment').click();
+    expect(sent).toBe(0);
 });

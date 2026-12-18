@@ -136,6 +136,7 @@
 }
 .share-grid [data-color=mint] { --tint: #82e4b8; --tone: #075844; }
 .share-grid [data-color=blue] { --tint: #95baff; --tone: #224e96; }
+.share-grid [data-color=coral] { --tint: #ffaaa0; --tone: #9d3d3a; }
 .share-grid [data-color=violet] { --tint: #cba5ff; --tone: #633399; }
 .share-grid [data-color=amber] { --tint: #ffc377; --tone: #844300; }
 .share-grid [data-color=aqua] { --tint: #7cdde5; --tone: #09606c; }
@@ -377,4 +378,50 @@
 @media(max-width: 370px) {
   .inbox .inbox-top { padding: 0 9px; gap: 2px; }
   .inbox .creation-panel { padding: 0 14px; }
+}
+/* Location art is decorative. Only opening the pin contacts a maps provider. */
+.location-hero {
+  position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 9px; padding: 19px 13px; border-radius: 19px;
+  background: linear-gradient(120deg, #c1edd5, #d8f3db 52%, #a9e5d7); color: #104e40;
+  text-align: center; font-size: 14px; overflow-wrap: anywhere;
+}
+.location-hero::before {
+  content: ''; position: absolute; inset: -55%; z-index: -1; transform: rotate(-18deg);
+  background: repeating-radial-gradient(ellipse 18% 32% at 50% 44%, transparent 0 17px, #196e551a 18px 19px, transparent 20px 23px);
+  mask-image: linear-gradient(to right, black 33%, transparent 49%, black 73%);
+}
+.location-hero > span {
+  width: 54px; height: 54px; display: grid; place-items: center; background: #096750; color: white;
+  border-radius: 50%; box-shadow: 0 0 0 5px #ffffff91, 0 4px 16px #064b3a36;
+}
+.location-modes { display: grid; gap: 8px; }
+.location-modes button, .location-duration button {
+  display: flex; gap: 12px; align-items: center; border: 1px solid var(--line);
+  padding: 13px 15px; border-radius: 16px; font-size: 14px; text-align: left;
+}
+.location-modes span { flex: 1; }
+.location-modes small { display: block; color: var(--muted); margin-top: 2px; font-size: 13px; }
+.location-sheet [aria-pressed=true] { background: var(--soft); border-color: var(--green); color: var(--green); }
+.location-duration { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.location-duration button { padding: 11px 2px; justify-content: center; border-radius: 14px; font-weight: 650; }
+.location-warning { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.location-card { width: min(254px, 54vw); overflow: hidden; background: var(--chip); border-radius: 15px; color: var(--ink); }
+.location-loading { height: 168px; display: grid; place-items: center; font-size: 13px; }
+.location-loading[data-live=true] { height: 201px; }
+.location-card a { display: block; text-decoration: none; color: inherit; }
+.location-card .location-hero { gap: 3px; border-radius: 0; padding: 16px 6px 11px; }
+.location-card .location-hero > span { width: 39px; height: 39px; margin-bottom: 7px; box-shadow: 0 0 0 4px #ffffff88; }
+.location-card small { font-size: 12px; }
+.location-ended, .location-link, .location-footer, .location-banner {
+  display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600;
+}
+.location-link, .location-footer { padding: 10px 12px; justify-content: space-between; flex-wrap: wrap; }
+.location-link { color: var(--green); font-variant-numeric: tabular-nums; }
+.location-card a:hover .location-link { text-decoration: underline; }
+.location-footer { padding-top: 0; padding-bottom: 5px; color: var(--muted); }
+.location-banner { background: var(--soft); color: var(--green); justify-content: center; padding: 5px 12px; }
+.location-banner svg { flex: none; }
+.location-banner button, .location-footer button {
+  color: var(--ink); background: var(--pane); border-radius: 12px; padding: 8px 13px; flex: none;
 }

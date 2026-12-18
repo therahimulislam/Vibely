@@ -1,9 +1,10 @@
-import { BarChart3, CalendarClock, FileText, Image, Sparkles, X } from 'lucide-react';
+import { BarChart3, CalendarClock, FileText, Image, MapPin, Sparkles, X } from 'lucide-react';
 
-export default function ShareMenu({ close, pick, schedule, gif, poll, mediaDisabled, pollBlocked }) {
+export default function ShareMenu({ close, pick, schedule, location, gif, poll, mediaDisabled, pollBlocked }) {
     const tools = [
         [Image, 'Gallery', 'mint', () => pick(false), mediaDisabled],
         [FileText, 'Document', 'blue', () => pick(true), mediaDisabled],
+        [MapPin, 'Location', 'coral', location],
         [Sparkles, 'GIF', 'violet', gif, mediaDisabled],
         [CalendarClock, 'Schedule', 'amber', schedule],
         ...(poll ? [[BarChart3, 'Poll', 'aqua', poll, pollBlocked]] : []),

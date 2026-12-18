@@ -20,6 +20,7 @@ import VoicePlayer from './VoicePlayer';
 import { fileSize } from '../../utils/conversation';
 import ImagePreview from './ImagePreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
+import { LocationCard } from './LocationSharing';
 import MessageContextSheet from './MessageContextSheet';
 
 const sameId = (l, r) => String(l || '') === String(r || '');
@@ -359,6 +360,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                             </div>
                         )}
 
+                        {message.type === 'location' && <LocationCard message={message} isOwn={isOwn}/>}
                         {message.type === 'sealed' &&
                             <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
                                 onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
@@ -378,7 +380,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                                 <button onClick={() => setIsEditing(false)}><X className="w-3.5 h-3.5 opacity-50" /></button>
                             </div>
                         ) : (
-                            message.text && (
+                            message.type !== 'location' && message.text && (
                                 <p className="text-[15px] leading-[1.48] whitespace-pre-wrap" dir="auto">
                                     {message.text.split(/(https?:\/\/[^\s<>]+|(?<!\S)@[a-z0-9._]+)/ig).map((part, i) =>
                                         /^https?:\/\//i.test(part) ? <a key={i} href={part} className="underline" target="_blank" rel="noreferrer">{part}</a> :
@@ -436,11 +438,11 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
             {showBookmarkModal && (
                 <PremiumModal title="Bookmark collections" subtitle="Organise messages or save a quick copy." onClose={() => setShowBookmarkModal(false)}>
-                    <button onClick={async () => { await handleSaveToSaved(); setShowBookmarkModal(false); }}
+                    {message.type !== 'location' && <button onClick={async () => { await handleSaveToSaved(); setShowBookmarkModal(false); }}
                         className="w-full mb-3 rounded-[18px] border border-white/8 bg-white/4 px-4 py-3 text-left hover:bg-white/7 transition-colors">
                         <p className="text-sm font-semibold">Quick save to Saved Messages</p>
                         <p className="text-xs opacity-42 mt-0.5">Keep a personal copy in your private cloud.</p>
-                    </button>
+                    </button>}
                     <div className="rounded-[18px] border border-white/8 bg-white/4 p-3 mb-3">
                         <p className="text-[10px] uppercase tracking-widest opacity-38 mb-2">New collection</p>
                         <input type="text" value={newCollectionName} onChange={e => setNewCollectionName(e.target.value)}
@@ -528,7 +530,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                     onReact={handleReaction}
                     onReply={() => setReplyingTo(message)}
                     onStar={() => toggleStarMessage(message._id)}
-                    onForward={() => setShowForwardModal(true)}
+                    onForward={message.type !== 'location' && (() => setShowForwardModal(true))}
                     onPin={pin}
                     onBookmark={() => setShowBookmarkModal(true)}
                     onRemind={() => setShowReminderModal(true)}

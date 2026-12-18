@@ -1,4 +1,5 @@
 import ShareMenu from './ShareMenu';
+import { LocationPanel } from './LocationSharing';
 import VoiceRecorder from './VoiceRecorder';
 import AttachmentPreview from './AttachmentPreview';
 import GifPicker from './GifPicker';
@@ -44,6 +45,7 @@ export default function MessageInput({
     const [isSending, setIsSending] = useState(false);
     const [showEmoji, setShowEmoji] = useState(false);
     const [showAttach, setShowAttach] = useState(false);
+    const [showLocation, setShowLocation] = useState(false);
     const [compression, setCompression] = useState(null);
     const encoder = useRef(null);
     const compressed = useRef(null);
@@ -508,6 +510,7 @@ export default function MessageInput({
             }
         }}>
             {showAttach && <button className="share-dismiss" aria-label="Close attachment menu" onClick={()=>setShowAttach(false)}/>}
+            {showLocation && <LocationPanel chatId={chatId} close={() => setShowLocation(false)}/>}
             {dragging && <div className="drop-zone">Drop a file to preview</div>}
             {scheduledMessages.length > 0 && <ScheduledQueue rows={scheduledMessages} edit={openScheduledEditor}
                 create={startSchedule} remove={deleteScheduledMessage} format={formatScheduledDate}/>}
@@ -685,7 +688,7 @@ export default function MessageInput({
                 <div className="relative">
                     {showAttach && <ShareMenu close={() => setShowAttach(false)}
                         pick={pick} mediaDisabled={!!media || mediaBlocked} schedule={startSchedule}
-                        gif={() => setShowGif(true)}
+                        location={() => setShowLocation(true)} gif={() => setShowGif(true)}
                         poll={isGroup ? () => setShowPollComposer(true) : null} pollBlocked={pollBlocked}/>}
                     <button
                         onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); setShowGif(false); setMention(null); }}

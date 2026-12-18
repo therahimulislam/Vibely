@@ -6,6 +6,7 @@ import { useNavigate, useParams, useLocation, useNavigationType } from 'react-ro
 import useAuthStore from '../store/useAuthStore';
 import useChatStore from '../store/useChatStore';
 import useStatusStore from '../store/useStatusStore';
+import LiveLocation from '../components/chat/LiveLocation';
 import Sidebar from '../components/layout/Sidebar';
 import MessageArea from '../components/chat/MessageArea';
 import StatusComposerModal from '../components/status/StatusComposerModal';
@@ -82,7 +83,8 @@ export default function Chat() {
         setIsOwnStatusGroup(isOwn);
     };
     return (
-        <div className="h-[100dvh] flex overflow-hidden relative">
+        <LiveLocation key={user?._id}>
+        <div className="flex-1 flex overflow-hidden relative">
             <div className={`${showSidebar ? 'flex' : 'hidden'} md:flex inbox-shell w-full flex-shrink-0 min-w-0 min-h-0 z-20`}>
                 <ErrorBoundary>
                     <Sidebar
@@ -134,5 +136,6 @@ export default function Chat() {
                 />
             )}
         </div>
+        </LiveLocation>
     );
 }
