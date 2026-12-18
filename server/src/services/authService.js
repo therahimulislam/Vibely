@@ -74,8 +74,18 @@ const setVerificationOTP = (user, otp) => {
     user.otp = user.otpExpiry = undefined;
 };
 
+function recordAgreement(termsAccepted) {
+    if (termsAccepted !== true) {
+        throw Object.assign(new Error('Agree to the Terms and Conditions to create your account.'), {
+            statusCode: 400, code: 'TERMS_REQUIRED',
+        });
+    }
+    return { version: '1.0', acceptedAt: new Date() };
+}
+
 // Register a new user
-const signup = async ({ name, email, password }) => {
+const signup = async ({ name, email, password, termsAccepted }) => {
+    const termsConsent = recordAgreement(termsAccepted);
     const existingUser = await User.findOne({ email });
     if (existingUser) {
         throw Object.assign(new Error('Email already registered'), { statusCode: 400 });
@@ -87,6 +97,7 @@ const signup = async ({ name, email, password }) => {
         name,
         email,
         password,
+        termsConsent,
         verificationOtp: digestCode('verify', email, otp),
         verificationOtpExpiry: getOTPExpiry(),
         isVerified: false,
@@ -186,7 +197,7 @@ const login = async (email, password, ip, userAgent, deviceId, deviceInfo) => {
 };
 
 // Google OAuth
-const googleAuth = async (credential, ip, userAgent, deviceId, deviceInfo) => {
+const googleAuth = async (credential, ip, userAgent, deviceId, deviceInfo, termsAccepted) => {
     if (!process.env.GOOGLE_CLIENT_ID) {
         throw Object.assign(new Error('Google sign-in is not configured on the server'), { statusCode: 500 });
     }
@@ -210,6 +221,7 @@ const googleAuth = async (credential, ip, userAgent, deviceId, deviceInfo) => {
         user.isVerified = true;
     } else {
         user = new User({
+            termsConsent: recordAgreement(termsAccepted),
             name,
             email,
             googleId,
@@ -238,7 +250,7 @@ const refreshAccessToken = async (refreshToken) => {
     }
 
     const hash = digestToken(refreshToken);
-    // Accept legacy tokens until their existing seven-day expiry.
+    // Legacy tokens retain their original signed expiry.
     const session = user.sessions.find(s => s.refreshToken === hash || s.refreshToken === refreshToken);
     if (!session) {
         throw Object.assign(new Error('Invalid refresh token'), { statusCode: 401 });
@@ -249,7 +261,7 @@ const refreshAccessToken = async (refreshToken) => {
     }, { $set: { 'sessions.$.lastActive': new Date() } });
     if (!active.matchedCount) throw Object.assign(new Error('Session revoked'), { statusCode: 401 });
 
-    const accessToken = generateAccessToken(user._id, session._id);
+    const accessToken = generateAccessToken(user._id, session._id, decoded.exp);
     return { accessToken };
 };
 

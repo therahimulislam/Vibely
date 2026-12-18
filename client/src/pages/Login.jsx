@@ -1,3 +1,4 @@
+import GoogleSignup from '../components/layout/GoogleSignup';
 import AuthLayout from '../components/layout/AuthLayout';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -17,6 +18,7 @@ export default function Login() {
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
+    const [googleCredential, setGoogleCredential] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const [localOnly] = useState(() => sessionStorage.getItem('vibely:signout-unconfirmed') === '1');
     const [formError, setFormError] = useState(useAuthStore.getState().error || '');
@@ -67,7 +69,11 @@ export default function Login() {
         setFormError('');
 
         try {
-            await googleLogin(response.credential);
+            const result = await googleLogin(response.credential);
+            if (result.needsTerms) {
+                setGoogleCredential(response.credential);
+                return;
+            }
             toast.success('Welcome to Vibely!');
             navigate('/');
         } catch (err) {
@@ -75,6 +81,10 @@ export default function Login() {
             toast.error(err.message);
         }
     };
+
+    if (googleCredential) {
+        return <GoogleSignup credential={googleCredential} cancel={() => setGoogleCredential(null)} />;
+    }
 
     return (
         <AuthLayout>
@@ -180,6 +190,11 @@ export default function Login() {
                     Create one
                 </Link>
             </p>
+            <nav aria-label="Help and legal" className="login-public-links">
+                <Link to="/help">Help center</Link>
+                <Link to="/privacy">Privacy Policy</Link>
+                <Link to="/terms">Terms</Link>
+            </nav>
         </AuthLayout>
     );
 }

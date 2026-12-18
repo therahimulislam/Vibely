@@ -38,6 +38,8 @@ const lazyWithRetry = (importer, retryKey) => lazy(async () => {
     }
 });
 
+const SitePage = lazyWithRetry(() => import('./pages/site/SitePage'), 'retry:site');
+const Landing = lazyWithRetry(() => import('./pages/Landing'), 'retry:landing');
 const Login = lazyWithRetry(() => import('./pages/Login'), 'retry:login');
 const Signup = lazyWithRetry(() => import('./pages/Signup'), 'retry:signup');
 const VerifyOTP = lazyWithRetry(() => import('./pages/VerifyOTP'), 'retry:verify-otp');
@@ -83,7 +85,15 @@ const RouteLoader = () => (
     </div>
 );
 
+function Home() {
+    const loading = useAuthStore(state => state.isLoading);
+    const signedIn = useAuthStore(state => state.isAuthenticated);
+    if (loading) return <RouteLoader />;
+    return signedIn ? <Chat /> : <Landing />;
+}
+
 function AppContent() {
+    const signedIn = useAuthStore(state => state.isAuthenticated);
     useSocket(); // Initialize socket connection
     const theme = useThemeStore((state) => state.theme);
 
@@ -91,17 +101,21 @@ function AppContent() {
         <>
             <Suspense fallback={<RouteLoader />}>
                 <Routes>
-                    <Route path="/login" element={<AuthRoute><Login /></AuthRoute>} />
-                    <Route path="/signup" element={<AuthRoute><Signup /></AuthRoute>} />
+                    <Route path="/login" element={<AuthRoute><AuthProvider><Login /></AuthProvider></AuthRoute>} />
+                    <Route path="/signup" element={<AuthRoute><AuthProvider><Signup /></AuthProvider></AuthRoute>} />
                     <Route path="/verify-otp" element={<VerifyOTP />} />
                     <Route path="/forgot-password" element={<AuthRoute><ForgotPassword /></AuthRoute>} />
-                    <Route path="/" element={<ProtectedRoute><Chat /></ProtectedRoute>} />
+                    <Route path="/" element={<Home />} />
+                    {['about', 'help', 'contact', 'privacy', 'terms', 'cookies', 'copyright', 'safety'].map(page =>
+                        <Route key={page} path={'/' + page} element={<SitePage key={page} page={page} />} />
+                    )}
+                    <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
+                    <Route path="/terms-and-conditions" element={<Navigate to="/terms" replace />} />
                     <Route path="/join/:code" element={<ProtectedRoute><Chat /></ProtectedRoute>} />
                     <Route path="/settings/sessions" element={<ProtectedRoute><ManageSessions /></ProtectedRoute>} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-                <VideoCall />
-                <IncomingCall />
+                {signedIn && <><VideoCall /><IncomingCall /></>}
             </Suspense>
             <Toaster
                 position="top-center"
@@ -162,10 +176,8 @@ export default function App() {
     }, [theme, toggleTheme]);
 
     return (
-        <AuthProvider>
-            <Router>
-                <AppContent />
-            </Router>
-        </AuthProvider>
+        <Router>
+            <AppContent />
+        </Router>
     );
 }

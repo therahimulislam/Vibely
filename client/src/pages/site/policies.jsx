@@ -1,0 +1,141 @@
+import { Link } from 'react-router-dom';
+import { contactEmail, emailLink } from './details';
+import { terms } from './terms';
+
+const privacy = {
+    title: 'Privacy Policy',
+    description: 'What Vibely collects, how your information moves between devices and the choices you have about sharing it.',
+    sections: [
+        ['overview', 'Who handles your information', <>
+            <p>This policy covers the Vibely website, accounts, chats and calls. Contact Vibely at <a href={emailLink('Privacy request')}>{contactEmail}</a> with a privacy question or a request about your data.</p>
+            <p>We receive information from you, your browser and people you interact with. For example, a friend might save your contact, invite you to a group or include your name in a message.</p>
+        </>],
+        ['information', 'Information we collect', <ul>
+            <li><strong>Account and profile.</strong> Your name, email, username, password hash or Google account identifier, verification records and acceptance of the terms. You can add a profile photo, bio and links.</li>
+            <li><strong>Conversations.</strong> Messages, files, voice notes, drafts, scheduled posts, reactions, read receipts and the people and groups involved. We also store chat requests, contacts, blocks, plans, votes and RSVPs.</li>
+            <li><strong>Activity and devices.</strong> Sign-in IP, approximate location inferred from it, browser, operating system, device identifier, session activity, online status, preferences and notification subscriptions.</li>
+            <li><strong>Support.</strong> When you reach out, we receive your email address and what you include. An in-app report records both account IDs and the explanation you provide.</li>
+        </ul>],
+        ['purposes', 'Why we use it', <>
+            <p>We use account and conversation information to verify sign-ins, find contacts, deliver messages, connect calls and keep your activity in sync. Smart Catch Up checks group changes and recent questions addressed to you. It does not send the conversation to an external AI service.</p>
+            <p>We use session records and reports to protect accounts, investigate abuse and resolve technical problems. Where a legal basis is required, the basis depends on the purpose. These may include providing the service you requested, legitimate interests in security and abuse prevention, consent for optional processing and legal obligations.</p>
+        </>],
+        ['messages', 'Messages and calls', <>
+            <p><strong>Ordinary messages are readable by the service.</strong> This includes regular attachments, scheduled messages, drafts, status posts and view-once media. Choosing <strong>Encrypted message</strong> protects that message’s content and attachment using recipient keys. The service still handles delivery details such as participants and timing.</p>
+            <p>Calls use your microphone and, for video, your camera. Call history includes the conversation, call type, times and outcome. The history contains no recording of the call. A direct connection can reveal your network address to another participant. Where available, select Relay calls only under Privacy &amp; recovery.</p>
+        </>],
+        ['audience', 'Who can see what', <>
+            <p>Other signed-in people can search for your name or username and see your profile picture. Information you add to your profile can be visible to others. A person can send you a chat request before you decide whether to accept.</p>
+            <p>People in a conversation can see what you share there. Mutual contacts can see eligible status updates, and the author can see who viewed them. Recipients may save copies outside Vibely. Use the <Link to="/safety">Safety center</Link> to learn about blocks, reports and safer sharing.</p>
+        </>],
+        ['location', 'Location and permissions', <>
+            <p>The approximate sign-in location in Active devices comes from your IP address. Sending a location pin is a separate choice that uses your browser’s location permission. A fixed pin stays with its message. A live share replaces the previous point as you move, for the duration you select.</p>
+            <p>Vibely can read shared coordinates. Opening a pin on OpenStreetMap sends them to that provider. Use Stop sharing to end a live share early. You can also revoke location, camera, microphone and notification permissions in your browser’s site settings.</p>
+        </>],
+        ['providers', 'Providers and international use', <>
+            <p>Hosting, database, media storage, email delivery, call relay and push providers handle information needed for their parts of the service. For example, Cloudinary can store uploaded media, and your browser’s push service receives a subscription endpoint and a notification payload.</p>
+            <p>Loading fonts and sign-in tools can connect your browser to Google. When you choose Google sign-in, we receive your account identifier, name, email and profile image. When available, Tenor receives GIF search requests. See <Link to="/cookies">Cookies and storage</Link> for browser details.</p>
+            <p>People you contact and providers may be in other countries. Data protection rules can differ. Contact us for information about the providers, locations and transfer arrangements relevant to your account. We may also disclose information when required by applicable law.</p>
+        </>],
+        ['retention', 'How long data stays', <>
+            <p>New sign-ins last up to 30 days. Status posts expire after 24 hours. Live sharing can run from 10 minutes to 24 hours. Ending a share removes the live point, and a background task clears expired points. Push subscriptions expire after seven days unless renewed.</p>
+            <p>Account information, ordinary chat history and call records can remain beyond a session. Clearing a chat for yourself may leave other people’s copies intact. We assess retention for support and report records based on resolution, abuse prevention and legal needs. Backup copies can persist after changes to live data.</p>
+        </>],
+        ['choices', 'Your choices and rights', <>
+            <p>Edit your profile, control presence and notifications, or end other sessions in Profile &amp; settings. Signing out leaves the local encryption key on your device. Back it up before clearing browser storage.</p>
+            <p>Depending on where you live, you may have rights to access, correct, delete or receive a portable copy of personal data, object to or restrict processing, withdraw consent or complain to a data protection authority.</p>
+            <p>To make a request, including account deletion, email <a href={emailLink('Privacy request')}>{contactEmail}</a> from your account address and explain what you need. We may ask you to verify your identity. Never send your password, verification code or private key.</p>
+        </>],
+        ['children', 'Young people and changes', <>
+            <p>If a child has shared personal information without required permission, a parent or guardian can <Link to="/contact?topic=privacy">contact Vibely</Link> for help. Include only the details needed to identify the concern.</p>
+            <p>We update the date on this page when this policy changes. Where necessary, we will provide additional notice about material changes.</p>
+        </>],
+    ],
+};
+
+const cookies = {
+    title: 'Cookies and storage',
+    description: 'How Vibely remembers this browser, restores your session and keeps encryption keys on your device.',
+    sections: [
+        ['basics', 'How storage works', <>
+            <p>Cookies are small values a browser can send back to a site. Web storage and IndexedDB let an app keep data on a device. Vibely uses local storage and session storage for sign-in and preferences.</p>
+            <p>Some storage is specific to a single tab. Other data stays available to tabs on the same site and browser profile, including after a restart.</p>
+        </>],
+        ['login', 'Sign-in and preferences', <>
+            <p>Local storage holds access and refresh tokens. A short-lived token lets the app contact the service. A refresh token can restore a session for up to 30 days from sign-in. Signing out removes both tokens.</p>
+            <p>A device identifier helps Vibely recognise this browser in Active devices. Your theme and related display choices may remain until you change them or clear site data.</p>
+        </>],
+        ['drafts', 'Drafts and offline use', <>
+            <p>Session storage can hold a pending invitation, an unsent draft or messages waiting for a connection. Some of these entries are protected with a key tied to the current login. A draft can also sync to the server.</p>
+            <p>A service worker caches public application files such as scripts, styles and icons. The service worker skips authenticated API requests. The app also keeps a short-lived in-memory cache of recently opened chats.</p>
+        </>],
+        ['keys', 'Keys on this device', <>
+            <p>Vibely uses IndexedDB to store key material for encrypted messages. Local storage may also keep key verification choices or a passphrase-protected key. Signing out does not erase this material.</p>
+            <p>Save a protected backup under <strong>Profile &amp; settings → Privacy &amp; recovery</strong> before clearing site data. A password reset alone cannot recover an encrypted conversation if you lose your only key.</p>
+        </>],
+        ['third-parties', 'Other services', <>
+            <p>External fonts, Google sign-in, GIF search, hosted media and notification providers may receive network details such as your IP address. Providers may set or read their own cookies or storage according to your browser settings and their policies.</p>
+            <p>For details about information sent to the service, read the <Link to="/privacy">Privacy Policy</Link>.</p>
+        </>],
+        ['manage', 'Manage site data', <>
+            <p>In your browser, open site settings for Vibely. You can review permissions, block third-party cookies or clear saved data. Restricting storage may prevent sign-in, offline recovery or encrypted messaging from working.</p>
+            <p>On a shared device, use your own browser profile and sign out when finished. Clearing local data does not delete your server account. <Link to="/contact?topic=privacy">Contact us</Link> for account or data requests.</p>
+        </>],
+    ],
+};
+const copyright = {
+    title: 'Copyright',
+    description: 'How to share creative work responsibly, request permission or tell us about a possible infringement.',
+    sections: [
+        ['ownership', 'Creative work on Vibely', <>
+            <p>© {new Date().getFullYear()} Vibely. All rights reserved.</p>
+            <p>Vibely and its licensors retain their rights in the website, software, designs, text and artwork. The Vibely name and logo identify the service. Please ask before using them in a way that suggests a partnership or endorsement.</p>
+            <p>Other names and marks belong to their respective owners. Open-source components, fonts, illustrations and icons may carry separate licences. Those licences and permissions provided by law continue to apply.</p>
+        </>],
+        ['your-work', 'Your photos, words and files', <>
+            <p>Sharing an original photo in a group does not transfer your ownership to Vibely. You allow us to handle it to provide the service as described in the <Link to="/terms#content">Terms and Conditions</Link>.</p>
+            <p>Before reposting someone else’s work, check whether you have permission, a suitable licence or another lawful basis to do so. Naming the creator alone may not give you permission to share.</p>
+        </>],
+        ['notice', 'Report a copyright concern', <>
+            <p>If you own the rights or have authority to act for the owner, email <a href={emailLink('Copyright report')}>{contactEmail}</a>. To help us find and assess the issue, include the following.</p>
+            <ul>
+                <li>Your name, reply address and relationship to the rights owner.</li>
+                <li>A description of the original work and a link to it, if one is available.</li>
+                <li>Where the material appears on Vibely, such as a username, message date and time zone.</li>
+                <li>Why you believe the use is unauthorised, a good-faith statement that your information is accurate and your typed signature.</li>
+            </ul>
+            <p>Avoid sending unrelated chat history, personal documents or private keys. We may need more context to identify material in private conversations.</p>
+        </>],
+        ['review', 'Questions and review', <>
+            <p>If you believe your work was restricted in error, reply to the notice or contact us with the reference, your explanation and any relevant licence or permission. For a request to use Vibely materials, tell us what you want to use and where it will appear.</p>
+            <p><Link to="/contact?topic=copyright">Contact Vibely about copyright</Link></p>
+        </>],
+    ],
+};
+
+const safety = {
+    title: 'Safety center',
+    description: 'Practical ways to protect your account, choose who can contact you and get help when something feels wrong.',
+    sections: [
+        ['requests', 'Before you accept a request', <>
+            <p>Check the username as well as the profile photo. If someone you recognise asks for a code, money or a private document, confirm with them through another channel first.</p>
+            <p>Decline unwanted requests. Respect other people’s decisions, avoid adding them to groups without permission and keep private conversations private.</p>
+        </>],
+        ['account', 'Protect your account', <>
+            <p>Choose a unique password and keep email verification codes to yourself. Review <strong>Profile &amp; settings → Active devices</strong> and sign out unfamiliar sessions. A sign-in location is an estimate based on the network and can be inaccurate.</p>
+            <p>If you’ve lost access, secure your email first. Then <Link to="/forgot-password">reset your password</Link> or recover the Google account you used to sign in. Keep a separate backup of your encryption key.</p>
+        </>],
+        ['sharing', 'Share with care', <>
+            <p>Check the group members before sharing photos or a location. A disappearing message or view-once photo can still be captured with another device. Use the separate Encrypted message option for sensitive content and verify keys with your recipient.</p>
+            <p>A fixed location is a single pin. A live location updates as you move. Choose the shortest useful duration and press <strong>Stop sharing</strong> above the inbox when you’re finished.</p>
+        </>],
+        ['report', 'Block or report someone', <>
+            <p>In a direct chat, open Conversation options and choose Block or Report. Blocking limits direct contact. People who share a group with you may still see what you post there.</p>
+            <p>When reporting, describe what happened in up to 500 characters. The report includes your account ID, the other account ID and your explanation. Vibely does not automatically attach your conversation.</p>
+            <p>For help beyond an in-app report, <Link to="/contact?topic=safety">contact us about safety</Link>. Leave out passwords, verification codes and private images.</p>
+        </>],
+        ['urgent', 'If there is immediate danger', <p>Contact emergency services where you are or reach out to someone nearby who can help. Vibely calls, reports and email support do not provide emergency assistance.</p>],
+    ],
+};
+
+export const policies = { privacy, terms, cookies, copyright, safety };

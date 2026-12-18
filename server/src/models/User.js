@@ -133,6 +133,10 @@ const userSchema = new mongoose.Schema(
             minlength: 6,
             select: false, // Don't include password by default in queries
         },
+        termsConsent: {
+            type: new mongoose.Schema({ version: String, acceptedAt: Date }, { _id: false }),
+            select: false,
+        },
         googleId: {
             type: String,
             sparse: true,
@@ -289,6 +293,7 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
 userSchema.methods.toJSON = function () {
     const user = this.toObject();
     delete user.password;
+    delete user.termsConsent;
     delete user.otp;
     delete user.otpExpiry;
     delete user.verificationOtp;

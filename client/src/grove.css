@@ -327,8 +327,39 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 .text-bubble > :not(p, .bubble-time) { width: 100%; }
 .text-bubble > p { overflow-wrap: anywhere; min-width: 0; }
 .text-bubble .bubble-time { margin-left: auto; }
-.auth-form form label + div.relative { margin-top: 7px; }
+.auth-form form.space-y-4 > label + div.relative { margin-top: 7px; }
 @media (hover: none) {
   .thread-history .msg-action-pill { display: none; }
   .thread-history :focus-within > div > .msg-action-pill:focus-within { display: flex; max-width: 78vw; overflow-x: auto; }
 }
+.auth-scene > a { align-self: flex-start; }
+@media (min-width: 768px) {
+  .auth-nav > a { display: none; }
+}
+.terms-agreement {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.terms-agreement input { width: 18px; height: 18px; margin-top: 2px; accent-color: #08735b; flex: none; cursor: pointer; }
+.terms-agreement label { display: inline; cursor: pointer; font: inherit; }
+.terms-agreement .terms-link { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.terms-agreement .terms-link:hover { text-decoration-thickness: 2px; }
+.terms-sheet { width: min(570px, 100%); }
+.terms-sheet article { font-size: 14px; line-height: 1.65; color: var(--muted); }
+.terms-sheet h3 { margin: 18px 0 4px; font-size: 16px; font-weight: 700; color: var(--ink); }
+.terms-agreement p { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.terms-sheet a { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.terms-sheet .terms-full { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
+.terms-sheet p + p { margin-top: 10px; }
+.terms-sheet ul { padding-left: 18px; list-style: disc; margin-block: 10px; }
+.terms-sheet li + li { margin-top: 6px; }
+.login-public-links, .account-public-links {
+  display: flex; flex-wrap: wrap; gap: 2px 18px; justify-content: center;
+  color: var(--green); font-size: 13px; margin-top: 14px;
+}
+.login-public-links a, .account-public-links a { padding-block: 9px; }
+.account-public-links a:hover { text-decoration: underline; }

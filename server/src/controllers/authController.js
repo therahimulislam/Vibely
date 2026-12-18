@@ -92,9 +92,12 @@ exports.googleAuth = async (req, res) => {
         const { credential, deviceId, deviceInfo } = req.body;
         const ip = req.ip;
         const userAgent = req.headers['user-agent'];
-        const result = await authService.googleAuth(credential, ip, userAgent, deviceId, deviceInfo);
+        const result = await authService.googleAuth(credential, ip, userAgent, deviceId, deviceInfo, req.body.termsAccepted);
         res.json(result);
     } catch (error) {
+        if (error.code === 'TERMS_REQUIRED') {
+            return res.status(400).json({ error: error.message, code: error.code });
+        }
         res.status(error.statusCode || 500).json({ error: error.message });
     }
 };

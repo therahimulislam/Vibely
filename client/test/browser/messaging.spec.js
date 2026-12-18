@@ -18,8 +18,11 @@ async function capture(page, name) {
     await page.screenshot({ path: `docs/screens/${name}.png`, animations: 'disabled' });
 }
 
-test('cold start shows the login form without an incoming call', async ({ page }) => {
+test('cold start shows the landing page and opens login without an incoming call', async ({ page }) => {
     await page.goto('/');
+    await expect(page.getByRole('heading', { name: /A little closer/ })).toBeVisible();
+    await expect(page.getByRole('searchbox')).toHaveCount(0);
+    await page.locator('header').getByRole('link', { name: 'Log in' }).click();
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
     await expect(page.getByText(/Incoming (audio|video) call/)).toHaveCount(0);
     await capture(page, 'sign-in');
@@ -28,7 +31,7 @@ test('cold start shows the login form without an incoming call', async ({ page }
 });
 
 async function signIn(page, username, chat = /Weekend Club/) {
-    await page.goto('/');
+    await page.goto('/login');
     await page.getByLabel('Email address').fill(username + '@example.com');
     await page.getByLabel('Password', { exact: true }).fill('local-fixture');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
@@ -1714,4 +1717,77 @@ test('denying a location or selecting an undecodable video never sends a fallbac
     await expect(page.getByLabel('Attachment preview').getByRole('alert')).toContainText('Choose Document');
     await page.getByLabel('Remove attachment').click();
     expect(sent).toBe(0);
+});
+test('mobile landing navigation, feature preview and required signup consent', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    const menu = page.getByRole('button', { name: 'Open navigation' });
+    await menu.click();
+    await page.getByRole('link', { name: 'Features', exact: true }).click();
+    await expect(page.locator('#features')).toBeInViewport();
+    await page.getByRole('button', { name: 'Group plans' }).click();
+    await page.getByRole('button', { name: 'Going', exact: true }).click();
+    await expect(page.getByRole('status')).toHaveText('You, Mira and Leo are going');
+    await page.getByText('How long do I stay signed in?').click();
+    await expect(page.getByText(/A new sign-in lasts up to 30 days/)).toBeVisible();
+    await page.getByRole('link', { name: 'Back to top' }).click();
+    await page.getByRole('link', { name: 'Start chatting' }).click();
+    await expect(page).toHaveURL(/\/signup$/);
+    const agreement = page.getByRole('checkbox', { name: /I agree to the Terms and Conditions/ });
+    const submit = page.getByRole('button', { name: 'Create Account', exact: true });
+    await page.getByLabel('Full name').fill('Sam Lee');
+    await page.getByLabel('Email address').fill(randomUUID() + '@example.com');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-pass');
+    await expect(agreement).not.toBeChecked();
+    await expect(submit).toBeDisabled();
+    await page.getByRole('button', { name: 'Terms and Conditions' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Version 1.0');
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(agreement).not.toBeChecked();
+    await expect(page.getByLabel('Full name')).toHaveValue('Sam Lee');
+    await agreement.check();
+    await submit.click();
+    await expect(page.getByRole('heading', { name: 'Verify Your Email' })).toBeVisible();
+});
+
+test('returning to the homepage restores the inbox and expired credentials show the landing page', async ({ page }) => {
+    await signIn(page, 'riya');
+    const inbox = page.getByRole('button', { name: /Profile and settings for @riya/ });
+    const landing = page.getByRole('heading', { name: /A little closer/ });
+    await page.goto('/');
+    await expect(inbox).toBeVisible();
+    await expect(landing).toHaveCount(0);
+
+    // Simulate the usual return after the 15-minute access token has expired.
+    await page.route('**/auth/me', route => route.fulfill({
+        status: 401, json: { code: 'TOKEN_EXPIRED' },
+    }), { times: 1 });
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/auth/refresh'));
+    await page.reload();
+    expect((await refreshed).ok()).toBeTruthy();
+    await expect(inbox).toBeVisible();
+
+    await page.evaluate(() => localStorage.removeItem('accessToken'));
+    await page.reload();
+    await expect(inbox).toBeVisible();
+    expect(await page.evaluate(() => !!localStorage.getItem('accessToken'))).toBe(true);
+
+    await page.evaluate(() => {
+        localStorage.removeItem('accessToken');
+        localStorage.setItem('refreshToken', 'no-longer-valid');
+    });
+    await page.goto('/');
+    await expect(landing).toBeVisible();
+    await expect(inbox).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem('refreshToken'))).toBeNull();
+});
+test('signed-in users can read the public policies and return to chats', async ({ page }) => {
+    await signIn(page, 'riya');
+    await page.getByTitle('Profile and settings').click();
+    const profile = page.getByRole('dialog', { name: 'Profile and settings' });
+    await expect(profile.getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy');
+    await page.goto('/privacy');
+    await expect(page.locator('h1')).toHaveText('Privacy Policy');
+    await page.locator('header').getByRole('link', { name: 'Open chats' }).click();
+    await expect(page.getByRole('button', { name: /Profile and settings for @riya/ })).toBeVisible();
 });

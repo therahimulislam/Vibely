@@ -3,12 +3,16 @@
 
 const jwt = require('jsonwebtoken');
 
-const generateAccessToken = (userId, sessionId) => {
-    return jwt.sign({ userId, sessionId }, process.env.JWT_SECRET, { expiresIn: '15m' });
+const { ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_EXPIRY } = require('../utils/constants');
+
+const generateAccessToken = (userId, sessionId, sessionExpiry = Infinity) => {
+    // A renewal in the last 15 minutes must not extend the signed-in window.
+    const exp = Math.min(Math.floor(Date.now() / 1000) + ACCESS_TOKEN_SECONDS, sessionExpiry);
+    return jwt.sign({ userId, sessionId, exp }, process.env.JWT_SECRET);
 };
 
 const generateRefreshToken = (userId) => {
-    return jwt.sign({ userId }, process.env.REFRESH_SECRET, { expiresIn: '7d', jwtid: require('node:crypto').randomUUID() });
+    return jwt.sign({ userId }, process.env.REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_EXPIRY, jwtid: require('node:crypto').randomUUID() });
 };
 
 const verifyAccessToken = (token) => {

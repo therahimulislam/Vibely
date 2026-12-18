@@ -17,9 +17,13 @@ function leaveAccount() {
     window.location.replace('/login');
 }
 
-export function endSession() {
+export function clearTokens() {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
+}
+
+export function endSession() {
+    clearTokens();
     leaveAccount();
 }
 
@@ -39,7 +43,7 @@ if (typeof window !== 'undefined') window.addEventListener('pageshow', event => 
     if (event.persisted) window.location.reload();
 });
 
-export function refreshAccess() {
+export function refreshAccess({ restoring = false } = {}) {
     if (renewing) return renewing;
     const refreshToken = localStorage.getItem('refreshToken');
     const session = epoch;
@@ -50,7 +54,8 @@ export function refreshAccess() {
             window.dispatchEvent(new CustomEvent('vibely:renew', { detail: data.accessToken }));
         })
         .catch(error => {
-            if (session === epoch && [400, 401, 403].includes(error.response?.status)) endSession();
+            if (session !== epoch || refreshToken !== localStorage.getItem('refreshToken')) throw new axios.CanceledError();
+            if (!restoring && [400, 401, 403].includes(error.response?.status)) endSession();
             throw error;
         })
         .finally(() => { if (session === epoch) renewing = null; });
@@ -74,11 +79,11 @@ api.interceptors.response.use(response => {
         const code = error.response.data?.code;
         if (code === 'TOKEN_EXPIRED' && !request._retry) {
             request._retry = true;
-            await refreshAccess();
+            await refreshAccess({ restoring: request.restoring });
             if (request.epoch !== epoch) throw new axios.CanceledError();
             return api(request);
         }
-        if (code === 'SESSION_REVOKED') endSession();
+        if (code === 'SESSION_REVOKED' && !request.restoring) endSession();
     }
     throw error;
 });

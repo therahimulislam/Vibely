@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import api, { endSession } from '../api/axios';
+import api, { clearTokens, endSession, refreshAccess } from '../api/axios';
 import { getDeviceId, getDeviceInfo } from '../utils/deviceUtils';
 
 import { seal, readSealed } from '../utils/tabStorage';
@@ -62,29 +62,35 @@ const useAuthStore = create((set, get) => ({
     // Initialize auth state from localStorage
     initialize: async () => {
         const token = localStorage.getItem('accessToken');
-        if (!token) {
+        if (!token && !localStorage.getItem('refreshToken')) {
             set({ isLoading: false, isAuthenticated: false });
             return;
         }
 
         try {
-            const { data } = await api.get('/auth/me');
+            if (!token) await refreshAccess({ restoring: true });
+            const { data } = await api.get('/auth/me', { restoring: true });
             const login = localStorage.getItem('refreshToken');
             await recoverDrafts(data.user);
             if (login !== localStorage.getItem('refreshToken')) return;
             set({ user: data.user, isAuthenticated: true, isLoading: false });
         } catch (error) {
             if (error.code === 'ERR_CANCELED') return;
-            if (error.response?.status === 401) endSession();
-            else set({ isLoading: false, isAuthenticated: false, error: 'Could not reconnect. Reload to try again.' });
+            // A stale login at startup should resolve the requested public route.
+            const expired = [400, 401, 403].includes(error.response?.status);
+            if (expired) clearTokens();
+            set({
+                user: null, isLoading: false, isAuthenticated: false,
+                error: expired ? null : 'Could not reconnect. Reload to try again.',
+            });
         }
     },
 
     // Signup
-    signup: async (name, email, password) => {
+    signup: async (name, email, password, termsAccepted) => {
         set({ error: null }); // Removed isLoading: true
         try {
-            const { data } = await api.post('/auth/signup', { name, email, password });
+            const { data } = await api.post('/auth/signup', { name, email, password, termsAccepted });
             // isLoading is managed locally in components
             return data;
         } catch (error) {
@@ -132,17 +138,20 @@ const useAuthStore = create((set, get) => ({
     },
 
     // Google login
-    googleLogin: async (credential) => {
+    googleLogin: async (credential, termsAccepted = false) => {
         set({ error: null });
         try {
             const deviceId = getDeviceId();
             const deviceInfo = await getDeviceInfo();
-            const { data } = await api.post('/auth/google', { credential, deviceId, deviceInfo });
+            const { data } = await api.post('/auth/google', { credential, deviceId, deviceInfo, termsAccepted });
             localStorage.setItem('accessToken', data.accessToken);
             localStorage.setItem('refreshToken', data.refreshToken);
             set({ user: data.user, isAuthenticated: true });
             return data;
         } catch (error) {
+            if (error.response?.data?.code === 'TERMS_REQUIRED') {
+                return { needsTerms: true };
+            }
             const msg = error.response?.data?.error || 'Google login failed';
             set({ error: msg });
             throw new Error(msg);

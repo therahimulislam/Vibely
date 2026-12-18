@@ -412,3 +412,63 @@ test('search pages with tied timestamps and nearby context respect visibility', 
     const separate = await Chat.create({ isGroup:true, groupName:'Private', participants:[bob.user._id] });
     await request('messages/' + separate._id + '/context/' + rows[0]._id, alice.accessToken, undefined, 'GET', 403);
 });
+test('new sessions last 30 days and renewal cannot extend their original deadline', async t => {
+    const { verifyAccessToken, verifyRefreshToken } = require('../src/services/tokenService');
+    const refresh = verifyRefreshToken(alice.refreshToken);
+    const access = verifyAccessToken(alice.accessToken);
+    assert.equal(refresh.exp - refresh.iat, 30 * 86400);
+    assert.equal(access.exp - access.iat, 15 * 60);
+
+    const { refreshAccessToken } = require('../src/services/authService');
+    const clock = t.mock.method(Date, 'now', () => (refresh.exp - 45) * 1000);
+    try {
+        const renewed = await refreshAccessToken(alice.refreshToken);
+        assert.equal(verifyAccessToken(renewed.accessToken).exp, refresh.exp);
+        clock.mock.mockImplementation(() => refresh.exp * 1000);
+        assert.throws(() => verifyAccessToken(renewed.accessToken), { name: 'TokenExpiredError' });
+        await assert.rejects(refreshAccessToken(alice.refreshToken), { name: 'TokenExpiredError' });
+    } finally {
+        clock.mock.restore();
+    }
+});
+
+test('signup requires explicit agreement before creating a user or sending a code', async () => {
+    const body = { name: 'Sam Lee', email: 'sam@example.com', password: 'test-pass' };
+    for (const termsAccepted of [undefined, false, 'true']) {
+        const response = await request('auth/signup', null, { ...body, termsAccepted }, 'POST', 400);
+        assert.match(response.error, /Terms and Conditions/);
+    }
+    assert.equal(await User.exists({ email: body.email }), null);
+    assert.equal(app.codes.has(body.email), false);
+    await request('auth/signup', null, { ...body, termsAccepted: true }, 'POST', 201);
+    const user = await User.findOne({ email: body.email }).select('+termsConsent');
+    assert.equal(user.termsConsent.version, '1.0');
+    assert.ok(user.termsConsent.acceptedAt instanceof Date);
+    const verified = await request('auth/verify-otp', null, { email: body.email, otp: app.codes.get(body.email) });
+    assert.equal(verified.user.termsConsent, undefined);
+    assert.ok(verified.refreshToken);
+});
+
+test('Google requires consent for account creation and keeps subsequent sign-ins simple', async t => {
+    const { OAuth2Client } = require('google-auth-library');
+    const email = 'nina@example.com';
+    const previous = process.env.GOOGLE_CLIENT_ID;
+    process.env.GOOGLE_CLIENT_ID = 'fixture';
+    t.mock.method(OAuth2Client.prototype, 'verifyIdToken', async () => ({
+        getPayload: () => ({ sub: 'fixture-nina', email, name: 'Nina Lee' }),
+    }));
+    try {
+        const body = { credential: 'fixture', deviceId: 'fixture' };
+        const denied = await request('auth/google', null, body, 'POST', 400);
+        assert.equal(denied.code, 'TERMS_REQUIRED');
+        assert.equal(await User.exists({ email }), null);
+        const created = await request('auth/google', null, { ...body, termsAccepted: true });
+        assert.equal(created.user.termsConsent, undefined);
+        const user = await User.findOne({ email }).select('+termsConsent');
+        assert.equal(user.termsConsent.version, '1.0');
+        const existing = await request('auth/google', null, body);
+        assert.equal(existing.user._id, created.user._id);
+    } finally {
+        process.env.GOOGLE_CLIENT_ID = previous;
+    }
+});

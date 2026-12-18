@@ -304,6 +304,11 @@ export default function UserProfile({ onClose, onInboxAction }) {
                 </section>
                 <Appearance selected={pendingTheme || currentTheme} choose={choose} busy={busy}/>
                 <button className="account-exit" onClick={()=>setLogout(true)}><LogOut size={17}/>Sign out</button>
+                <nav aria-label="Help and legal" className="account-public-links">
+                    <a href="/help" target="_blank" rel="noopener noreferrer">Help center</a>
+                    <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+                    <a href="/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+                </nav>
                 <footer>{user.email}{user.createdAt && <small>Member since {new Date(user.createdAt).toLocaleDateString([], {
                     day:'numeric', month:'long', year:'numeric',
                 })}</small>}</footer>

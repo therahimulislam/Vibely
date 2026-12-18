@@ -2,6 +2,10 @@
 
 Vibely is a web messenger for direct and group conversations, voice and video calls, and 24-hour updates. People can find each other by username, approve chat requests and keep track of messages across conversations.
 
+## Home and signup
+
+[Explore the public website and signup flow](docs/LANDING.md). Visitors can preview group plans, read about Vibely, search the Help center and contact support. The footer links to Privacy, Terms, Cookies, Safety and Copyright. Review the [policy drafts and launch notes](docs/LANDING.md#policy-review-before-publication) before publishing. After sign-in, opening Vibely in the same browser takes you straight to chats for up to 30 days.
+
 ## Messaging, calls and status
 
 [Explore the phone and laptop experience](docs/EXPERIENCE.md). Send a chat request, preview a document, schedule a message, check call history or share a 24-hour update. Hold an inbox row or double-click it for chat options. Tap a message timestamp for seen times. Recently opened conversations display cached messages while refreshing in the background.
@@ -24,7 +28,7 @@ Open **Profile & settings** from your inbox to edit your profile, choose a theme
 
 [Implementation notes and release checks](docs/PHASE-0.md) cover trust controls, offline text delivery, design decisions and the remaining production work.
 
-After installing dependencies, run `npm run demo` and open [the local preview](http://127.0.0.1:5180). Use `riya@example.com` and `local-fixture` for the disposable demo. The preview uses fictional data, an isolated database, temporary local media and a local email stub. Use a separate browser profile for a second demo account, `mira@example.com` with the same password.
+After installing dependencies, run `npm run demo` and open [the local preview](http://127.0.0.1:5180). Choose **Log in** and use `riya@example.com` and `local-fixture` for the disposable demo. The preview uses fictional data, an isolated database, temporary local media and a local email stub. Use a separate browser profile for a second demo account, `mira@example.com` with the same password.
 
 ## Planning the next release
 

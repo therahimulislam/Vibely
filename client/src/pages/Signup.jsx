@@ -1,3 +1,5 @@
+import { TermsAgreement } from '../components/ui/Terms';
+import GoogleSignup from '../components/layout/GoogleSignup';
 import AuthLayout from '../components/layout/AuthLayout';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -8,10 +10,12 @@ import useAuthStore from '../store/useAuthStore';
 import useThemeStore from '../store/useThemeStore';
 
 export default function Signup() {
+    const [termsAccepted, setTermsAccepted] = useState(false);
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
+    const [googleCredential, setGoogleCredential] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const navigate = useNavigate();
     const { signup, googleLogin, clearError } = useAuthStore();
@@ -19,10 +23,11 @@ export default function Signup() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (!termsAccepted || isLoading) return;
         setIsLoading(true);
         clearError();
         try {
-            await signup(name, email, password);
+            await signup(name, email, password, termsAccepted);
             toast.success('Account created! Check your email for OTP.');
             navigate('/verify-otp', { state: { email } });
         } catch (err) {
@@ -34,7 +39,11 @@ export default function Signup() {
 
     const handleGoogleSuccess = async (response) => {
         try {
-            await googleLogin(response.credential);
+            if (!termsAccepted) {
+                setGoogleCredential(response.credential);
+                return;
+            }
+            await googleLogin(response.credential, termsAccepted);
             toast.success('Welcome to Vibely!');
             navigate('/');
         } catch (err) {
@@ -42,10 +51,14 @@ export default function Signup() {
         }
     };
 
+    if (googleCredential) {
+        return <GoogleSignup credential={googleCredential} cancel={() => setGoogleCredential(null)} />;
+    }
+
     return (
         <AuthLayout>
             <h1>Create your account</h1>
-            <p className="muted text-sm mt-2 mb-8">Get started with Vibely.</p>
+            <p className="muted text-sm mt-2 mb-6">We’ll create a username for you. You can change it in your profile.</p>
             <form onSubmit={handleSubmit} className="space-y-4">
                 {/* Name */}
                 <label htmlFor="signup-name">Full name</label>
@@ -65,7 +78,6 @@ export default function Signup() {
                 </div>
 
                 {/* Email */}
-                <p className="muted text-xs">We’ll create a username for you. You can change it in your profile.</p>
                 <label htmlFor="signup-email">Email address</label>
                 <div className="relative">
                     <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 opacity-40" />
@@ -103,11 +115,11 @@ export default function Signup() {
                     </button>
                 </div>
 
-                {/* Submit */}
+                <TermsAgreement checked={termsAccepted} onChange={setTermsAccepted} />
                 <button
                     id="signup-submit"
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isLoading || !termsAccepted}
                     className="btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     {isLoading ? (
