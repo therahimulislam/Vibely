@@ -184,6 +184,11 @@ const userSchema = new mongoose.Schema(
             },
         },
         blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+        encryptionKey: { type: new mongoose.Schema({ publicKey: String, keyId: String }, { _id:false }), select:false },
+        hideTyping: { type: Boolean, default: false },
+        hidePreviews: { type: Boolean, default: true },
+        disableCalls: { type: Boolean, default: false },
+        relayOnly: { type: Boolean, default: false },
         hidePresence: { type: Boolean, default: false },
         lastSeen: {
             type: Date,
@@ -253,6 +258,20 @@ const userSchema = new mongoose.Schema(
     }
 );
 
+// Never derive a public handle from the private email address.
+userSchema.statics.defaultUsername = async function (name) {
+    const slug = String(name || '').toLowerCase().replace(/[^a-z0-9._]/g,'')
+        .slice(0,20).replace(/^[._]+|[._]+$/g,'');
+    let candidate = slug;
+    while (candidate.length < 3 || await this.exists({username:candidate})) {
+        candidate = (slug || 'user') + '_' + require('node:crypto').randomBytes(4).toString('hex');
+    }
+    return candidate;
+};
+userSchema.pre('validate', async function () {
+    if (this.isNew && !this.username) this.username = await this.constructor.defaultUsername(this.name);
+});
+
 // Hash password before saving
 userSchema.pre('save', async function (next) {
     if (!this.isModified('password') || !this.password) return next();
@@ -277,6 +296,7 @@ userSchema.methods.toJSON = function () {
     delete user.resetOtp;
     delete user.resetOtpExpiry;
     delete user.sessions;
+    delete user.encryptionKey;
     delete user.__v;
     return user;
 };

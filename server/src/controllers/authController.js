@@ -2,6 +2,11 @@
 // Authentication controller - handles HTTP auth requests
 
 const authService = require('../services/authService');
+const clearPush = async filter => {
+    // Delivery also requires a live session if cleanup races a worker.
+    await require('../models/Push').Subscription.deleteMany(filter)
+        .catch(()=>console.error('Push subscription cleanup failed'));
+};
 const endSessions = (req, target) => {
     const io = req.app.get('io');
     if (!io) return;
@@ -59,6 +64,7 @@ exports.resetPassword = async (req, res) => {
         const { email, otp, newPassword } = req.body;
         const { userId, message } = await authService.resetPasswordWithOTP(email, otp, newPassword);
         endSessions(req, io => io.in(`user:${userId}`));
+        await clearPush({user:userId});
         res.json({ message });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message });
@@ -110,6 +116,7 @@ exports.refreshToken = async (req, res) => {
 // GET /api/auth/me
 exports.getMe = async (req, res) => {
     try {
+        await authService.ensureUsername(req.user);
         res.json({ user: req.user });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
@@ -131,6 +138,7 @@ exports.logout = async (req, res) => {
     try {
         await authService.logout(req.userId, req.sessionId);
         endSessions(req, io => io.in(`session:${req.userId}:${req.sessionId}`));
+        await clearPush({user:req.userId,session:req.sessionId});
         res.json({ message: 'Logged out' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -143,6 +151,7 @@ exports.revokeSession = async (req, res) => {
         const { sessionId } = req.params;
         await authService.revokeSession(req.user._id, sessionId);
         endSessions(req, io => io.in(`session:${req.userId}:${sessionId}`));
+        await clearPush({user:req.userId,session:sessionId});
         res.json({ message: 'Session revoked' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -154,6 +163,7 @@ exports.revokeAllOtherSessions = async (req, res) => {
     try {
         await authService.revokeAllOtherSessions(req.userId, req.sessionId);
         endSessions(req, io => io.in(`user:${req.userId}`).except(`session:${req.userId}:${req.sessionId}`));
+        await clearPush({user:req.userId,session:{$ne:req.sessionId}});
         res.json({ message: 'All other sessions revoked' });
     } catch (error) {
         res.status(500).json({ error: error.message });

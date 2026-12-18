@@ -100,7 +100,7 @@ const ManageSessions = () => {
                                         <div className="flex items-center gap-1.5">
                                             <span>{session.browser}</span>
                                             <span className="opacity-30">•</span>
-                                            <span>{session.location && session.location !== 'Unknown' ? session.location : 'Unknown Location'}</span>
+                                            <span>{session.location} · {session.ip || 'IP unavailable'} (approximate)</span>
                                         </div>
                                         <div className="flex items-center gap-1.5 text-xs opacity-50">
                                             {session.isCurrent ? (

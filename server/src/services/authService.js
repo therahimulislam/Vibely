@@ -8,7 +8,7 @@ const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = requir
 const { sendOTPEmail } = require('./emailService');
 const { OAuth2Client } = require('google-auth-library');
 const UAParser = require('ua-parser-js');
-const geoip = require('geoip-lite');
+const deviceLocation = require('./deviceLocation');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
@@ -16,39 +16,20 @@ const GENERIC_VERIFICATION_MESSAGE = 'If an account needs verification, a code h
 const PASSWORD_RESET_MESSAGE = 'If the address is registered, we will send a reset code.';
 const digestToken = token => createHash('sha256').update(token).digest('hex');
 
-const slugifyUsername = (value = '') => value
-    .toLowerCase()
-    .replace(/[^a-z0-9._]+/g, '')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 20);
-
-const generateUniqueUsername = async (name, email) => {
-    const emailPrefix = email?.split('@')[0] || '';
-    const base = slugifyUsername(name) || slugifyUsername(emailPrefix) || `user${Date.now().toString().slice(-6)}`;
-
-    let candidate = base;
-    let counter = 0;
-
-    while (await User.exists({ username: candidate })) {
-        counter += 1;
-        candidate = `${base.slice(0, Math.max(3, 20 - `${counter}`.length))}${counter}`;
-    }
-
-    return candidate;
-};
-
-const ensureUsername = async (user) => {
-    if (user.username) return user.username;
-    user.username = await generateUniqueUsername(user.name, user.email);
-    await user.save();
-    return user.username;
+// Backfill legacy accounts once, without replacing a handle picked on another device.
+const ensureUsername = async user => {
+    if (user.username || user.isNew) return;
+    const username = await User.defaultUsername(user.name);
+    const updated = await User.findOneAndUpdate({_id:user._id,username:{$in:[null,'']}},
+        {$set:{username}}, {new:true}).select('username');
+    user.username = (updated || await User.findById(user._id).select('username')).username;
 };
 
 // Helper: Create and add session
 const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo = {}) => {
     const parser = new UAParser(userAgent);
     const result = parser.getResult();
-    const geo = geoip.lookup(ip);
+
 
     // Prefer client device info if available
     const browserName = clientDeviceInfo.browserName || result.browser.name || 'Unknown';
@@ -62,8 +43,7 @@ const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo
         browser: `${browserName} ${browserVersion}`.trim(),
         os: `${osName} ${osVersion}`.trim(),
         device: deviceModel.trim(),
-        ip: ip || 'Unknown',
-        location: geo ? `${geo.city || ''}, ${geo.country || ''}`.trim() : 'Unknown',
+        ...deviceLocation(ip),
         lastActive: new Date(),
         deviceId: clientDeviceInfo.deviceId, // Persist device ID if sent
     };
@@ -101,13 +81,10 @@ const signup = async ({ name, email, password }) => {
         throw Object.assign(new Error('Email already registered'), { statusCode: 400 });
     }
 
-    const username = await generateUniqueUsername(name, email);
-
     const otp = generateOTP();
 
     const user = await User.create({
         name,
-        username,
         email,
         password,
         verificationOtp: digestCode('verify', email, otp),
@@ -118,7 +95,7 @@ const signup = async ({ name, email, password }) => {
     // Send OTP email
     await sendOTPEmail(email, otp);
 
-    return { message: 'Account created. Please verify your email with the OTP sent.', userId: user._id, username };
+    return { message: 'Account created. Please verify your email with the OTP sent.', userId: user._id, username:user.username };
 };
 
 // Decouple account lookup and the mail relay from the public response.
@@ -232,10 +209,8 @@ const googleAuth = async (credential, ip, userAgent, deviceId, deviceInfo) => {
         }
         user.isVerified = true;
     } else {
-        const username = await generateUniqueUsername(name, email);
         user = new User({
             name,
-            username,
             email,
             googleId,
             avatar: picture,
@@ -286,8 +261,7 @@ const getSessions = async (userId, currentSessionId) => {
         device: s.device,
         browser: s.browser,
         os: s.os,
-        ip: s.ip,
-        location: s.location,
+        ...deviceLocation(s.ip),
         lastActive: s.lastActive,
         isCurrent: currentSessionId ? s._id.toString() === currentSessionId.toString() : false
     }));
@@ -302,6 +276,7 @@ const revokeAllOtherSessions = (userId, sessionId) => User.updateOne(
 );
 
 module.exports = {
+    ensureUsername,
     signup,
     sendOTP,
     requestPasswordReset,

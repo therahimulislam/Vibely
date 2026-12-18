@@ -94,7 +94,7 @@ const formatPublicUser = (user, currentUser) => ({
 exports.getUsers = async (req, res) => {
     try {
         const { search } = req.query;
-        let query = { _id: { $ne: req.userId } };
+        let query = { _id: { $ne: req.userId }, isVerified: true };
 
         if (search) {
             const trimmedSearch = `${search}`.trim();
