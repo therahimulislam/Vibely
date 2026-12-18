@@ -62,7 +62,7 @@ const normalizeChatNotificationPayload = (payload = {}) => {
 };
 const normalizeChatDraftPayload = (payload = {}) => ({
     chatId: payload.chatId?.toString?.() || '',
-    text: `${payload.text || ''}`.slice(0, 4000),
+    text: `${payload.text || ''}`.slice(0, 16000),
 });
 const cleanupTempFile = (filePath) => {
     if (filePath) {
@@ -81,8 +81,6 @@ const formatPublicUser = (user, currentUser) => ({
         instagram: user.socialLinks?.instagram || '',
         x: user.socialLinks?.x || '',
     },
-    isOnline: user.isOnline,
-    lastSeen: user.lastSeen,
     isContact: hasContact(currentUser, user._id),
     preferredName: hasContact(currentUser, user._id)
         ? getPreferredContactName(currentUser, user._id, user.name)
@@ -110,7 +108,7 @@ exports.getUsers = async (req, res) => {
         }
 
         const users = await User.find(query)
-            .select('name username avatar isOnline lastSeen')
+            .select('name username avatar')
             .limit(20)
             .sort({ username: 1 });
 
@@ -122,7 +120,7 @@ exports.getUsers = async (req, res) => {
 
 exports.getContacts = async (req, res) => {
     try {
-        const user = await User.findById(req.userId).populate('contacts', 'name username avatar isOnline lastSeen');
+        const user = await User.findById(req.userId).populate('contacts', 'name username avatar');
         res.json({
             contacts: (user?.contacts || []).map((contact) => formatPublicUser(contact, user)),
         });
@@ -134,7 +132,7 @@ exports.getContacts = async (req, res) => {
 // GET /api/users/:id - Get user profile
 exports.getUserById = async (req, res) => {
     try {
-        const user = await User.findById(req.params.id).select('name username avatar bio socialLinks isOnline lastSeen createdAt');
+        const user = await User.findById(req.params.id).select('name username avatar bio socialLinks createdAt');
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
         }
@@ -155,11 +153,13 @@ exports.getUserById = async (req, res) => {
                 chatId: { $in: sharedChatIds },
                 type: { $in: ['image', 'video', 'audio', 'document'] },
                 isDeleted: { $ne: true },
+                deletedFor: { $ne: req.userId },
+                $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
                 'viewOnce.enabled': { $ne: true },
             })
                 .sort({ createdAt: -1 })
                 .limit(8)
-                .select('type fileUrl fileName createdAt chatId')
+                .select('type fileUrl fileName createdAt chatId expiresAt publicId protectedMedia mediaFormat mediaResourceType')
             : [];
 
         res.json({
@@ -172,7 +172,7 @@ exports.getUserById = async (req, res) => {
                     avatar: chat.groupAvatar || '',
                     memberCount: (chat.participants || []).length,
                 })),
-                sharedMedia,
+                sharedMedia: require('../utils/messageVisibility').sanitizeMessagesForViewer(sharedMedia, req.userId),
             },
         });
     } catch (error) {
@@ -363,27 +363,17 @@ exports.updateChatDraft = async (req, res) => {
             return res.status(400).json({ error: 'Chat not found' });
         }
 
-        const user = await User.findById(req.userId);
-        const currentDrafts = user?.preferences?.chatDrafts || [];
-        const filteredDrafts = currentDrafts.filter((entry) => entry.chatId?.toString() !== draft.chatId);
-
-        user.preferences.chatDrafts = draft.text.trim()
-            ? [
-                ...filteredDrafts,
-                {
-                    chatId: draft.chatId,
-                    text: draft.text,
-                    updatedAt: new Date(),
-                },
-            ]
-            : filteredDrafts;
-
-        await user.save();
-
-        res.json({
-            chatDrafts: user.preferences.chatDrafts || [],
-            user,
-        });
+        // A single update preserves concurrent edits to drafts from other conversations.
+        const drafts = { $filter: {
+            input: { $ifNull: ['$preferences.chatDrafts', []] }, as: 'draft',
+            cond: { $ne: ['$$draft.chatId', chat._id] },
+        } };
+        const next = { chatId: chat._id, text: draft.text, updatedAt: new Date() };
+        const updated = await User.findByIdAndUpdate(req.userId, [{ $set: {
+            'preferences.chatDrafts': draft.text.trim()
+                ? { $concatArrays: [drafts, { $literal: [next] }] } : drafts,
+        } }], { new: true }).select('preferences.chatDrafts');
+        res.json({ chatDrafts: updated.preferences.chatDrafts });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
     }

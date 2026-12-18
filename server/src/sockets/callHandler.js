@@ -50,18 +50,21 @@ const leaveGroupCall = ({ io, socket, chatId, endedByHost = false }) => {
     if (!normalizedChatId) return;
 
     const call = activeGroupCalls.get(normalizedChatId);
+    if (call && call.devices.get(socket.userId) !== socket.id) return;
     socket.leave(getCallRoom(normalizedChatId));
     untrackSocketCall(socket, normalizedChatId);
 
     if (!call) return;
 
     call.participants.delete(socket.userId);
+    call.devices.delete(socket.userId);
 
     if (endedByHost || call.hostId === socket.userId || call.participants.size === 0) {
         io.to(getCallRoom(normalizedChatId)).emit('groupCallEnded', {
             chatId: normalizedChatId,
             endedBy: socket.userId,
         });
+        io.in(getCallRoom(normalizedChatId)).socketsLeave(getCallRoom(normalizedChatId));
         activeGroupCalls.delete(normalizedChatId);
         return;
     }
@@ -73,49 +76,7 @@ const leaveGroupCall = ({ io, socket, chatId, endedByHost = false }) => {
 };
 
 module.exports = (io, socket, onlineUsers) => {
-    socket.on('callUser', ({ recipientId, offer, callerInfo, callType = 'video' }) => {
-        const recipientSocketIds = getSocketIdsForUser(onlineUsers, recipientId);
-        if (recipientSocketIds.length === 0) {
-            socket.emit('callError', { error: 'User is offline' });
-            return;
-        }
-
-        recipientSocketIds.forEach((socketId) => {
-            io.to(socketId).emit('incomingCall', {
-                callerId: socket.userId,
-                callerInfo,
-                offer,
-                callType,
-                isGroupCall: false,
-            });
-        });
-    });
-
-    socket.on('answerCall', ({ callerId, answer }) => {
-        emitToUser(io, onlineUsers, callerId, 'callAnswered', {
-            answer,
-            responderId: socket.userId,
-        });
-    });
-
-    socket.on('rejectCall', ({ callerId }) => {
-        emitToUser(io, onlineUsers, callerId, 'callRejected', {
-            responderId: socket.userId,
-        });
-    });
-
-    socket.on('iceCandidate', ({ recipientId, candidate }) => {
-        emitToUser(io, onlineUsers, recipientId, 'iceCandidate', {
-            candidate,
-            senderId: socket.userId,
-        });
-    });
-
-    socket.on('endCall', ({ recipientId }) => {
-        emitToUser(io, onlineUsers, recipientId, 'callEnded', {
-            endedBy: socket.userId,
-        });
-    });
+    require('./directCalls').bindDirectCalls(io, socket, onlineUsers, serializeUser);
 
     socket.on('startGroupCall', async ({ chatId, callType = 'video' }) => {
         try {
@@ -129,6 +90,10 @@ module.exports = (io, socket, onlineUsers) => {
 
             const existingCall = activeGroupCalls.get(normalizedChatId);
             if (existingCall) {
+                if (existingCall.devices.has(socket.userId) && existingCall.devices.get(socket.userId) !== socket.id) {
+                    return socket.emit('callError', { error: 'Already joined on another device' });
+                }
+                existingCall.devices.set(socket.userId, socket.id);
                 const wasParticipant = isCallParticipant(existingCall, socket.userId);
                 const participantInfo = serializeUser(socket.user);
                 existingCall.participants.set(socket.userId, serializeUser(socket.user));
@@ -158,6 +123,7 @@ module.exports = (io, socket, onlineUsers) => {
                 hostId: socket.userId,
                 callType,
                 participants: new Map([[socket.userId, hostInfo]]),
+                devices: new Map([[socket.userId, socket.id]]),
             });
 
             socket.join(getCallRoom(normalizedChatId));
@@ -172,7 +138,11 @@ module.exports = (io, socket, onlineUsers) => {
                 participants: [hostInfo],
             });
 
+            const { blockedUsers } = await require('../models/User').findById(socket.userId).select('blockedUsers');
+            const blocking = await require('../models/User').distinct('_id', { blockedUsers: socket.userId });
+            const excluded = new Set([...blocking, ...blockedUsers, socket.userId].map(String));
             chat.participants
+                .filter(participant => !excluded.has(String(participant._id)))
                 .filter((participant) => participant._id.toString() !== socket.userId)
                 .forEach((participant) => {
                     emitToUser(io, onlineUsers, participant._id.toString(), 'incomingCall', {
@@ -207,6 +177,10 @@ module.exports = (io, socket, onlineUsers) => {
             }
 
             const participantInfo = serializeUser(socket.user);
+            if (activeGroupCalls.get(normalizedChatId) !== call || call.devices.has(socket.userId)) {
+                return socket.emit('callError', { error: 'Call unavailable on this device' });
+            }
+            call.devices.set(socket.userId, socket.id);
             call.participants.set(socket.userId, participantInfo);
             socket.join(getCallRoom(normalizedChatId));
             trackSocketCall(socket, normalizedChatId);
@@ -233,12 +207,12 @@ module.exports = (io, socket, onlineUsers) => {
 
     socket.on('groupCallOffer', ({ chatId, targetUserId, offer }) => {
         const call = getActiveGroupCall(chatId);
-        if (!call || !isCallParticipant(call, socket.userId) || !isCallParticipant(call, targetUserId)) {
+        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
             socket.emit('callError', { error: 'Invalid group call signaling request' });
             return;
         }
 
-        emitToUser(io, onlineUsers, targetUserId, 'groupCallOffer', {
+        io.to(call.devices.get(String(targetUserId))).emit('groupCallOffer', {
             chatId,
             offer,
             senderId: socket.userId,
@@ -248,12 +222,12 @@ module.exports = (io, socket, onlineUsers) => {
 
     socket.on('groupCallAnswer', ({ chatId, targetUserId, answer }) => {
         const call = getActiveGroupCall(chatId);
-        if (!call || !isCallParticipant(call, socket.userId) || !isCallParticipant(call, targetUserId)) {
+        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
             socket.emit('callError', { error: 'Invalid group call signaling request' });
             return;
         }
 
-        emitToUser(io, onlineUsers, targetUserId, 'groupCallAnswer', {
+        io.to(call.devices.get(String(targetUserId))).emit('groupCallAnswer', {
             chatId,
             answer,
             senderId: socket.userId,
@@ -263,12 +237,12 @@ module.exports = (io, socket, onlineUsers) => {
 
     socket.on('groupCallIceCandidate', ({ chatId, targetUserId, candidate }) => {
         const call = getActiveGroupCall(chatId);
-        if (!call || !isCallParticipant(call, socket.userId) || !isCallParticipant(call, targetUserId)) {
+        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
             socket.emit('callError', { error: 'Invalid group call signaling request' });
             return;
         }
 
-        emitToUser(io, onlineUsers, targetUserId, 'groupCallIceCandidate', {
+        io.to(call.devices.get(String(targetUserId))).emit('groupCallIceCandidate', {
             chatId,
             candidate,
             senderId: socket.userId,
@@ -286,7 +260,7 @@ module.exports = (io, socket, onlineUsers) => {
     socket.on('toggleMedia', ({ recipientId, chatId, type, enabled }) => {
         if (chatId) {
             const call = getActiveGroupCall(chatId);
-            if (!call || !isCallParticipant(call, socket.userId)) {
+            if (!call || call.devices.get(socket.userId) !== socket.id) {
                 socket.emit('callError', { error: 'Invalid group call state' });
                 return;
             }
@@ -300,11 +274,6 @@ module.exports = (io, socket, onlineUsers) => {
             return;
         }
 
-        emitToUser(io, onlineUsers, recipientId, 'mediaToggled', {
-            userId: socket.userId,
-            type,
-            enabled,
-        });
     });
 
     socket.on('disconnect', () => {
@@ -314,4 +283,13 @@ module.exports = (io, socket, onlineUsers) => {
             leaveGroupCall({ io, socket, chatId });
         });
     });
+};
+
+module.exports.removeMember = (io, chatId, userId) => {
+    const call = activeGroupCalls.get(chatId);
+    if (!call) return;
+    const socket = io.sockets.sockets.get(call.devices.get(userId));
+    if (!socket) return;
+    socket.emit('groupCallEnded', { chatId });
+    leaveGroupCall({ io, socket, chatId });
 };

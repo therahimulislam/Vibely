@@ -11,9 +11,17 @@
     "check:env": "node server/src/scripts/checkEnv.js",
     "check:server": "find server/src -name '*.js' -print0 | xargs -0 -n1 node --check",
     "check:client": "cd client && npm run build",
-    "verify": "npm run check:env && npm run check:server && npm run check:client"
+    "verify": "npm run check:env && npm run check:server && npm test && npm run check:client",
+    "test:client": "node --test client/test/chat.test.mjs",
+    "test:server": "node --test server/test/phase0.test.js",
+    "test": "npm run test:client && npm run test:server",
+    "demo:client": "VITE_GOOGLE_CLIENT_ID='' VITE_API_URL=http://127.0.0.1:5179/api VITE_SOCKET_URL=http://127.0.0.1:5179 npm --prefix client run dev -- --host 127.0.0.1 --port 5180 --strictPort",
+    "demo": "concurrently --kill-others \"node server/test/fixture.js\" \"npm run demo:client\"",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "@playwright/test": "^1.66.0",
+    "concurrently": "^8.2.2",
+    "mongodb-memory-server-core": "^10.4.3"
   }
 }

@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vibely · Group chat design concept</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --ink:#183735;--sub:#5f706e;--green:#086954;--action:#086954;--soft:#dcf4e9;--paper:#f6f6f0;
+  --line:#e5e9e4;--pane:#fff;--chip:#f2f5f2;--gold:#924511;--peach:#ffebce;--edge:#d3dfd9;
+  --shadow:0 2px 5px #233a2b09,0 1px 1px #233a2b09;
+  font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);
+}
+:root.night{
+  color-scheme:dark;--ink:#eef6ed;--sub:#b0c4bc;--green:#85e9bd;--action:#096c54;--soft:#174536;
+  --paper:#0f201e;--line:#2d443e;--pane:#182c29;--chip:#233b36;--gold:#ffc687;--peach:#533724;--edge:#425f53;
+}
+body,h1,h2,h3,p{margin:0}
+body{background:var(--paper)}
+button,input{font:inherit;color:inherit;border:none;background:none}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:0;cursor:pointer;font-weight:550}
+button:disabled{cursor:default;opacity:.55}
+button:not(:disabled):hover{filter:brightness(.94)}
+button:focus-visible,a:focus-visible,label:focus-within,form:focus-within,input[type=checkbox]:focus-visible{
+  outline:3px solid #de8329;outline-offset:2px
+}
+input[type=text],input[type=search]{min-width:0;flex:1;outline:0;padding:0}
+input::placeholder{color:var(--sub)}
+svg{display:block;flex:none}
+.icon{width:20px;height:20px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75;fill:none}
+.iconbtn{width:42px;height:42px;border-radius:50%;color:var(--sub);flex-shrink:0}
+.iconbtn:hover,.row:hover,.pill:hover{background:var(--chip)}
+[hidden]{display:none!important}
+.app{display:flex;height:100vh;height:100dvh;overflow:hidden}
+.inbox,.chat,.review{display:flex;flex-direction:column;min-width:0;background:var(--pane)}
+.inbox{width:clamp(294px,25vw,360px);border-right:1px solid var(--line)}
+.brand,.top,.review-head{height:80px;display:flex;align-items:center;gap:12px;flex:none;padding:0 23px}
+.brand strong{font-size:28px;letter-spacing:-1.6px;color:var(--green);font-weight:780;line-height:1}
+.brand{gap:8px}
+.spacer{flex:1}
+.search{display:flex;align-items:center;gap:10px;background:var(--chip);border-radius:13px;margin:5px 18px 14px;padding:0 13px;min-height:44px;color:var(--sub);font-size:14px}
+.search input{color:var(--ink)}
+.filters{display:flex;gap:4px;padding:0 18px 14px}
+.pill{font-size:13px;height:34px;border-radius:20px;padding:0 14px;color:var(--sub)}
+.pill[aria-pressed=true]{background:var(--ink);color:var(--pane)}
+#list{overflow-y:auto;flex:1;min-height:0;padding:0 10px}
+.row{display:flex;width:100%;padding:14px 12px;gap:12px;text-align:left;border-radius:15px}
+.row[aria-current=true]{background:var(--soft)}
+.av{width:46px;height:46px;flex:none;border-radius:50%;overflow:hidden;display:grid;place-items:center}
+.av svg{width:100%;height:100%}
+.who{min-width:0;flex:1}
+.who b,.who small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who b{font-size:15px;font-weight:650;letter-spacing:-.2px}
+.who small,.sub{font-size:13px;color:var(--sub);font-weight:400;margin-top:3px}
+.when{align-self:flex-start;text-align:right;flex:none;font-weight:450;font-size:11px;color:var(--sub);line-height:21px}
+.num{display:grid;place-items:center;padding:0 5px;height:19px;min-width:19px;margin:1px 0 0 auto;border-radius:19px;background:var(--action);color:white;width:fit-content;font-size:11px;font-weight:650}
+.foot{border-top:1px solid var(--line);padding:14px 20px;display:flex;align-items:center;gap:11px}
+.foot .av{width:38px;height:38px}
+.foot .who small{font-size:12px;margin-top:0}
+.chat{flex:1;background:var(--paper);position:relative}
+.top,.review-head{border-bottom:1px solid var(--line);background:var(--pane)}
+.top .who b{font-size:17px;letter-spacing:-.4px}
+.top .who small{margin-top:1px}
+#back,.review-head .back{display:none}
+.catch,.primary,.secondary{padding:0 16px;border-radius:22px;min-height:40px;font-size:14px;white-space:nowrap}
+.catch,.secondary{background:var(--soft);color:var(--green)}
+.catch[aria-expanded=true]{box-shadow:inset 0 0 0 1px var(--edge)}
+.catch .num{margin:0 0 0 2px}
+.primary{background:var(--action);color:white}
+#stream{flex:1;overflow:auto;min-height:0;overscroll-behavior:contain}
+#thread{max-width:790px;margin:auto;display:flex;flex-direction:column;justify-content:flex-end;min-height:100%;gap:18px;padding:20px clamp(16px,4vw,52px)}
+.day{align-self:center;font-size:12px;font-weight:550;color:var(--sub);padding:4px 12px}
+.message{display:flex;gap:10px;align-items:flex-end;align-self:flex-start;max-width:91%;border-radius:16px}
+.message .av{width:34px;height:34px;margin-bottom:2px}
+.bubble{min-width:0;overflow-wrap:anywhere;padding:10px 15px 11px;box-shadow:var(--shadow);background:var(--pane);border-radius:19px 19px 19px 5px;font-size:15px}
+.by{display:flex;align-items:center;justify-content:space-between;gap:22px;color:var(--green);font-size:13px;margin:0 0 3px}
+.by b{font-weight:650}
+time{font-size:11px;white-space:nowrap;color:var(--sub);font-weight:400}
+.mine{align-self:flex-end}
+.mine .bubble{background:var(--soft);border-radius:19px 19px 5px 19px}
+.mine time{display:inline-block;margin-left:15px;vertical-align:baseline}
+.mention{color:var(--green);font-weight:650}
+.target{outline:3px solid #efa140;outline-offset:5px}
+.plan{width:438px;max-width:calc(100% - 44px);margin-left:44px;align-self:flex-start;border-radius:20px;box-shadow:var(--shadow);background:var(--pane);overflow:hidden}
+.art{height:112px;width:100%}
+.plan-body{padding:16px 18px 18px}
+.plan-body h2{letter-spacing:-.6px;font-size:21px;line-height:1.2;margin-bottom:12px}
+.detail{display:flex;align-items:center;gap:9px;margin:7px 0;font-size:14px}
+.detail .icon{color:var(--sub);width:17px;height:17px}
+.detail strong{font-weight:600}
+.change{color:var(--gold);background:var(--peach);font-weight:550;font-size:12px;border-radius:7px;padding:3px 7px}
+.actions{display:flex;gap:8px;align-items:center;margin-top:14px;flex-wrap:wrap}
+.actions button{padding:0 14px;font-size:13px;min-height:38px}
+.choice{box-shadow:inset 0 0 0 1px var(--edge);border-radius:20px}
+.choice[aria-pressed=true]{background:var(--soft);color:var(--green)}
+.confirmed{color:var(--green);font-size:13px;margin-top:10px;font-weight:600}
+.composer{padding:5px clamp(16px,3vw,34px) 22px;position:relative}
+form{display:flex;align-items:center;background:var(--pane);max-width:765px;margin:auto;padding:8px 10px;border:1px solid var(--line);border-radius:24px;gap:8px;box-shadow:var(--shadow)}
+#draft{font-size:16px}
+#send{background:var(--action);color:white;border-radius:17px}
+#emoji{position:absolute;bottom:calc(100% + 4px);left:6%;padding:6px;display:flex;flex-wrap:wrap;max-width:88%;background:var(--pane);border:1px solid var(--line);border-radius:25px;box-shadow:var(--shadow)}
+#emoji button{font-size:22px}
+.review{width:clamp(300px,23.5vw,370px);border-left:1px solid var(--line)}
+.review-head{padding-right:14px}
+.review-head h2{font-size:18px;letter-spacing:-.5px;flex:1}
+.review-body{padding:22px 23px;overflow-y:auto}
+.review h3{font-size:15px;line-height:1.35;letter-spacing:-.15px;font-weight:650}
+.review p{margin-top:6px;font-size:14px;color:var(--sub)}
+.review .eyebrow{margin:0 0 24px;font-size:12px;letter-spacing:.9px;text-transform:uppercase;font-weight:600}
+.update{display:flex;gap:12px;position:relative;padding-bottom:26px}
+.update>div{flex:1;min-width:0;padding-top:5px}
+.stamp{display:grid;place-items:center;color:var(--gold);background:var(--peach);width:34px;height:34px;border-radius:12px}
+.stamp .icon{width:18px;height:18px}
+.stamp.mint{background:var(--soft);color:var(--green)}
+.times{margin:10px 0;display:flex;align-items:center;gap:8px;font-size:14px}
+.times s{color:var(--sub)}
+.jump{color:var(--green);font-size:13px;min-height:36px}
+.jump .icon{width:15px;height:15px}
+.follow{padding:21px 0 14px;display:block;border-top:1px solid var(--line);cursor:pointer}
+.follow div{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.follow input{appearance:none;border:0;cursor:pointer;position:relative;background:var(--sub);border-radius:26px;width:38px;height:23px;margin:0}
+.follow input:checked{background:var(--action)}
+.follow input:before{position:absolute;content:"";width:17px;height:17px;background:white;border-radius:50%;left:3px;top:3px}
+.follow input:checked:before{left:18px}
+.follow p{font-size:13px}
+#finish{width:100%;margin:10px 0;min-height:44px}
+#scrim{position:absolute;inset:0;z-index:1;background:#0b26283b;display:none}
+dialog{color:var(--ink);background:var(--pane);border:1px solid var(--line);border-radius:24px;width:min(380px,90%);padding:25px}
+dialog::backdrop{background:#0c242569}
+dialog h2{font-size:22px;letter-spacing:-.5px;margin:14px 0 6px}
+dialog p{color:var(--sub);font-size:14px;margin-bottom:16px}
+dialog .actions{justify-content:flex-end}
+dialog .actions button{min-height:44px}
+#callnote{padding:14px;margin-bottom:18px;border-radius:16px;background:var(--soft);color:var(--green);font-size:14px}
+@media(max-width:1120px){
+  .review{position:absolute;inset:0 0 0 auto;width:min(380px,100%);z-index:2;box-shadow:-16px 0 50px #12211c1c}
+  #scrim:not([hidden]){display:block}
+}
+@media(max-width:760px){
+  .inbox{width:100%}
+  .app.in-chat .inbox,.app:not(.in-chat) .chat{display:none}
+  .top,.review-head{height:68px;gap:7px;padding:0 12px}
+  .top .av{height:37px;width:37px}
+  .top .who b{font-size:15px}
+  .top .who small{font-size:12px}
+  #back{display:inline-flex;width:31px}
+  #thread{gap:16px;padding:16px}
+  .message{max-width:96%;gap:7px}
+  .message .av{width:28px;height:28px}
+  .bubble{font-size:15px}
+  .plan{margin-left:35px;max-width:calc(100% - 35px)}
+  .plan-body{padding:14px}
+  .art{height:98px}
+  .actions{gap:6px}
+  .actions button{padding:0 11px;min-height:44px}
+  .composer{padding:4px 10px max(10px,env(safe-area-inset-bottom))}
+  .catch{padding:0 11px;font-size:13px;min-height:44px}
+  .top .catch .icon{display:none}
+  .iconbtn{height:44px;width:44px}
+  .pill{min-height:44px}
+  .review{width:100%;border:0}
+}
+@media(max-width:445px){
+  #call{width:34px}
+  .top{padding:0 8px;gap:5px}
+  .plan{margin-left:0;max-width:100%}
+  .plan-body h2{font-size:20px}
+  .actions{gap:5px}
+  .actions button{padding:0 10px}
+}
+@media(max-width:365px){
+  .top .av{display:none}
+  .detail{flex-wrap:wrap}
+}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute"><defs>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 14.6A9 9 0 0 1 9.4 3.5a9 9 0 1 0 11.1 11.1Z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.7" cy="10.7" r="7.4"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+  <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10q0 5-8 12-8-7-8-12a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><path d="m5 3 3 0 2 5-2 2q1.5 4 6 6l2-2 5 2v3q0 3-4 2A20 20 0 0 1 3 7q-1-4 2-4Z"/></symbol>
+  <symbol id="smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9v1m6-1v1m-7 4q4 5 8 0"/></symbol>
+  <symbol id="reply" viewBox="0 0 24 24"><path d="M7 18h9a5 5 0 0 0 5-5V9a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v12l4-3Z"/><path d="M8 10h8m-8 4h4"/></symbol>
+  <symbol id="catchup" viewBox="0 0 24 24"><path d="M3 6h12M3 12h9m-9 6h5m4-1 3 3 6-8"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+</defs></svg>
+<div class="app in-chat" id="app">
+  <aside class="inbox" aria-label="Chats">
+    <header class="brand">
+      <svg width="35" height="35" viewBox="0 0 40 40" aria-hidden="true">
+        <path fill="#12a37e" d="M3 13C0 6 10 2 14 9l9 17-6 9C12 33 7 21 3 13Z"/>
+        <path fill="var(--green)" d="M13 30C21 28 21 5 33 5c6 0 6 7 2 12L24 33c-3 5-9 3-11-3Z"/>
+        <circle cx="21" cy="7" r="3.3" fill="#ff995a"/>
+      </svg>
+      <strong>vibely</strong><span class="spacer"></span>
+      <button class="iconbtn" id="theme" aria-label="Switch to dark mode" title="Switch theme"><svg class="icon"><use href="#moon"/></svg></button>
+    </header>
+    <label class="search"><svg class="icon"><use href="#search"/></svg><input type="search" aria-label="Search chats" placeholder="Search chats" id="searchChats"></label>
+    <nav class="filters" aria-label="Chat filters">
+      <button class="pill" aria-pressed="true">All</button><button class="pill" aria-pressed="false">Unread</button><button class="pill" aria-pressed="false">Groups</button>
+    </nav>
+    <div id="list"></div>
+    <footer class="foot"><span id="me"></span><div class="who"><b>Riya Sen</b><small>Demo · Local only</small></div>
+      <button class="iconbtn" type="button" id="resetDemo" title="Reset demo" aria-label="Reset demo"><svg class="icon"><use href="#reset"/></svg></button>
+    </footer>
+  </aside>
+  <main class="chat" aria-label="Conversation">
+    <header class="top">
+      <button id="back" class="iconbtn" aria-label="Back to chats"><svg class="icon"><use href="#left"/></svg></button>
+      <span id="groupPic"></span>
+      <div class="who"><b id="title"></b><small id="members"></small></div>
+      <button id="call" class="iconbtn" title="Preview voice call" aria-label="Preview voice call"><svg class="icon"><use href="#phone"/></svg></button>
+      <button class="catch" id="catch" aria-expanded="false" aria-controls="review"><svg class="icon"><use href="#catchup"/></svg>Catch up <span class="num" id="count">2</span></button>
+    </header>
+    <div id="stream" tabindex="0" aria-label="Chat history"><div id="thread"></div></div>
+    <div class="composer">
+      <div id="emoji" hidden></div>
+      <form id="sendform">
+        <button type="button" id="smiley" aria-label="Insert emoji" aria-expanded="false" class="iconbtn"><svg class="icon"><use href="#smile"/></svg></button>
+        <input id="draft" type="text" autocomplete="off" maxlength="1500" placeholder="Write a demo message…" aria-label="Write a local demo message">
+        <button id="send" class="iconbtn" aria-label="Send locally" title="Send locally"><svg class="icon" style="transform:rotate(-90deg)"><use href="#arrow"/></svg></button>
+      </form>
+    </div>
+  </main>
+  <div id="scrim" hidden></div>
+  <aside id="review" class="review" aria-label="Catch up" hidden>
+    <header class="review-head"><h2>Catch up</h2><button class="iconbtn" id="close" aria-label="Close catch up"><svg class="icon"><use href="#x"/></svg></button></header>
+    <div class="review-body">
+      <p class="eyebrow" id="since">Since 8:15 am</p>
+      <div class="update"><span class="stamp"><svg class="icon"><use href="#clock"/></svg></span>
+        <div><h3>Meeting time changed</h3><div class="times"><s>7:00 am</s><svg class="icon"><use href="#arrow"/></svg><b>8:00 am</b></div>
+          <p id="status">Mira moved the walk an hour later. Does that still work?</p>
+          <button class="jump" data-target="change">See Mira’s message <svg class="icon"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <div class="update"><span class="stamp mint"><svg class="icon"><use href="#reply"/></svg></span>
+        <div><h3 id="askTitle">A question for you</h3><p>Ayaan asked if you could bring your spare camera.</p>
+          <button class="jump" data-target="ask">Reply to Ayaan <svg class="icon"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+      <label class="follow"><div><b>Follow this plan</b><input type="checkbox" id="follow"></div><p id="followText">Only alert me when the time or place changes, even if this chat is muted.</p></label>
+      <button id="finish" class="secondary">Mark updates reviewed</button>
+      <p class="sub" id="reviewNote" role="status">Your chat read receipts stay as they are.</p>
+    </div>
+  </aside>
+</div>
+<dialog id="callDialog" aria-labelledby="callTitle">
+  <span id="callPic"></span><h2 id="callTitle"></h2><p>This is a local call preview. Your microphone stays off and nobody is contacted.</p>
+  <div id="callnote">Current group plan<br><b>Sunday photo walk · 8:00 am</b></div>
+  <div class="actions"><button class="choice" id="dismissCall">Close</button><button class="primary" id="showPlan">View plan</button></div>
+</dialog>
+<template id="planTemplate">
+  <article id="plan" class="plan" tabindex="-1" aria-labelledby="planTitle">
+    <svg class="art" viewBox="0 0 440 126" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="dawn" x2="0" y2="1">
+          <stop stop-color="#ffd794"/><stop offset="1" stop-color="#fff0cc"/>
+        </linearGradient>
+        <g id="tree">
+          <path fill="#276256" d="M-1 0h3L1-21ZM1-10l12-8L1-13Z"/>
+          <path d="M-4-9q-14 0-14-9t12-12Q2-42 8-31q12 0 11 10t-23 12Z"/>
+        </g>
+        <g id="tower">
+          <path d="M-5 0v-12q-1-4 5-8 6 4 5 8V0ZM-7 0h14v2H-7Z" fill="#aa5543"/>
+          <path d="M-2-2v-7q2-5 4 0v7Z" fill="#753f3d"/>
+        </g>
+      </defs>
+      <path d="M0 0h440v126H0Z" fill="url(#dawn)"/>
+      <circle cx="154" cy="63" r="40" fill="#fff9d5"/>
+      <path d="M0 78Q69 38 134 72q29 15 70 0 50-21 112-6t124-14v75H0Z" fill="#eab474"/>
+      <path d="M0 63q42 3 112 22 45 8 126-5 65-16 122-6t80-2v55H0Z" fill="#9cb486"/>
+      <g fill="none" stroke="#765242" stroke-width="1.65" stroke-linecap="round">
+        <path d="M182 31q7 0 9 5 3-6 10-7m6 19q4 0 6 3 2-3 6-4M98 36q4-1 7 3 2-3 6-4"/>
+      </g>
+      <path d="m265 101 3-49h47l4 49Z" fill="#c87546"/>
+      <path d="M267 57q-3-15 23-28 27 13 26 28Z" fill="#b9583e"/>
+      <path d="M275 57q-3-13 15-27-24 12-23 27Z" fill="#ed8e4e"/>
+      <path fill="#773737" d="m290 16-2 13-5 3h14l-5-3Z"/>
+      <circle cx="290" cy="24" r="2.4" fill="#773737"/>
+      <path d="M248 64h84v43h-84Z" fill="#e78851"/>
+      <path d="M290 64h42v43h-42Z" fill="#bd5942"/>
+      <g fill="#7f4140">
+        <path d="M244 62h92v4h-92Zm-2 5h96v2h-96Zm3 27h91v4h-91Z"/>
+        <path id="arch" d="M255 94V79l6-6 6 6v15Z"/>
+        <use href="#arch" x="19"/><use href="#arch" x="39"/><use href="#arch" x="58"/>
+      </g>
+      <use href="#tower" x="256" y="62"/><use href="#tower" x="324" y="62"/>
+      <g fill="#4e8b69">
+        <use href="#tree" transform="translate(58 100) scale(1.8)"/><use href="#tree" x="106" y="92"/>
+        <use href="#tree" x="205" y="97"/><use href="#tree" transform="translate(235 99) scale(1.5)"/>
+        <use href="#tree" transform="translate(362 93) scale(1.6)"/>
+      </g>
+      <path d="M0 86q30-22 100 3t131 12q67-17 111-8t98-2v37H0Z" fill="#529570"/>
+      <path d="M147 129q20-22 136-29-77 12-80 29Z" fill="#ffe0a1"/>
+      <g fill="#246c56">
+        <use href="#tree" transform="translate(28 110) scale(2.7)"/><use href="#tree" transform="translate(410 114) scale(2.9)"/>
+        <use href="#tree" transform="translate(330 113) scale(.95)"/>
+        <use href="#tree" x="117" y="112"/>
+      </g>
+      <path d="M0 84q24-17 44 7 42-16 58 17 40-6 52 19H0Zm268 44q16-23 45-17 15-19 36-11 59-38 91-19v47Z" fill="#174e45"/>
+      <g stroke="#efad58" stroke-width="3" stroke-linecap="round"><path d="m62 113 2-3m9 8 3-3m264 1 2-3m11 1 4-3m9 0 1-4M28 100l3-2"/></g>
+    </svg>
+    <div class="plan-body">
+      <h2 id="planTitle">Sunday photo walk</h2>
+      <div class="detail"><svg class="icon"><use href="#clock"/></svg><strong>Sun, 20 Dec · 8:00 am</strong><span class="change">Was 7 am</span></div>
+      <div class="detail"><svg class="icon"><use href="#pin"/></svg>Lodhi Garden, Gate 3</div>
+      <div class="actions" role="group" aria-label="Reply to the new time">
+        <button class="primary" aria-pressed="false">Confirm 8 am</button>
+        <button class="choice" aria-pressed="false">Maybe</button>
+        <button class="choice" aria-pressed="false">Can’t go</button>
+      </div>
+      <p class="confirmed" id="response" role="status" hidden></p>
+    </div>
+  </article>
+</template>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const avatarStyles = {
+  Mira: ['#ffcc88','#bf7150','#392d35','#277568',1],
+  Ayaan: ['#aedbd2','#d28b60','#272c36','#ffb253',2],
+  Riya: ['#c0dfb5','#b26c4f','#382b30','#fff1bd',3],
+  Ira: ['#efbac0','#e4a37e','#714330','#7c475a',1],
+  Kabir: ['#f8d67e','#9d5e3d','#372b2c','#2f5373',2],
+  Dev: ['#c1cfee','#de9867','#512d24','#b94c39',4],
+  Tara: ['#f6b388','#8a5142','#312630','#ffdf86',3]
+}
+function avatar(name) {
+  const el = document.createElement('span')
+  el.className = 'av'
+  el.setAttribute('aria-hidden','true')
+  const graphic = {
+    walk:'<rect width="48" height="48" fill="#ffcf83"/><circle cx="31" cy="15" r="8" fill="#fff3ba"/><path fill="#5aa47c" d="M0 21Q14 9 26 26L48 13V48H0Z"/><path fill="#146452" d="M0 24Q28 40 48 19V48H0Z"/><path d="M10 48Q15 33 37 28 20 36 22 48Z" fill="#fff8d7"/>',
+    cafe:'<rect width="48" height="48" fill="#efbcab"/><path d="M9 19h25v8a12 12 0 0 1-24 0ZM27 21h10a5 5 0 0 1 0 10h-7" fill="#fff4d6" stroke="#753c36" stroke-width="2.2"/><path d="M18 15c-4-4 3-5 0-9m8 9c-4-3 3-5 1-8M9 38h27" fill="none" stroke="#753c36" stroke-width="2.2" stroke-linecap="round"/>',
+    home:'<rect width="48" height="48" fill="#bcd9fb"/><path fill="#fdf7da" d="M12 21h24v17H12Z"/><path fill="#c65939" d="M6 22 24 7l18 15Z"/><path fill="#527389" d="M20 38V28a4 4 0 0 1 8 0v10Z"/>',
+    art:'<rect width="48" height="48" fill="#dad1fb"/><path d="M18 23C-4-1 46 1 30 20c23-12 18 25-2 10 11 22-24 16-10-2C0 43-3 13 18 23" fill="#6557b1"/><circle cx="24" cy="24" r="6" fill="#ffcc55"/>'
+  }
+  let drawing = graphic[name]
+  if (!drawing) {
+    const [bg,skin,hair,shirt,style] = avatarStyles[name]
+    const faceHair = [
+      '',
+      '<path d="M10 24C3-1 45-3 38 26Q32 16 27 13 22 23 10 24Z"/>',
+      '<path d="M11 25C1 8 11 5 14 9 16 1 22 5 23 6 30 0 33 8 33 8 42 8 36 23 36 23L32 15Q22 21 14 16Z"/>',
+      '<path d="M10 23C7 2 39 0 38 23 29 20 27 14 24 11 24 17 17 21 10 23Z"/>',
+      '<path d="M10 24C4 5 35 0 38 17L33 21 30 14Q20 16 12 16Z"/>'
+    ]
+    drawing = '<rect width="48" height="48" fill="'+bg+'"/>' +
+      '<g fill="'+hair+'">'+(style===1||style===3?'<rect x="8" y="7" width="31" height="36" rx="15"/>':'')+
+      (style===3?'<circle cx="28" cy="9" r="8"/>':'')+'</g>' +
+      '<path d="M4 52q1-16 20-16t20 16Z" fill="'+shirt+'"/>' +
+      '<path d="M19 30v8q5 7 10 0v-8Z" fill="'+skin+'"/>' +
+      '<ellipse cx="24" cy="22" rx="12.5" ry="14.5" fill="'+skin+'"/>' +
+      '<g fill="'+hair+'">'+faceHair[style]+'</g>' +
+      '<g fill="#272428"><ellipse cx="19" cy="23" rx="1.25" ry="1.7"/><ellipse cx="29" cy="23" rx="1.25" ry="1.7"/></g>' +
+      '<path d="M21 29q3 3 6 0" fill="none" stroke="#572c26" stroke-width="1.4" stroke-linecap="round"/>' +
+      (style===2?'<g stroke="#302732" fill="none" stroke-width="1.4"><circle cx="18.5" cy="23.5" r="4.7"/><circle cx="29.5" cy="23.5" r="4.7"/><path d="M23 23h2"/></g>':'')
+  }
+  el.innerHTML = '<svg viewBox="0 0 48 48">'+drawing+'</svg>'
+  return el
+}
+const chats = [
+  {name:'Weekend Club',pic:'walk',group:6,preview:'Ayaan: Can you bring your spare camera?',time:'9:42',messages:[
+    ['Riya','I’m in for Sunday. Is it still 7?','8:15'],
+    ['Mira','Let’s meet at 8 instead of 7. That way everyone can make it.','9:38','change'],
+    ['plan'],
+    ['Ayaan','@Riya can you bring your spare camera? I’ll bring the film.','9:42','ask']]},
+  {name:'Ira Kapoor',pic:'Ira',unread:2,preview:'The prints came out so well!',time:'9:36',messages:[
+    ['Ira','Just got back from the studio.','9:34'],['Ira','The prints came out so well!','9:36']]},
+  {name:'Chai & Chapters',pic:'cafe',group:9,preview:'Dev: Chapter six. Wow.',time:'9:28',messages:[
+    ['Mira','I couldn’t stop reading last night.','9:15'],['Dev','Chapter six. Wow.','9:28']]},
+  {name:'Ayaan Ali',pic:'Ayaan',preview:'See you on Sunday',time:'9:12',messages:[
+    ['Riya','I have a roll of black and white too.','9:00'],['Ayaan','See you on Sunday','9:12']]},
+  {name:'Family',pic:'home',group:5,unread:1,preview:'Tara: Lunch is at our place',time:'8:50',messages:[
+    ['Tara','Lunch is at our place','8:50']]},
+  {name:'Mira Shah',pic:'Mira',preview:'Love that idea ☀️',time:'8:31',messages:[
+    ['Riya','We could make a little photo book after this one.','8:11'],['Mira','Love that idea ☀️','8:31']]},
+  {name:'Sketchbook',pic:'art',group:12,preview:'Ira: I’ll save you a seat',time:'8:12',messages:[
+    ['Ira','I’ll save you a seat','8:12']]},
+  {name:'Kabir Bose',pic:'Kabir',preview:'Did you get the tickets?',time:'8:08',messages:[
+    ['Kabir','Did you get the tickets?','8:08']]}
+]
+const overlay = matchMedia('(max-width:1120px)')
+const mobile = matchMedia('(max-width:760px)')
+let current = chats[0]
+let filter = 'All'
+let response = -1
+let reviewed = false
+let answered = false
+const plan = $('planTemplate').content.firstElementChild.cloneNode(true)
+const options = [...plan.querySelectorAll('button')]
+const statusMessages = ['You confirmed the new time.', 'You’re a maybe for 8 am.', 'You can’t make it this time.']
+const make = (tag, cls, text) => {
+  const node = document.createElement(tag)
+  node.className = cls
+  if(text != null) node.textContent = text
+  return node
+}
+function drawList() {
+  const query = $('searchChats').value.toLowerCase().trim()
+  $('list').replaceChildren()
+  for (const c of chats) {
+    if (!c.name.toLowerCase().includes(query) || (filter === 'Unread' && !c.unread) || (filter === 'Groups' && !c.group)) continue
+    const row = make('button','row')
+    row.setAttribute('aria-current', String(c === current))
+    const info = make('span','who')
+    info.append(make('b','',c.name),make('small','',c.draft ? 'Draft · '+c.draft : c.preview))
+    const time = make('span','when',c.time)
+    if(c.unread) time.append(make('span','num',c.unread))
+    row.append(avatar(c.pic),info,time)
+    row.onclick = () => selectChat(c)
+    $('list').append(row)
+  }
+  if (!$('list').childElementCount) $('list').append(make('p','sub',query ? 'No matching chats.' : 'You’re all caught up.'))
+}
+function addBubble([name,text,time,id]) {
+  if (name === 'plan') { $('thread').append(plan); return }
+  const own = name === 'Riya'
+  const msg = make('div',own?'message mine':'message')
+  if (id) { msg.id=id; msg.tabIndex=-1 }
+  const bubble = make('div','bubble')
+  if (!own) {
+    const by = make('div','by')
+    by.append(make('b','',name),make('time','',time))
+    bubble.append(by)
+    msg.append(avatar(name))
+  }
+  if (text.startsWith('@Riya ')) bubble.append(make('span','mention','@Riya '),text.slice(6))
+  else bubble.append(text)
+  if (own) bubble.append(make('time','',time))
+  msg.append(bubble)
+  $('thread').append(msg)
+}
+function showReview(open,focus=true) {
+  const wasOpen = !$('review').hidden
+  $('review').hidden = !open
+  $('scrim').hidden = !open
+  $('catch').setAttribute('aria-expanded', String(open))
+  document.querySelector('.inbox').inert = document.querySelector('.chat').inert = open && overlay.matches
+  if (focus && open) $('close').focus()
+  if (focus && !open && wasOpen) $('catch').focus()
+}
+function selectChat(c) {
+  current = c
+  c.unread = 0
+  $('app').classList.add('in-chat')
+  $('title').textContent = c.name
+  $('members').textContent = c.group ? c.group+' members' : 'Direct message'
+  $('groupPic').replaceChildren(avatar(c.pic))
+  $('catch').hidden = c !== chats[0]
+  showReview(c === chats[0] && !overlay.matches && !reviewed,false)
+  $('draft').value = c.draft || ''
+  toggleEmoji(false)
+  $('thread').replaceChildren(make('div','day','Today'))
+  c.messages.forEach(addBubble)
+  drawList()
+  $('stream').scrollTop = $('stream').scrollHeight
+}
+function refreshCount(){
+  const n = Number(response < 0) + Number(!answered)
+  $('count').textContent = n
+  $('count').hidden = reviewed || n === 0
+}
+options.forEach((btn,i) => btn.onclick = () => {
+  response = i
+  options.forEach((b,j) => {
+    b.setAttribute('aria-pressed',String(i===j))
+    b.className = i===j ? 'primary' : 'choice'
+  })
+  options[0].textContent = i===0 ? '✓ Going' : 'Confirm 8 am'
+  $('response').hidden = false
+  $('status').textContent = $('response').textContent = statusMessages[i]
+  refreshCount()
+})
+$('finish').onclick = () => {
+  reviewed = true
+  $('since').textContent = 'Reviewed updates'
+  $('finish').textContent = 'Updates reviewed ✓'
+  $('finish').disabled = true
+  $('reviewNote').textContent = 'Review saved for this demo. No read receipt sent.'
+  refreshCount()
+}
+$('follow').onchange = e => {
+  $('followText').textContent = e.target.checked ? 'Following time and place changes, even when muted. Demo alerts stay here.' : 'Only alert me when the time or place changes, even if this chat is muted.'
+}
+function jump(id) {
+  if (overlay.matches) showReview(false)
+  const target = $(id)
+  target.scrollIntoView({block:'center'})
+  target.classList.add('target')
+  setTimeout(()=>target.classList.remove('target'),2200)
+  if(id==='ask' && !answered){
+    if (!$('draft').value) $('draft').value = current.draft = '@Ayaan '
+    $('draft').focus()
+  } else target.focus({preventScroll:true})
+}
+document.querySelectorAll('.jump').forEach(b=>b.onclick=()=>jump(b.dataset.target))
+$('catch').onclick = () => showReview($('review').hidden)
+$('close').onclick = $('scrim').onclick = () => showReview(false)
+overlay.onchange = () => showReview(false)
+$('back').onclick = () => {
+  showReview(false,false)
+  $('app').classList.remove('in-chat')
+  drawList()
+}
+document.querySelectorAll('.pill').forEach(p=>p.onclick=()=>{
+  filter=p.textContent
+  document.querySelectorAll('.pill').forEach(b=>b.setAttribute('aria-pressed',String(p===b)))
+  drawList()
+})
+$('theme').onclick = () => {
+  const dark = document.documentElement.classList.toggle('night')
+  $('theme').setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode')
+  $('theme').querySelector('use').setAttribute('href',dark?'#sun':'#moon')
+}
+$('searchChats').oninput = drawList
+$('resetDemo').onclick = () => location.reload()
+$('call').onclick = () => {
+  $('callPic').replaceChildren(avatar(current.pic))
+  $('callTitle').textContent = 'Call '+current.name
+  $('showPlan').hidden = $('callnote').hidden = current !== chats[0]
+  $('callDialog').showModal()
+}
+$('dismissCall').onclick = () => $('callDialog').close()
+$('showPlan').onclick = () => { $('callDialog').close(); jump('plan') }
+function toggleEmoji(open) {
+  $('emoji').hidden = !open
+  $('smiley').setAttribute('aria-expanded',String(open))
+}
+for(const mark of ['😊','😂','🙌','❤️','👍','🌿']){
+  const b=make('button','iconbtn',mark)
+  b.onclick=()=>{
+    const input=$('draft')
+    input.setRangeText(mark,input.selectionStart,input.selectionEnd,'end')
+    current.draft=input.value
+    drawList()
+    toggleEmoji(false)
+    input.focus()
+  }
+  $('emoji').append(b)
+}
+$('smiley').onclick = () => toggleEmoji($('emoji').hidden)
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#smiley,#emoji')) toggleEmoji(false)
+})
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape' || $('callDialog').open) return
+  if(!$('emoji').hidden) { toggleEmoji(false); $('smiley').focus() }
+  else if(!$('review').hidden) showReview(false)
+  else if(mobile.matches && $('app').classList.contains('in-chat')) $('back').click()
+})
+$('draft').oninput = () => { current.draft=$('draft').value; drawList() }
+$('sendform').onsubmit = e => {
+  e.preventDefault()
+  const text = $('draft').value.trim()
+  if (!text) return
+  if (current===chats[0] && /^@ayaan\s+\S/i.test(text)){
+    answered=true
+    $('askTitle').textContent='You replied to Ayaan'
+    document.querySelector('[data-target="ask"]').firstChild.textContent='See question '
+    refreshCount()
+  }
+  const stamp = new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})
+  const next=['Riya',text,stamp]
+  current.messages.push(next)
+  current.preview='You: '+text
+  current.time='Now'
+  current.draft=$('draft').value=''
+  addBubble(next)
+  drawList()
+  $('stream').scrollTop=$('stream').scrollHeight
+  $('draft').focus()
+}
+$('me').replaceChildren(avatar('Riya'))
+selectChat(current)
+</script>
+</body>
+</html>

@@ -22,32 +22,23 @@ const canEditMessage = (message) => {
     return Date.now() - createdAt <= EDIT_WINDOW_MS;
 };
 
-const markMessagesAsSeenForReader = async ({ chatId, readerId, senderId = null }) => {
+const markMessagesAsSeenForReader = async ({ chatId, readerId, last }) => {
     const seenAt = new Date();
-    const messages = await Message.find(getVisibleUnreadConditions(chatId, readerId, senderId, seenAt));
-
-    if (!messages.length) {
-        return [];
+    const filter = {
+        ...getVisibleUnreadConditions(chatId, readerId, null, seenAt),
+        $and: [{ $or: [
+            { createdAt: { $lt: last.createdAt } },
+            { createdAt: last.createdAt, _id: { $lte: last._id } },
+        ] }],
+    };
+    const rows = await Message.find(filter).select('senderId').lean();
+    if (rows.length) {
+        await Message.updateMany({ ...filter, _id: { $in: rows.map(m => m._id) } }, {
+            $set: { status: 'seen' }, $addToSet: { deliveredTo: readerId },
+            $push: { seenBy: { userId: readerId, seenAt } },
+        });
     }
-
-    const changedMessages = [];
-    for (const message of messages) {
-        const existingEntry = (message.seenBy || []).find((entry) => sameId(entry?.userId, readerId));
-        if (existingEntry) {
-            existingEntry.seenAt = seenAt;
-        } else {
-            message.seenBy.push({ userId: readerId, seenAt });
-        }
-
-        if (message.status !== 'seen') {
-            message.status = 'seen';
-        }
-
-        changedMessages.push(message);
-    }
-
-    await Promise.all(changedMessages.map((message) => message.save()));
-    return changedMessages;
+    return rows;
 };
 
 module.exports = {

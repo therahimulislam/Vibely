@@ -1,37 +1,18 @@
 import { getNameInitials } from '../../utils/userDisplay';
 
-// Richer 8-palette system seeded by name — each palette is a stop pair for a 135° gradient
-const AVATAR_PALETTES = [
-  ['#6f6bff', '#a855f7'],  // indigo → violet
-  ['#06b6d4', '#6f6bff'],  // cyan → indigo
-  ['#10b981', '#059669'],  // emerald tones
-  ['#f97316', '#ef4444'],  // orange → red
-  ['#ec4899', '#a855f7'],  // pink → violet
-  ['#3b82f6', '#06b6d4'],  // blue → cyan
-  ['#84cc16', '#10b981'],  // lime → emerald
-  ['#f59e0b', '#f97316'],  // amber → orange
+const colors = [
+    ['#f5dcbd', '#864419'], ['#c9e7da', '#1e574e'], ['#d5dffb', '#324b7d'],
+    ['#f7d0cc', '#8e3644'], ['#e8d9f2', '#68457d'], ['#f8e5a4', '#735411'],
 ];
 
-const getPaletteIndex = (name = '') =>
-  Array.from(String(name)).reduce((s, c) => s + c.charCodeAt(0), 0) % AVATAR_PALETTES.length;
-
-export default function AvatarFallback({ name, className = '', icon = null, variant = 'person' }) {
-  const [from, to] = variant === 'group'
-    ? ['#7c6dff', '#9d4edd']
-    : variant === 'saved'
-      ? ['#06b6d4', '#6f6bff']
-      : AVATAR_PALETTES[getPaletteIndex(name)];
-
-  return (
-    <div
-      className={`w-full h-full flex items-center justify-center text-white font-bold select-none ${className}`}
-      style={{
-        background: `linear-gradient(135deg, ${from} 0%, ${to} 100%)`,
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -1px 0 rgba(0,0,0,0.12)',
-        textShadow: '0 1px 3px rgba(0,0,0,0.25)',
-      }}
-    >
-      {icon || getNameInitials(name)}
-    </div>
-  );
+export default function AvatarFallback({ name, className = '', icon, variant = 'person' }) {
+    const seed = Array.from(String(name)).reduce((sum, c) => sum * 31 % 997 + c.codePointAt(0), 0);
+    const [background, color] = variant === 'saved' ? colors[1] : colors[seed % colors.length];
+    if (variant === 'group') return <img className="w-full h-full object-cover" src="/grove.svg" alt="" />;
+    return (
+        <div className={`w-full h-full flex items-center justify-center font-bold select-none ${className}`}
+            style={{ background, color }}>
+            {icon || getNameInitials(name)}
+        </div>
+    );
 }

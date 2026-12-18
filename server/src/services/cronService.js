@@ -9,28 +9,16 @@ const Chat = require('../models/Chat');
 const Status = require('../models/Status');
 const { deleteImage } = require('./cloudinaryService');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
-const { ensureCanPostInGroup, getMessageExpiryForChat } = require('../utils/chatRules');
+const { ensureCanPostInGroup } = require('../utils/chatRules');
+const { commit, fingerprint, visible } = require('./messageDelivery');
 
 const MESSAGE_SENDER_FIELDS = 'name avatar username';
-const REPLY_PREVIEW_FIELDS = 'text type fileUrl fileName createdAt isDeleted poll forwardedFrom';
 const getMediaResourceType = (messageType = 'image', explicitType = '') => {
     if (explicitType) return explicitType;
     if (messageType === 'document') return 'raw';
     if (messageType === 'video' || messageType === 'audio') return 'video';
     return 'image';
 };
-
-const populateMessage = (messageId) => Message.findById(messageId)
-    .populate('senderId', MESSAGE_SENDER_FIELDS)
-    .populate('reactions.userId', 'name')
-    .populate({
-        path: 'replyTo',
-        select: `${REPLY_PREVIEW_FIELDS} senderId`,
-        populate: {
-            path: 'senderId',
-            select: MESSAGE_SENDER_FIELDS,
-        },
-    });
 
 const populateReminder = (reminderId) => Reminder.findById(reminderId).populate({
     path: 'messageId',
@@ -71,7 +59,7 @@ const canDeliverScheduledMessage = async (chat, senderId, messageType = 'text') 
         return false;
     }
 
-    if (chat.isGroup) {
+    {
         try {
             await ensureCanPostInGroup(chat, senderId, {
                 messageType,
@@ -85,26 +73,6 @@ const canDeliverScheduledMessage = async (chat, senderId, messageType = 'text') 
     return true;
 };
 
-const emitScheduledMessage = (io, chat, message, senderId, scheduledMessageId) => {
-    if (!io) return;
-
-    io.to(`user:${senderId}`).emit('messageSent', {
-        message,
-        chatId: chat._id.toString(),
-        scheduledMessageId,
-    });
-
-    chat.participants.forEach((participantId) => {
-        const recipientId = participantId.toString();
-        if (recipientId === senderId.toString()) return;
-
-        io.to(`user:${recipientId}`).emit('receiveMessage', {
-            message: sanitizeMessageForViewer(message, recipientId),
-            chatId: chat._id.toString(),
-        });
-    });
-};
-
 const dispatchDueReminders = async (io) => {
     const now = new Date();
     const reminders = await Reminder.find({
@@ -116,12 +84,12 @@ const dispatchDueReminders = async (io) => {
 
     for (const reminder of reminders) {
         try {
-            reminder.status = 'triggered';
-            reminder.triggeredAt = now;
-            await reminder.save();
+            const claim = await Reminder.updateOne({ _id: reminder._id, status: 'scheduled' },
+                { $set: { status: 'triggered', triggeredAt: now } });
+            if (!claim.modifiedCount) continue;
 
             const populatedReminder = await populateReminder(reminder._id);
-            if (!populatedReminder?.messageId) {
+            if (!require('../utils/messageVisibility').canViewReference(populatedReminder?.messageId, reminder.userId)) {
                 await Reminder.findByIdAndDelete(reminder._id);
                 continue;
             }
@@ -137,64 +105,37 @@ const dispatchDueReminders = async (io) => {
 
 const dispatchDueScheduledMessages = async (io) => {
     const now = new Date();
-    const dueMessages = await ScheduledMessage.find({
-        scheduledFor: { $lte: now },
-    })
-        .sort({ scheduledFor: 1, createdAt: 1 })
-        .limit(50);
-
-    for (const scheduledMessage of dueMessages) {
+    for (let batch = 0; batch < 50; batch++) {
+        const scheduledMessage = await ScheduledMessage.findOneAndUpdate({
+            scheduledFor: { $lte: now },
+            $or: [{ leaseUntil: null }, { leaseUntil: { $lt: now } }],
+        }, { $set: { leaseUntil: new Date(Date.now() + 120000) }, $inc: { __v: 1 } },
+        { sort: { scheduledFor: 1, createdAt: 1 }, new: true });
+        if (!scheduledMessage) break;
         try {
             const chat = await Chat.findById(scheduledMessage.chatId);
-
-            if (!(await canDeliverScheduledMessage(chat, scheduledMessage.senderId, scheduledMessage.type))) {
+            const replyValid = !scheduledMessage.replyTo || await Message.exists({
+                _id: scheduledMessage.replyTo, chatId: scheduledMessage.chatId, ...visible(scheduledMessage.senderId),
+            });
+            if (!replyValid || !(await canDeliverScheduledMessage(chat, scheduledMessage.senderId, scheduledMessage.type))) {
                 if (scheduledMessage.publicId) {
                     await deleteImage(
                         scheduledMessage.publicId,
-                        getMediaResourceType(scheduledMessage.type, scheduledMessage.mediaResourceType)
+                        getMediaResourceType(scheduledMessage.type, scheduledMessage.mediaResourceType), scheduledMessage.protectedMedia
                     );
                 }
                 await ScheduledMessage.findByIdAndDelete(scheduledMessage._id);
                 continue;
             }
 
-            const message = await Message.create({
-                chatId: scheduledMessage.chatId,
-                senderId: scheduledMessage.senderId,
-                text: scheduledMessage.text,
-                replyTo: scheduledMessage.replyTo,
-                type: scheduledMessage.type,
-                fileUrl: scheduledMessage.fileUrl,
-                fileName: scheduledMessage.fileName,
-                fileSize: scheduledMessage.fileSize,
-                publicId: scheduledMessage.publicId,
-                mediaResourceType: scheduledMessage.mediaResourceType,
-                viewOnce: {
-                    enabled: !!scheduledMessage.viewOnce?.enabled,
-                    durationSeconds: scheduledMessage.viewOnce?.durationSeconds || 10,
-                    views: [],
-                },
-                expiresAt: getMessageExpiryForChat(chat),
-                status: 'sent',
-            });
-
-            chat.lastMessage = message._id;
-            chat.updatedAt = new Date();
-            chat.deletedBy = [];
-            chat.archivedBy = [];
-
-            chat.participants.forEach((participantId) => {
-                if (participantId.toString() !== scheduledMessage.senderId.toString()) {
-                    const currentUnreadCount = chat.unreadCount.get(participantId.toString()) || 0;
-                    chat.unreadCount.set(participantId.toString(), currentUnreadCount + 1);
-                }
-            });
-
-            await chat.save();
+            const scheduledMessageId = String(scheduledMessage._id);
+            const { senderId, text, replyTo, type, fileUrl, fileName, fileSize, publicId,
+                mediaResourceType, mediaFormat, protectedMedia, viewOnce } = scheduledMessage;
+            const payload = { text, replyTo, type, fileUrl, fileName, fileSize, publicId,
+                mediaResourceType, mediaFormat, protectedMedia, viewOnce };
+            await commit({ io, chat, senderId, payload, scheduledMessageId,
+                clientMessageId: 'scheduled:' + scheduledMessageId, fingerprint: fingerprint(payload) });
             await ScheduledMessage.findByIdAndDelete(scheduledMessage._id);
-
-            const populatedMessage = await populateMessage(message._id);
-            emitScheduledMessage(io, chat, populatedMessage, scheduledMessage.senderId, scheduledMessage._id.toString());
         } catch (error) {
             console.error('❌ Scheduled message delivery error:', error);
         }
@@ -225,7 +166,7 @@ const initCronJobs = (io) => {
                 console.log(`Found ${expiredStatuses.length} expired statuses`);
                 for (const status of expiredStatuses) {
                     if (status.publicId) {
-                        await deleteImage(status.publicId, status.mediaResourceType || 'image');
+                        await deleteImage(status.publicId, status.mediaResourceType || 'image', status.protectedMedia);
                     }
                     await Status.findByIdAndDelete(status._id);
                 }
@@ -239,7 +180,7 @@ const initCronJobs = (io) => {
                 console.log(`Found ${expiredMessages.length} expired disappearing messages`);
                 for (const msg of expiredMessages) {
                     if (msg.publicId) {
-                        await deleteImage(msg.publicId, getMediaResourceType(msg.type, msg.mediaResourceType));
+                        await deleteImage(msg.publicId, getMediaResourceType(msg.type, msg.mediaResourceType), msg.protectedMedia);
                     }
                     await Message.findByIdAndDelete(msg._id);
                 }
@@ -253,4 +194,4 @@ const initCronJobs = (io) => {
     console.log('✅ Retention, scheduled delivery, and reminder cron jobs initialized');
 };
 
-module.exports = { initCronJobs };
+module.exports = { initCronJobs, dispatchDueScheduledMessages, dispatchDueReminders };

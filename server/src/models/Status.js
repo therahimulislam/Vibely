@@ -28,6 +28,8 @@ const statusSchema = new mongoose.Schema(
             type: String,
             default: '',
         },
+        protectedMedia: Boolean,
+        mediaFormat: String,
         mediaResourceType: {
             type: String,
             default: '',

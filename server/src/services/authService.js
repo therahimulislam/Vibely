@@ -1,6 +1,8 @@
 // server/src/services/authService.js
 // Business logic for authentication operations
 
+const { createHash, createHmac, randomInt } = require('node:crypto');
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require('./tokenService');
 const { sendOTPEmail } = require('./emailService');
@@ -11,7 +13,8 @@ const geoip = require('geoip-lite');
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const GENERIC_VERIFICATION_MESSAGE = 'If an account needs verification, a code has been sent to the email provided.';
-const PASSWORD_RESET_MESSAGE = 'Password reset OTP sent to your email.';
+const PASSWORD_RESET_MESSAGE = 'If the address is registered, we will send a reset code.';
+const digestToken = token => createHash('sha256').update(token).digest('hex');
 
 const slugifyUsername = (value = '') => value
     .toLowerCase()
@@ -55,7 +58,7 @@ const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo
     const deviceModel = clientDeviceInfo.model || (result.device.model ? `${result.device.vendor || ''} ${result.device.model}` : 'Desktop');
 
     const sessionPayload = {
-        refreshToken,
+        refreshToken: digestToken(refreshToken),
         browser: `${browserName} ${browserVersion}`.trim(),
         os: `${osName} ${osVersion}`.trim(),
         device: deviceModel.trim(),
@@ -80,40 +83,16 @@ const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo
     return user.sessions[user.sessions.length - 1];
 };
 
-// Generate 6-digit OTP
-const generateOTP = () => {
-    return Math.floor(100000 + Math.random() * 900000).toString();
-};
-
+const generateOTP = () => String(randomInt(100000, 1000000));
+const digestCode = (purpose, email, otp) => createHmac('sha256', process.env.JWT_SECRET)
+    .update(JSON.stringify([purpose, email.toLowerCase(), String(otp)])).digest('hex');
 const getOTPExpiry = () => new Date(Date.now() + OTP_EXPIRY_MS);
 
 const setVerificationOTP = (user, otp) => {
-    user.verificationOtp = otp;
+    user.verificationOtp = digestCode('verify', user.email, otp);
     user.verificationOtpExpiry = getOTPExpiry();
-    // Backward-compatibility cleanup for any legacy pending users.
-    user.otp = undefined;
-    user.otpExpiry = undefined;
+    user.otp = user.otpExpiry = undefined;
 };
-
-const clearVerificationOTP = (user) => {
-    user.verificationOtp = undefined;
-    user.verificationOtpExpiry = undefined;
-    user.otp = undefined;
-    user.otpExpiry = undefined;
-};
-
-const setResetOTP = (user, otp) => {
-    user.resetOtp = otp;
-    user.resetOtpExpiry = getOTPExpiry();
-};
-
-const clearResetOTP = (user) => {
-    user.resetOtp = undefined;
-    user.resetOtpExpiry = undefined;
-};
-
-const getVerificationOTPValue = (user) => user.verificationOtp || user.otp;
-const getVerificationOTPExpiry = (user) => user.verificationOtpExpiry || user.otpExpiry;
 
 // Register a new user
 const signup = async ({ name, email, password }) => {
@@ -131,7 +110,7 @@ const signup = async ({ name, email, password }) => {
         username,
         email,
         password,
-        verificationOtp: otp,
+        verificationOtp: digestCode('verify', email, otp),
         verificationOtpExpiry: getOTPExpiry(),
         isVerified: false,
     });
@@ -142,56 +121,37 @@ const signup = async ({ name, email, password }) => {
     return { message: 'Account created. Please verify your email with the OTP sent.', userId: user._id, username };
 };
 
-// Send OTP to existing user
-const sendOTP = async (email) => {
-    const user = await User.findOne({ email }).select('+verificationOtp +verificationOtpExpiry +otp +otpExpiry');
-
-    if (user && !user.isVerified) {
-        const otp = generateOTP();
-        setVerificationOTP(user, otp);
-        await user.save();
-        await sendOTPEmail(email, otp);
-    }
-
-    return { message: GENERIC_VERIFICATION_MESSAGE };
-};
-
-// Send OTP for password reset
-const requestPasswordReset = async (email) => {
-    const user = await User.findOne({ email }).select('+resetOtp +resetOtpExpiry');
-
-    if (!user) {
-        throw Object.assign(new Error('Account not found'), { statusCode: 404 });
-    }
-
+// Decouple account lookup and the mail relay from the public response.
+const requestCode = (email, reset) => {
     const otp = generateOTP();
-    setResetOTP(user, otp);
-    await user.save();
-    await sendOTPEmail(email, otp);
-
-    return { message: PASSWORD_RESET_MESSAGE };
+    const field = reset ? 'resetOtp' : 'verificationOtp';
+    const query = reset ? { email } : { email, isVerified: false };
+    User.updateOne(query, {
+        $set: {
+            [field]: digestCode(reset ? 'reset' : 'verify', email, otp),
+            [field + 'Expiry']: getOTPExpiry(),
+        },
+        $unset: { otp: 1, otpExpiry: 1 },
+    }).then(result => result.matchedCount && sendOTPEmail(email, otp))
+        .catch(() => console.error('Code dispatch failed'));
+    return { message: reset ? PASSWORD_RESET_MESSAGE : GENERIC_VERIFICATION_MESSAGE };
 };
 
-// Verify OTP
+const sendOTP = email => requestCode(email, false);
+const requestPasswordReset = email => requestCode(email, true);
+
+const invalidCode = () => Object.assign(new Error('Invalid or expired code'), { statusCode: 400 });
+const clearCodes = { verificationOtp: 1, verificationOtpExpiry: 1, otp: 1, otpExpiry: 1 };
+
 const verifyOTP = async (email, otp, ip, userAgent, deviceId, deviceInfo) => {
     const clientDeviceInfo = { ...deviceInfo, deviceId };
-    const user = await User.findOne({ email }).select('+verificationOtp +verificationOtpExpiry +otp +otpExpiry +sessions');
-    if (!user) {
-        throw Object.assign(new Error('Invalid OTP'), { statusCode: 400 });
-    }
-
-    if (!getVerificationOTPValue(user) || getVerificationOTPValue(user) !== otp) {
-        throw Object.assign(new Error('Invalid OTP'), { statusCode: 400 });
-    }
-
-    if (getVerificationOTPExpiry(user) < new Date()) {
-        throw Object.assign(new Error('OTP has expired'), { statusCode: 400 });
-    }
-
-    user.isVerified = true;
-    clearVerificationOTP(user);
+    const user = await User.findOneAndUpdate({
+        email, isVerified: false,
+        verificationOtp: digestCode('verify', email, otp),
+        verificationOtpExpiry: { $gt: new Date() },
+    }, { $unset: clearCodes, $set: { isVerified: true } }, { new: true }).select('+sessions');
+    if (!user) throw invalidCode();
     await ensureUsername(user);
-    await user.save();
 
     const refreshToken = generateRefreshToken(user._id);
     const session = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
@@ -202,27 +162,17 @@ const verifyOTP = async (email, otp, ip, userAgent, deviceId, deviceInfo) => {
 
 // Reset password with OTP
 const resetPasswordWithOTP = async (email, otp, newPassword) => {
-    const user = await User.findOne({ email }).select('+resetOtp +resetOtpExpiry +password +sessions');
-    if (!user) {
-        throw Object.assign(new Error('Invalid OTP'), { statusCode: 400 });
-    }
-
-    if (!user.resetOtp || user.resetOtp !== otp) {
-        throw Object.assign(new Error('Invalid OTP'), { statusCode: 400 });
-    }
-
-    if (user.resetOtpExpiry < new Date()) {
-        throw Object.assign(new Error('OTP has expired'), { statusCode: 400 });
-    }
-
-    user.password = newPassword;
-    user.isVerified = true;
-    clearResetOTP(user);
-    // Resetting a password should invalidate every existing session.
-    user.sessions = [];
-    await user.save();
-
-    return { message: 'Password reset successful. You can now sign in.' };
+    // Query updates bypass the model's password pre-save hook.
+    const password = await bcrypt.hash(newPassword, 12);
+    const user = await User.findOneAndUpdate({
+        email, resetOtp: digestCode('reset', email, otp), resetOtpExpiry: { $gt: new Date() },
+    }, {
+        $set: { password, isVerified: true, sessions: [] },
+        $unset: { ...clearCodes, resetOtp: 1, resetOtpExpiry: 1 },
+        $inc: { __v: 1 },
+    }).select('_id');
+    if (!user) throw invalidCode();
+    return { userId: user._id, message: 'Password reset successful. You can now sign in.' };
 };
 
 // Login with email and password
@@ -312,14 +262,17 @@ const refreshAccessToken = async (refreshToken) => {
         throw Object.assign(new Error('User not found'), { statusCode: 401 });
     }
 
-    const session = user.sessions.find(s => s.refreshToken === refreshToken);
+    const hash = digestToken(refreshToken);
+    // Accept legacy tokens until their existing seven-day expiry.
+    const session = user.sessions.find(s => s.refreshToken === hash || s.refreshToken === refreshToken);
     if (!session) {
         throw Object.assign(new Error('Invalid refresh token'), { statusCode: 401 });
     }
 
-    // Update last active
-    session.lastActive = new Date();
-    await user.save();
+    const active = await User.updateOne({
+        _id: user._id, sessions: { $elemMatch: { _id: session._id, refreshToken: session.refreshToken } },
+    }, { $set: { 'sessions.$.lastActive': new Date() } });
+    if (!active.matchedCount) throw Object.assign(new Error('Session revoked'), { statusCode: 401 });
 
     const accessToken = generateAccessToken(user._id, session._id);
     return { accessToken };
@@ -340,35 +293,13 @@ const getSessions = async (userId, currentSessionId) => {
     }));
 };
 
-// Logout (Revoke specific token)
-const logout = async (userId, refreshToken) => {
-    const user = await User.findById(userId).select('+sessions');
-    if (user) {
-        user.sessions = user.sessions.filter(s => s.refreshToken !== refreshToken);
-        await user.save();
-    }
-    return { message: 'Logged out' };
-};
-
-// Revoke specific session
-const revokeSession = async (userId, sessionId) => {
-    const user = await User.findById(userId).select('+sessions');
-    if (user) {
-        user.sessions = user.sessions.filter(s => s._id.toString() !== sessionId);
-        await user.save();
-    }
-    return { message: 'Session revoked' };
-};
-
-// Revoke all other sessions
-const revokeAllOtherSessions = async (userId, currentRefreshToken) => {
-    const user = await User.findById(userId).select('+sessions');
-    if (user) {
-        user.sessions = user.sessions.filter(s => s.refreshToken === currentRefreshToken);
-        await user.save();
-    }
-    return { message: 'All other sessions revoked' };
-};
+const revokeSession = (userId, sessionId) => User.updateOne(
+    { _id: userId }, { $pull: { sessions: { _id: sessionId } }, $inc: { __v: 1 } }
+);
+const revokeAllOtherSessions = (userId, sessionId) => User.updateOne(
+    { _id: userId, 'sessions._id': sessionId },
+    { $pull: { sessions: { _id: { $ne: sessionId } } }, $inc: { __v: 1 } }
+);
 
 module.exports = {
     signup,
@@ -380,7 +311,7 @@ module.exports = {
     googleAuth,
     refreshAccessToken,
     getSessions,
-    logout,
+    logout: revokeSession,
     revokeSession,
     revokeAllOtherSessions
 };

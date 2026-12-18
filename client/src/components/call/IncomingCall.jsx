@@ -1,7 +1,6 @@
 // client/src/components/call/IncomingCall.jsx
-// WhatsApp-style premium incoming call screen
+// Incoming call controls
 
-import { useEffect, useRef } from 'react';
 import { Phone, PhoneOff, Video, Users } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC from '../../hooks/useWebRTC';
@@ -10,7 +9,7 @@ import AvatarFallback from '../ui/AvatarFallback';
 export default function IncomingCall() {
     const { isReceivingCall, callerInfo, callType, callMode, chatName, chatAvatar } = useCallStore();
     const { answerCall, rejectCall } = useWebRTC();
-    const audioRef = useRef(null);
+    if (!isReceivingCall) return null;
 
     const title = callMode === 'group' ? (chatName || 'Group call') : (callerInfo?.name || 'Unknown');
     const subtitle = callMode === 'group'
@@ -19,24 +18,16 @@ export default function IncomingCall() {
     const avatar = callMode === 'group' ? chatAvatar : callerInfo?.avatar;
     const isVideo = callType === 'video';
 
-    // Pulse ring effect without real audio (just UI)
-    useEffect(() => {
-        if (!isReceivingCall) return;
-        // Visual-only: no actual ringtone needed unless implemented by user
-    }, [isReceivingCall]);
-
-    if (!isReceivingCall) return null;
-
     return (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-between animate-fade-in"
-            style={{ background: 'linear-gradient(180deg, #0d0f1a 0%, #0a0c18 40%, #060810 100%)' }}>
+            style={{ background: 'linear-gradient(180deg, #123d34 0%, #102f2c 40%, #091f1c 100%)' }}>
 
-            {/* Aurora blobs */}
+            {/* Call background */}
             <div className="absolute inset-0 pointer-events-none overflow-hidden">
                 <div className="absolute -top-20 left-1/2 -translate-x-1/2 w-[420px] h-[420px] rounded-full blur-[120px] opacity-25"
-                    style={{ background: 'radial-gradient(circle, #7c6dff, transparent)' }} />
+                    style={{ background: 'radial-gradient(circle, #20a980, transparent)' }} />
                 <div className="absolute bottom-0 left-1/4 w-[320px] h-[320px] rounded-full blur-[110px] opacity-15"
-                    style={{ background: 'radial-gradient(circle, #06b6d4, transparent)' }} />
+                    style={{ background: 'radial-gradient(circle, #e8b55a, transparent)' }} />
             </div>
 
             {/* Top status */}
@@ -51,12 +42,12 @@ export default function IncomingCall() {
                 {/* Concentric pulse rings */}
                 <div className="relative mb-8">
                     <div className="absolute inset-0 rounded-full animate-ping"
-                        style={{ background: 'rgba(124,109,255,0.12)', transform: 'scale(1.6)', animationDuration: '2s' }} />
+                        style={{ background: 'rgba(28,181,139,0.12)', transform: 'scale(1.6)', animationDuration: '2s' }} />
                     <div className="absolute inset-0 rounded-full animate-ping"
-                        style={{ background: 'rgba(124,109,255,0.08)', transform: 'scale(2.1)', animationDuration: '2s', animationDelay: '0.5s' }} />
+                        style={{ background: 'rgba(28,181,139,0.08)', transform: 'scale(2.1)', animationDuration: '2s', animationDelay: '0.5s' }} />
 
                     <div className="relative w-32 h-32 rounded-full overflow-hidden ring-4"
-                        style={{ boxShadow: '0 0 0 4px rgba(124,109,255,0.35), 0 20px 60px rgba(0,0,0,0.5)' }}>
+                        style={{ boxShadow: '0 0 0 4px rgba(28,181,139,0.35), 0 20px 60px rgba(0,0,0,0.5)' }}>
                         {avatar ? (
                             <img src={avatar} alt={title} className="w-full h-full object-cover" />
                         ) : (
@@ -73,12 +64,6 @@ export default function IncomingCall() {
                 <h2 className="text-3xl font-bold text-white mb-2 tracking-tight">{title}</h2>
                 <p className="text-white/55 text-sm mb-3">{subtitle}</p>
 
-                {/* E2E badge */}
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full"
-                    style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    <span className="text-[11px] text-white/50">End-to-end encrypted</span>
-                </div>
             </div>
 
             {/* Bottom controls */}
@@ -87,6 +72,7 @@ export default function IncomingCall() {
                     {/* Decline */}
                     <div className="flex flex-col items-center gap-3">
                         <button
+                            aria-label={callMode === 'group' ? 'Ignore' : 'Decline'}
                             onClick={rejectCall}
                             className="w-16 h-16 rounded-full flex items-center justify-center transition-all active:scale-95"
                             style={{
@@ -104,6 +90,7 @@ export default function IncomingCall() {
                     {/* Accept */}
                     <div className="flex flex-col items-center gap-3">
                         <button
+                            aria-label={callMode === 'group' ? 'Join' : 'Accept'}
                             onClick={answerCall}
                             className="w-16 h-16 rounded-full flex items-center justify-center transition-all active:scale-95"
                             style={{

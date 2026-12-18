@@ -6,12 +6,13 @@ import { ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, User
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import useStatusStore from '../../store/useStatusStore';
-import useSocket from '../../hooks/useSocket';
+import { getSocket } from '../../hooks/useSocket';
+import useOutbox from '../../store/useOutbox';
+import ContactSafety from './ContactSafety';
 import useWebRTC from '../../hooks/useWebRTC';
 import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
 import TypingIndicator from './TypingIndicator';
-import { formatLastSeen } from '../../utils/formatters';
 import AvatarFallback from '../ui/AvatarFallback';
 import { getDisplayName } from '../../utils/userDisplay';
 
@@ -38,7 +39,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     } = useChatStore();
     const { user, removeContact } = useAuthStore();
     const { fetchStatuses } = useStatusStore();
-    const { emitMessageSeen } = useSocket();
+    const connected = useOutbox(state => state.connected);
+    const [safetyAction, setSafetyAction] = useState(null);
     const { startCall } = useWebRTC();
     const messagesContainerRef = useRef(null);
     const messageRefs = useRef({});
@@ -64,6 +66,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     // Filter out null participants (e.g. deleted users)
     const participants = (activeChat?.participants || []).filter(p => p);
     const otherUser = participants.find((p) => p._id !== user._id);
+    const direct = !activeChat.isGroup && !activeChat.isSavedMessages && !!otherUser;
+    const blocked = direct && user.blockedUsers?.includes(otherUser._id);
     const otherUserDisplayName = getDisplayName(otherUser, user);
     const isSavedMessagesChat = !!activeChat?.isSavedMessages;
 
@@ -85,7 +89,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
         avatar: otherUser?.avatar,
         isGroup: false,
         isSavedMessages: false,
-        onlineStatus: ((onlineUsers instanceof Set && onlineUsers.has(otherUser?._id)) || otherUser?.isOnline) ? 'online' : `last seen ${formatLastSeen(otherUser?.lastSeen)}`,
+        onlineStatus: ((onlineUsers instanceof Set && onlineUsers.has(otherUser?._id)) || otherUser?.isOnline) ? 'Online' : otherUser?.username ? '@' + otherUser.username : 'Direct message',
         _id: otherUser?._id
     };
 
@@ -296,15 +300,48 @@ export default function MessageArea({ onBack, onProfileClick }) {
         return () => observer.disconnect();
     }, [scrollToBottom]);
 
-    // Mark messages as seen when chat becomes active
+    // Loading history is a delivery confirmation, even in a background tab.
+    const receipts = useRef(new Set());
     useEffect(() => {
-        if (activeChat) {
-            markAsSeen(activeChat._id);
-            if (otherUser) {
-                emitMessageSeen(activeChat._id, otherUser._id);
-            }
+        if (!connected || blocked) {
+            receipts.current.clear();
+            return;
         }
-    }, [activeChat?._id, messages.length]);
+        const ids = messages.filter(m => (m.senderId?._id || m.senderId) !== user._id
+            && !m.deliveredTo?.includes(user._id) && !receipts.current.has(m._id)).map(m => m._id);
+        ids.forEach(id => receipts.current.add(id));
+        for (let i = 0; i < ids.length; i += 100) {
+            getSocket()?.emit('delivered', { chatId: activeChat._id, messageIds: ids.slice(i, i + 100) });
+        }
+    }, [connected, blocked, messages, activeChat._id, user._id]);
+
+    useEffect(() => {
+        const container = messagesContainerRef.current;
+        if (!latestMessageId || !container || !connected || blocked || showSearch || isLoadingMessages) return;
+        if (latestMessageSenderId === user._id && !activeChat.unreadCount?.[user._id]) return;
+        let sent = false;
+        const check = () => {
+            const latest = messageRefs.current[latestMessageId];
+            if (sent || document.visibilityState !== 'visible' || !document.hasFocus() ||
+                !latest?.getClientRects().length || document.querySelector('dialog[open]')) return;
+            const bottom = latest.getBoundingClientRect().bottom;
+            const bounds = container.getBoundingClientRect();
+            if (bottom <= bounds.bottom + 1 && bottom > bounds.top) {
+                sent = true;
+                markAsSeen(activeChat._id);
+            }
+        };
+        const frame = requestAnimationFrame(check);
+        document.addEventListener('visibilitychange', check);
+        window.addEventListener('focus', check);
+        container.addEventListener('scroll', check);
+        return () => {
+            cancelAnimationFrame(frame);
+            document.removeEventListener('visibilitychange', check);
+            window.removeEventListener('focus', check);
+            container.removeEventListener('scroll', check);
+        };
+    }, [activeChat._id, latestMessageId, latestMessageSenderId, user._id, connected, blocked, isLoadingMessages, showSearch, markAsSeen]);
 
     useEffect(() => {
         setSearchMessages('');
@@ -372,11 +409,11 @@ export default function MessageArea({ onBack, onProfileClick }) {
     if (!chatInfo.name && !otherUser && !activeChat.isGroup && !isSavedMessagesChat) return null;
 
     return (
-        <div className="flex-1 min-h-0 flex flex-col h-full relative surface-elevated overflow-hidden">
+        <div onKeyDown={e => { if (e.key === 'Escape') setShowMenu(false); }} className="thread flex-1 min-h-0 flex flex-col h-full relative overflow-hidden">
             {/* Chat Header */}
-            <div className="px-3.5 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between flex-shrink-0 glass-panel border-b border-white/5 relative z-10 min-h-[68px] sm:min-h-[72px]">
+            <div className="thread-header flex items-center justify-between flex-shrink-0 relative z-10">
                 <div className="flex items-center gap-3 min-w-0 flex-1 mr-2">
-                    <button onClick={onBack} className="md:hidden icon-button !w-10 !h-10 flex-shrink-0">
+                    <button aria-label="Back to chats" onClick={onBack} className="md:hidden icon-button !w-10 !h-10 flex-shrink-0">
                         <ArrowLeft className="w-5 h-5" />
                     </button>
 
@@ -402,29 +439,26 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
                         <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 min-w-0">
-                                <h3 className="font-semibold text-sm truncate">{chatInfo.name || 'Chat'}</h3>
-                                {isOnline && <span className="badge-pill text-emerald-300 hidden sm:inline-flex">Online</span>}
+                                <h3 className="font-bold text-base truncate">{chatInfo.name || 'Chat'}</h3>
+
                             </div>
-                            <p className="text-xs opacity-50 truncate mt-0.5">
+                            <p className="text-xs muted truncate mt-0.5">
                                 {isTyping
                                     ? 'typing...'
                                     : chatInfo.onlineStatus}
                             </p>
-                            {!chatInfo.isGroup && !chatInfo.isSavedMessages && otherUser?.username && (
-                                <p className="text-[11px] opacity-35 truncate">@{otherUser.username}</p>
-                            )}
                         </div>
                     </button>
                 </div>
 
                 <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
                     <button
-                        onClick={() => setShowSearch(!showSearch)}
+                        aria-label="Search conversation" onClick={() => setShowSearch(!showSearch)}
                         className="hidden md:inline-flex icon-button"
                     >
                         <Search className="w-4 h-4 opacity-65" />
                     </button>
-                    {!isSavedMessagesChat && (
+                    {!isSavedMessagesChat && !blocked && !isPendingRequest && (
                         <>
                             <button
                                 onClick={() => {
@@ -474,13 +508,21 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     )}
                     <div className="relative">
                         <button
-                            onClick={() => setShowMenu(!showMenu)}
+                            aria-label="Conversation options" aria-expanded={showMenu} onClick={() => setShowMenu(!showMenu)}
                             className="icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px]"
                         >
                             <MoreVertical className="w-4 h-4 opacity-65" />
                         </button>
                         {showMenu && (
-                            <div className="absolute right-0 top-full mt-1 glass-card p-1 w-44 z-20 animate-slide-up">
+                            <div className="pop-menu absolute right-0 top-full mt-1 glass-card p-1 w-52 z-20 animate-slide-up">
+                                <button className="md:hidden" onClick={() => { setShowSearch(!showSearch); setShowMenu(false); }}>
+                                    <Search size={16} /> Search
+                                </button>
+                                {direct && [blocked ? 'Unblock' : 'Block', 'Report'].map(action => (
+                                    <button key={action} onClick={() => { setShowMenu(false); setSafetyAction(action); }}>
+                                        <Shield size={16} /> {action}
+                                    </button>
+                                ))}
                                 <button
                                     onClick={() => { togglePin(activeChat._id); setShowMenu(false); }}
                                     className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
@@ -705,8 +747,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
             {/* Messages */}
             <div
                 ref={messagesContainerRef}
+                role="log"
+                aria-label="Message history"
                 onScroll={handleScroll}
-                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-3 sm:px-5 py-4 bg-[radial-gradient(ellipse_at_top,_rgba(124,109,255,0.07),_transparent_55%)]"
+                className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain thread-history"
                 style={{ scrollbarGutter: 'stable' }}
             >
                 {isPendingRequest && !isRequester && (
@@ -762,7 +806,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 {Object.entries(filteredGroups).map(([date, msgs]) => (
                     <div key={date}>
                         {/* Date divider */}
-                        <div className="flex items-center justify-center my-5 sticky top-2 sm:top-3 z-[1] pointer-events-none">
+                        <div className="flex items-center justify-center my-5 pointer-events-none">
                             <span className="floating-separator">
                                 {new Date(date).toDateString() === new Date().toDateString()
                                     ? 'Today'
@@ -788,6 +832,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                         (message.senderId?._id || message.senderId) === user._id
                                     }
                                     otherUser={otherUser}
+                                    isGroup={chatInfo.isGroup}
                                     showAvatar={
                                         index === 0 ||
                                         (msgs[index - 1]?.senderId?._id || msgs[index - 1]?.senderId) !==
@@ -822,6 +867,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
             {/* Message Input */}
             <div ref={messageInputWrapperRef} className="flex-shrink-0">
+                {safetyAction && <ContactSafety action={safetyAction} person={otherUser} close={() => setSafetyAction(null)} />}
+                {blocked ? <p className="p-5 text-center text-sm">You blocked this account. <button className="underline" onClick={() => setSafetyAction('Unblock')}>Unblock</button></p> :
                 <MessageInput
                     chatId={activeChat._id}
                     recipientId={isSavedMessagesChat ? null : otherUser?._id}
@@ -830,7 +877,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     groupSettings={groupSettings}
                     disappearingMessages={disappearingMessages}
                     disabled={isPendingRequest && !isRequester}
-                />
+                />}
             </div>
         </div>
     );

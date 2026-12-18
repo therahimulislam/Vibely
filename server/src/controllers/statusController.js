@@ -17,12 +17,12 @@ const emitStatusUpdate = async (req, ownerId) => {
     if (!io) return;
 
     const User = Status.db.model('User');
-    const owner = await User.findById(ownerId).select('contacts');
+    const owner = await User.findById(ownerId).select('contacts blockedUsers');
     if (!owner) return;
 
-    const contactIds = (owner.contacts || []).map((id) => id.toString());
+    const contactIds = (owner.contacts || []).filter(id => !owner.blockedUsers.includes(id)).map((id) => id.toString());
     const contacts = contactIds.length > 0
-        ? await User.find({ _id: { $in: contactIds }, contacts: ownerId }).select('_id')
+        ? await User.find({ _id: { $in: contactIds }, contacts: ownerId, blockedUsers: { $ne: ownerId } }).select('_id')
         : [];
 
     const recipients = new Set([ownerId.toString(), ...contacts.map((contact) => contact._id.toString())]);
@@ -45,7 +45,7 @@ const buildGroupedStatuses = (statuses, currentUserId) => {
             _id: status._id,
             text: status.text,
             type: status.type,
-            mediaUrl: status.mediaUrl,
+            mediaUrl: require('../services/cloudinaryService').mediaGrant(status),
             background: status.background,
             createdAt: status.createdAt,
             expiresAt: status.expiresAt,
@@ -81,22 +81,24 @@ const buildGroupedStatuses = (statuses, currentUserId) => {
 exports.getStatuses = async (req, res) => {
     try {
         const now = new Date();
-        const currentUser = await Status.db.model('User').findById(req.userId).select('contacts');
+        const currentUser = await Status.db.model('User').findById(req.userId).select('contacts blockedUsers');
         const visibleOwnerIds = (currentUser?.contacts || []).map((contactId) => contactId.toString());
         const statuses = await Status.find({
             expiresAt: { $gt: now },
             userId: { $in: [...visibleOwnerIds, req.userId] },
         })
-            .populate('userId', 'name username avatar isOnline contacts')
+            .populate('userId', 'name username avatar contacts blockedUsers')
             .populate('viewers.userId', 'name')
             .sort({ createdAt: 1 });
 
         const mutuallyVisibleStatuses = statuses.filter((status) => {
             if (status.userId._id.toString() === req.userId.toString()) return true;
+            if (status.userId.blockedUsers.includes(req.userId) || currentUser.blockedUsers.includes(status.userId._id)) return false;
             return (status.userId.contacts || []).some((contactId) => contactId.toString() === req.userId.toString());
         }).map((status) => {
             const plain = status.toObject();
             delete plain.userId.contacts;
+            delete plain.userId.blockedUsers;
             return plain;
         });
 
@@ -121,12 +123,13 @@ exports.createStatus = async (req, res) => {
         let type = req.body.type || 'text';
         let mediaUrl = '';
         let publicId = '';
-        let mediaResourceType = '';
+        let mediaResourceType = '', mediaFormat = '';
 
         if (req.file) {
             const upload = await uploadFile(req.file.path, 'vibely/status', 'auto');
             mediaUrl = upload.url;
             publicId = upload.publicId;
+            mediaFormat = upload.format;
             mediaResourceType = upload.resourceType;
             type = upload.resourceType === 'video' || req.file.mimetype.startsWith('video/')
                 ? 'video'
@@ -143,17 +146,18 @@ exports.createStatus = async (req, res) => {
             type,
             mediaUrl,
             publicId,
-            mediaResourceType,
+            mediaResourceType, mediaFormat, protectedMedia: !!publicId,
             background,
             expiresAt: new Date(Date.now() + STATUS_LIFETIME_MS),
         });
 
         const populated = await Status.findById(status._id)
-            .populate('userId', 'name avatar isOnline')
+            .populate('userId', 'name avatar')
             .populate('viewers.userId', 'name');
 
         await emitStatusUpdate(req, req.userId);
 
+        populated.mediaUrl = require('../services/cloudinaryService').mediaGrant(populated);
         res.status(201).json({ status: populated });
     } catch (error) {
         res.status(500).json({ error: error.message || 'Server error' });
@@ -169,11 +173,12 @@ exports.markStatusViewed = async (req, res) => {
             return res.status(404).json({ error: 'Status not found' });
         }
 
-        const owner = await Status.db.model('User').findById(status.userId).select('contacts');
-        const viewer = await Status.db.model('User').findById(req.userId).select('contacts');
+        const owner = await Status.db.model('User').findById(status.userId).select('contacts blockedUsers');
+        const viewer = await Status.db.model('User').findById(req.userId).select('contacts blockedUsers');
         const canView = status.userId.toString() === req.userId.toString()
             || (
-                owner?.contacts?.some((id) => id.toString() === req.userId.toString())
+                !owner?.blockedUsers.includes(req.userId) && !viewer?.blockedUsers.includes(status.userId)
+                && owner?.contacts?.some((id) => id.toString() === req.userId.toString())
                 && viewer?.contacts?.some((id) => id.toString() === status.userId.toString())
             );
 
@@ -221,7 +226,7 @@ exports.deleteStatus = async (req, res) => {
         }
 
         if (status.publicId) {
-            await deleteImage(status.publicId, status.mediaResourceType || 'image');
+            await deleteImage(status.publicId, status.mediaResourceType || 'image', status.protectedMedia);
         }
 
         await Status.findByIdAndDelete(status._id);

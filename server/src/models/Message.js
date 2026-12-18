@@ -51,6 +51,9 @@ const messageSchema = new mongoose.Schema(
             ref: 'User',
             required: true,
         },
+        clientMessageId: String,
+        intentHash: { type: String, select: false },
+        deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         text: {
             type: String,
             trim: true,
@@ -82,6 +85,8 @@ const messageSchema = new mongoose.Schema(
             type: String,
             default: '',
         },
+        protectedMedia: Boolean,
+        mediaFormat: String,
         mediaResourceType: {
             type: String,
             default: '',
@@ -194,7 +199,10 @@ const messageSchema = new mongoose.Schema(
     }
 );
 
-// Indexes for efficient queries
+messageSchema.index({ senderId: 1, chatId: 1, clientMessageId: 1 }, {
+    unique: true, partialFilterExpression: { clientMessageId: { $type: 'string' } },
+});
+messageSchema.index({ chatId: 1, createdAt: -1, _id: -1 });
 messageSchema.index({ chatId: 1, createdAt: -1 });
 messageSchema.index({ chatId: 1, isPinned: 1, pinnedAt: -1 });
 messageSchema.index({ expiresAt: 1 });

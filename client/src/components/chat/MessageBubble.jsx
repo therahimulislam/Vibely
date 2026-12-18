@@ -1,5 +1,5 @@
 // client/src/components/chat/MessageBubble.jsx
-// Premium Aurora Dark message bubble with tails, floating action pill, reactions
+
 
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -76,7 +76,7 @@ function ReactionList({ reactions, onReact }) {
     ));
 }
 
-export default function MessageBubble({ message, isOwn, otherUser, showAvatar, onOpenUserProfile }) {
+export default function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, onOpenUserProfile }) {
     const formatDateTimeLocal = (d) => {
         const p = (v) => `${v}`.padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -152,7 +152,7 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
 
     if (message.isDeleted) {
         return (
-            <div className={`flex mb-1 ${isOwn ? 'justify-end' : 'justify-start'}`}>
+            <div className={`flex mb-3 ${isOwn ? 'justify-end' : 'justify-start'}`}>
                 <p className="text-xs italic opacity-35 px-4 py-1.5 rounded-full border border-white/8 bg-white/4">
                     This message was deleted
                 </p>
@@ -212,16 +212,16 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
 
     const StatusIcon = () => {
         if (!isOwn) return null;
-        if (message.status === 'seen') return <CheckCheck className="w-3.5 h-3.5 text-cyan-400" />;
-        if (message.status === 'delivered') return <CheckCheck className="w-3.5 h-3.5 opacity-45" />;
-        return <Check className="w-3.5 h-3.5 opacity-45" />;
+        if (message.status === 'seen') return <CheckCheck aria-label="Seen" className="w-4 h-4 text-[#a4ffda]" />;
+        if (message.status === 'delivered') return <CheckCheck aria-label="Delivered" className="w-4 h-4 opacity-75" />;
+        return <Check aria-label="Sent" className="w-4 h-4 opacity-75" />;
     };
 
     return (
         <>
-            <div className={`flex mb-1 ${isOwn ? 'justify-end' : 'justify-start'} group animate-slide-up`}>
+            <div className={`flex mb-3 ${isOwn ? 'justify-end' : 'justify-start'} group animate-slide-up`}>
                 {/* Received avatar — clickable → open profile */}
-                {!isOwn && showAvatar && (
+                {isGroup && !isOwn && showAvatar && (
                     <button
                         type="button"
                         className="w-7 h-7 rounded-full overflow-hidden mr-2 mt-auto flex-shrink-0 ring-1 ring-white/10 hover:ring-primary-400/40 transition-all"
@@ -230,10 +230,10 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                     >
                         {sender.avatar
                             ? <img src={sender.avatar} alt={sender.name} className="w-full h-full object-cover" />
-                            : <AvatarFallback name={sender.name} className="text-[9px]" />}
+                            : <AvatarFallback name={sender.name} className="text-[11px]" />}
                     </button>
                 )}
-                {!isOwn && !showAvatar && <div className="w-7 mr-2 flex-shrink-0" />}
+                {isGroup && !isOwn && !showAvatar && <div className="w-7 mr-2 flex-shrink-0" />}
 
                 {/* Long-press wrapper */}
                 <div
@@ -243,7 +243,7 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                 >
 
                     {/* ── Floating action pill — appears above bubble on hover ── */}
-                    <div className={`absolute -top-9 ${isOwn ? 'right-0' : 'left-0'} opacity-0 group-hover:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto`}>
+                    <div className={`absolute -top-9 ${isOwn ? 'right-0' : 'left-0'} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all duration-200 z-20 pointer-events-none group-hover:pointer-events-auto`}>
                         <div className="msg-action-pill">
                             <ActionBtn icon={<SmilePlus className="w-3.5 h-3.5" />} title="React" onClick={() => setShowReactions(v => !v)} />
                             <ActionBtn icon={<Reply className="w-3.5 h-3.5" />} title="Reply" onClick={() => setReplyingTo(message)} />
@@ -291,12 +291,12 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                     )}
 
                     {/* Sender name (group) */}
-                    {!isOwn && showAvatar && sender.name && (
-                        <p className="text-[11px] font-semibold opacity-55 ml-1 mb-0.5">{sender.name}</p>
+                    {isGroup && !isOwn && showAvatar && sender.name && (
+                        <p className="text-xs font-semibold muted ml-1 mb-1">{sender.name}</p>
                     )}
 
                     {/* Bubble */}
-                    <div className={`${isOwn ? 'bubble-sent' : 'bubble-received'} px-3.5 py-2.5`}>
+                    <div className={`${isOwn ? 'bubble-sent' : 'bubble-received'} ${message.type === 'text' && !isEditing ? 'text-bubble' : ''} px-3.5 py-2.5`}>
 
                         {isPinnedMessage && (
                             <div className="flex items-center gap-1.5 mb-2">
@@ -318,7 +318,7 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                         {message.replyTo && (
                             <div className="mb-2.5 rounded-[14px] overflow-hidden" style={{
                                 background: isOwn ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.08)',
-                                borderLeft: '3px solid rgba(124,109,255,0.7)',
+                                borderLeft: '3px solid rgba(8,105,84,0.7)',
                             }}>
                                 <div className="px-3 py-2">
                                     <p className="text-[11px] font-bold text-primary-300 mb-0.5">
@@ -334,7 +334,7 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                             <div className="flex items-center gap-3 mb-1.5 rounded-[16px] overflow-hidden p-3"
                                 style={{ background: isOwn ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.08)' }}>
                                 <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-                                    style={{ background: 'rgba(124,109,255,0.25)' }}>
+                                    style={{ background: 'rgba(8,105,84,0.25)' }}>
                                     <FileText className="w-5 h-5 text-primary-200" />
                                 </div>
                                 <div className="flex-1 min-w-0">
@@ -359,11 +359,11 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                                         ? 'border-white/8 cursor-default opacity-75'
                                         : 'border-primary-400/25 hover:border-primary-300/40 hover:bg-primary-500/10'
                                 }`}
-                                style={{ background: isOwn || hasViewedViewOnce ? 'rgba(255,255,255,0.04)' : 'rgba(124,109,255,0.08)' }}
+                                style={{ background: isOwn || hasViewedViewOnce ? 'rgba(255,255,255,0.04)' : 'rgba(8,105,84,0.08)' }}
                             >
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 rounded-[14px] flex items-center justify-center text-white"
-                                        style={{ background: 'var(--gradient-primary)', boxShadow: '0 6px 16px rgba(124,109,255,0.30)' }}>
+                                        style={{ background: 'var(--gradient-primary)', boxShadow: '0 6px 16px rgba(8,105,84,0.30)' }}>
                                         <EyeOff className="w-5 h-5" />
                                     </div>
                                     <div className="min-w-0">
@@ -417,7 +417,7 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                                         return (
                                             <button key={option.optionId} onClick={() => votePoll(message._id, option.optionId)}
                                                 className={`w-full text-left relative overflow-hidden rounded-[14px] border px-3 py-2.5 transition-all ${selected ? 'border-primary-400/55' : 'border-white/10 hover:bg-white/5'}`}
-                                                style={selected ? { background: 'rgba(124,109,255,0.12)' } : undefined}
+                                                style={selected ? { background: 'rgba(8,105,84,0.12)' } : undefined}
                                             >
                                                 <div className="absolute inset-y-0 left-0 rounded-[14px] opacity-50 transition-all duration-500"
                                                     style={{ width: `${pct}%`, background: selected ? 'var(--gradient-primary)' : 'rgba(255,255,255,0.06)' }} />
@@ -450,16 +450,16 @@ export default function MessageBubble({ message, isOwn, otherUser, showAvatar, o
                             </div>
                         ) : (
                             message.text && (
-                                <p className="text-sm leading-relaxed break-words whitespace-pre-wrap mt-0.5">{message.text}</p>
+                                <p className="text-[15px] leading-[1.48] whitespace-pre-wrap">{message.text}</p>
                             )
                         )}
 
                         {/* Timestamp row */}
-                        <div className={`flex items-center gap-1 mt-1.5 ${isOwn ? 'justify-end' : ''}`}>
+                        <div className="bubble-time flex items-center gap-1 mt-1 justify-end">
                             {isStarred && <Star className="w-3 h-3 text-amber-300 fill-current" />}
                             {isPinnedMessage && <Pin className="w-3 h-3 text-primary-200/70" />}
                             {message.isEdited && <span className="text-[10px] italic opacity-35">edited</span>}
-                            <span className={`text-[10px] ${isOwn ? 'opacity-55' : 'opacity-38'} tabular-nums`}>
+                            <span className={`text-[11px] ${isOwn ? 'opacity-80' : 'muted'} tabular-nums`}>
                                 {formatTime(message.createdAt)}
                             </span>
                             <StatusIcon />

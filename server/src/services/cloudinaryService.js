@@ -4,56 +4,27 @@
 const { cloudinary } = require('../config/cloudinary');
 
 const uploadFile = async (filePath, folder = 'vibely/messages', resourceType = 'auto') => {
-    try {
-        // Determine resource type
-        // Just upload as 'auto' and let Cloudinary decide, or inspect file extension?
-        // Better to let Cloudinary auto-detect for image/video, but force 'raw' for others if needed.
-        // For simplicity, we can try 'auto' which handles image/video well. 
-        // For documents (pdf, doc, etc), we might need 'raw'.
-
-        const result = await cloudinary.uploader.upload(filePath, {
-            folder,
-            resource_type: resourceType, // Detects image/video/raw OR uses explicit type
-            // Transformations mainly apply to images/videos
-            transformation: [
-                { quality: 'auto', fetch_format: 'auto' }, // Compression
-            ],
-            // Use original filename for raw files
-            use_filename: true,
-            unique_filename: true,
-        });
-
-        return {
-            url: result.secure_url,
-            publicId: result.public_id,
-            resourceType: result.resource_type,
-            format: result.format,
-            bytes: result.bytes,
-            originalName: result.original_filename
-        };
-    } catch (error) {
-        // If 'auto' fails for some raw files, try explicitly 'raw'
-        try {
-            const result = await cloudinary.uploader.upload(filePath, {
-                folder,
-                resource_type: 'raw',
-                use_filename: true,
-                unique_filename: true,
-            });
-            return {
-                url: result.secure_url,
-                publicId: result.public_id,
-                resourceType: 'raw',
-                format: result.format || result.original_filename.split('.').pop(),
-                bytes: result.bytes,
-                originalName: result.original_filename
-            };
-        } catch (retryError) {
-            console.error('Cloudinary upload error:', retryError.message);
-            throw new Error('Failed to upload file');
-        }
-    }
+    const result = await cloudinary.uploader.upload(filePath, {
+        folder, resource_type: resourceType, type: 'authenticated',
+        use_filename: false, unique_filename: true,
+    });
+    return {
+        url: result.secure_url, publicId: result.public_id, resourceType: result.resource_type,
+        format: result.format || '', bytes: result.bytes,
+    };
 };
+
+// Only return a provider grant after the caller has established viewer access.
+// Older uploads retain their legacy URLs until a separate storage migration.
+function mediaGrant(item, seconds = 3600) {
+    if (!item.protectedMedia) return item.fileUrl || item.mediaUrl || '';
+    const expiry = Math.floor(Date.now() / 1000) + seconds;
+    return cloudinary.utils.private_download_url(item.publicId, item.mediaFormat || undefined, {
+        type: 'authenticated', resource_type: item.mediaResourceType,
+        expires_at: item.expiresAt ? Math.min(expiry, Math.floor(new Date(item.expiresAt).getTime() / 1000)) : expiry,
+        attachment: false, secure: true,
+    });
+}
 
 const uploadAvatar = async (filePath) => {
     try {
@@ -76,12 +47,12 @@ const uploadAvatar = async (filePath) => {
     }
 };
 
-const deleteImage = async (publicId, resourceType = 'image') => {
+const deleteImage = async (publicId, resourceType = 'image', protectedMedia = false) => {
     try {
-        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+        await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, type: protectedMedia ? 'authenticated' : 'upload' });
     } catch (error) {
         console.error('Cloudinary delete error:', error.message);
     }
 };
 
-module.exports = { uploadFile, uploadAvatar, deleteImage };
+module.exports = { uploadFile, uploadAvatar, deleteImage, mediaGrant };

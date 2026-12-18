@@ -14,7 +14,7 @@ const sanitizeColor = (value = '') => {
 
 const ensureMessageAccess = async (messageId, userId) => {
     const message = await Message.findById(messageId);
-    if (!message || message.isDeleted || message.deletedFor?.some((entry) => entry.toString() === userId.toString())) {
+    if (!message || message.isDeleted || (message.expiresAt && message.expiresAt <= new Date()) || message.deletedFor?.some((entry) => entry.toString() === userId.toString())) {
         throw Object.assign(new Error('Message not found'), { statusCode: 404 });
     }
 
@@ -50,7 +50,7 @@ const normalizeCollection = (collection, userId) => {
     return {
         ...plain,
         items: (plain.items || [])
-            .filter((item) => item.messageId)
+            .filter(item => require('../utils/messageVisibility').canViewReference(item.messageId, userId))
             .map((item) => ({
                 ...item,
                 messageId: sanitizeMessageForViewer(item.messageId, userId),

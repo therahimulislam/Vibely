@@ -19,7 +19,7 @@ const {
 } = require('../utils/chatRules');
 const { randomUUID } = require('crypto');
 
-const USER_PUBLIC_FIELDS = 'name username avatar isOnline lastSeen';
+const USER_PUBLIC_FIELDS = 'name username avatar';
 const MESSAGE_SENDER_FIELDS = 'name username avatar';
 const LINK_PATTERN = /(https?:\/\/[^\s]+|www\.[^\s]+)/i;
 const sameId = (left, right) => String(left || '') === String(right || '');
@@ -43,7 +43,6 @@ const populateChatQuery = (query) => chatPopulateQuery.reduce(
 const sanitizeChatForViewer = (chat, userId) => {
     const plain = typeof chat?.toObject === 'function' ? chat.toObject({ depopulate: false }) : chat;
     if (!plain) return plain;
-    const ownerId = getGroupOwnerId(plain);
     const adminIds = getGroupAdminIds(plain);
     const viewerIsAdmin = !!plain.isGroup && isGroupAdmin(plain, userId);
     const now = Date.now();
@@ -55,6 +54,7 @@ const sanitizeChatForViewer = (chat, userId) => {
 
     return {
         ...plain,
+        unreadCount: { [userId]: plain.unreadCount?.get?.(String(userId)) ?? plain.unreadCount?.[userId] ?? 0 },
         groupOwner: plain.groupOwner || plain.groupAdmin || null,
         groupAdmin: plain.groupOwner || plain.groupAdmin || null,
         groupAdmins: adminIds.map((adminId) => (
@@ -196,11 +196,11 @@ exports.getChatAssets = async (req, res) => {
                 .sort({ createdAt: -1 })
                 .limit(limit)
                 .populate('senderId', MESSAGE_SENDER_FIELDS)
-                .select('chatId senderId text type fileUrl fileName fileSize createdAt'),
+                .select('chatId senderId text type fileUrl fileName fileSize createdAt expiresAt publicId protectedMedia mediaFormat mediaResourceType'),
         ]);
 
         const items = messages.map((message) => {
-            const plain = message.toObject();
+            const plain = sanitizeMessageForViewer(message, req.userId);
             const matchedLink = plain.text?.match(LINK_PATTERN)?.[0] || '';
             return {
                 ...plain,
@@ -237,6 +237,9 @@ exports.createChat = async (req, res) => {
             return res.status(400).json({ error: 'Cannot chat with yourself' });
         }
 
+        if (await require('../services/privacy').isBlocked(req.userId, participantId)) {
+            return res.status(403).json({ error: 'Direct messaging is unavailable' });
+        }
         // Check if participant exists
         const participant = await User.findById(participantId).select('contacts');
         if (!participant) {
@@ -245,7 +248,7 @@ exports.createChat = async (req, res) => {
 
         // Check if chat already exists between these users
         let chat = await Chat.findOne({
-            participants: { $all: [req.userId, participantId], $size: 2 },
+            isGroup: false, participants: { $all: [req.userId, participantId], $size: 2 },
         })
             .populate('participants', USER_PUBLIC_FIELDS)
             .populate('requestedBy', 'name username avatar')
@@ -525,6 +528,11 @@ exports.removeFromGroup = async (req, res) => {
 
         syncGroupRoleState(chat);
         await chat.save();
+        const io = req.app.get('io');
+        if (io) {
+            require('../sockets/callHandler').removeMember(io, String(chat._id), String(userId));
+            io.to(`user:${userId}`).emit('chatsChanged');
+        }
 
         res.json({ chat: await populateAndSanitizeChatById(chat._id, req.userId) });
     } catch (error) {
@@ -853,9 +861,17 @@ exports.respondToChatRequest = async (req, res) => {
             return res.status(403).json({ error: 'Cannot respond to your own request' });
         }
 
+        await require('../services/privacy').assertDirectAccess(chat);
         chat.requestStatus = action === 'accept' ? 'accepted' : 'rejected';
         await chat.save();
 
+        const io = req.app.get('io');
+        if (io) {
+            for (const id of chat.participants) {
+                io.to(`user:${id}`).emit('chatsChanged', {});
+                await require('../sockets').publishPresence(io, String(id), true);
+            }
+        }
         const populatedChat = await Chat.findById(chat._id)
             .populate('participants', USER_PUBLIC_FIELDS)
             .populate('requestedBy', 'name username avatar')

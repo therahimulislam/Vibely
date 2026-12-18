@@ -10,7 +10,6 @@ const { randomUUID } = require('crypto');
 const {
     sanitizeMessageForViewer,
     sanitizeMessagesForViewer,
-    hasViewedViewOnce,
     sameId,
 } = require('../utils/messageVisibility');
 const {
@@ -25,7 +24,7 @@ const {
 } = require('../utils/messageReadState');
 
 const MESSAGE_SENDER_FIELDS = 'name avatar username';
-const REPLY_PREVIEW_FIELDS = 'text type fileUrl fileName createdAt isDeleted poll forwardedFrom viewOnce';
+const REPLY_PREVIEW_FIELDS = 'text type fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted poll forwardedFrom viewOnce expiresAt deletedFor';
 const URL_PATTERN = /(https?:\/\/|www\.)/i;
 const cleanupTempFile = (filePath) => {
     if (filePath) {
@@ -98,21 +97,8 @@ const populateScheduledMessage = (scheduledMessageId) => ScheduledMessage.findBy
         },
     });
 
-const updateChatAfterMessage = async (chat, senderId, messageId) => {
-    chat.lastMessage = messageId;
-    chat.updatedAt = new Date();
-    chat.deletedBy = [];
-    chat.archivedBy = [];
-
-    chat.participants.forEach((participantId) => {
-        if (participantId.toString() !== senderId.toString()) {
-            const count = chat.unreadCount.get(participantId.toString()) || 0;
-            chat.unreadCount.set(participantId.toString(), count + 1);
-        }
-    });
-
-    await chat.save();
-};
+const { assertDirectAccess } = require('../services/privacy');
+const { updateChatAfterMessage, sendText, commit, fingerprint } = require('../services/messageDelivery');
 
 const emitToChatParticipants = (reqOrIo, chat, eventName, payload, senderId) => {
     const io = typeof reqOrIo?.to === 'function' ? reqOrIo : reqOrIo?.app?.get('io');
@@ -138,7 +124,7 @@ const ensureDirectChatCanSend = (chat, actorId) => {
 const getReplyMessage = async (chatId, replyTo) => {
     if (!replyTo) return null;
 
-    const replyMessage = await Message.findOne({ _id: replyTo, chatId });
+    const replyMessage = await Message.findOne({ _id: replyTo, chatId, isDeleted: false, ...getExpiryVisibilityCondition() });
     if (!replyMessage) {
         throw Object.assign(new Error('Reply target not found in this chat'), { statusCode: 400 });
     }
@@ -186,8 +172,8 @@ const populateMessageInfo = (messageId) => Message.findById(messageId)
 exports.getMessages = async (req, res) => {
     try {
         const { chatId } = req.params;
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit) || 30;
+        const page = Math.max(1, parseInt(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit) || 30));
         const skip = (page - 1) * limit;
 
         // Verify user is participant of this chat
@@ -197,7 +183,7 @@ exports.getMessages = async (req, res) => {
             chatId,
             ...getVisibleMessageConditions(req.userId), // Exclude deleted-for-me and expired messages
         })
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
             .skip(skip)
             .limit(limit)
             .populate('senderId', MESSAGE_SENDER_FIELDS)
@@ -315,7 +301,7 @@ exports.searchMessages = async (req, res) => {
         }
 
         const results = await Message.find(conditions)
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
             .limit(normalizedLimit)
             .populate('senderId', MESSAGE_SENDER_FIELDS)
             .populate('reactions.userId', 'name')
@@ -338,6 +324,12 @@ exports.searchMessages = async (req, res) => {
 exports.sendMessage = async (req, res) => {
     try {
         const { chatId, text, replyTo } = req.body;
+        if (!req.file) {
+            const message = await sendText(req.app.get('io'), req.userId, {
+                ...req.body, clientMessageId: req.body.clientMessageId || randomUUID(),
+            });
+            return res.status(201).json({ message });
+        }
         const normalizedText = typeof text === 'string' ? text.trim() : '';
         const chat = await ensureChatParticipant(chatId, req.userId);
         const incomingMessageType = getIncomingMessageType(req.body, req.file);
@@ -366,7 +358,7 @@ exports.sendMessage = async (req, res) => {
             const result = await uploadFile(req.file.path, 'vibely/messages', resourceType);
 
             fileData = {
-                fileUrl: result.url,
+                fileUrl: result.url, protectedMedia: true, mediaFormat: result.format,
                 fileName: req.file.originalname,
                 fileSize: result.bytes || req.file.size,
                 publicId: result.publicId,
@@ -391,26 +383,17 @@ exports.sendMessage = async (req, res) => {
             return res.status(400).json({ error: 'View-once is only available for photos and videos' });
         }
 
-        const message = await Message.create({
-            chatId,
-            senderId: req.userId,
+        const payload = {
             text: normalizedText,
             replyTo: replyMessage?._id || null,
             ...fileData,
             viewOnce: viewOnce.config,
-            expiresAt: getMessageExpiryForChat(chat),
-            status: 'sent',
+        };
+        const message = await commit({
+            io: req.app.get('io'), chat, senderId: req.userId, payload,
+            clientMessageId: randomUUID(), fingerprint: fingerprint(payload),
         });
-
-        await updateChatAfterMessage(chat, req.userId, message._id);
-
-        const populatedMessage = await populateMessage(message._id);
-        emitToChatParticipants(req, chat, 'receiveMessage', (viewerId) => ({
-            message: sanitizeMessageForViewer(populatedMessage, viewerId),
-            chatId,
-        }), req.userId);
-
-        res.status(201).json({ message: sanitizeMessageForViewer(populatedMessage, req.userId) });
+        res.status(201).json({ message });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message || 'Server error' });
     } finally {
@@ -462,7 +445,7 @@ exports.scheduleMessage = async (req, res) => {
             const result = await uploadFile(req.file.path, 'vibely/messages', resourceType);
 
             fileData = {
-                fileUrl: result.url,
+                fileUrl: result.url, protectedMedia: true, mediaFormat: result.format,
                 fileName: req.file.originalname,
                 fileSize: result.bytes || req.file.size,
                 publicId: result.publicId,
@@ -498,7 +481,7 @@ exports.scheduleMessage = async (req, res) => {
         });
 
         const populatedScheduledMessage = await populateScheduledMessage(scheduledMessage._id);
-        res.status(201).json({ scheduledMessage: populatedScheduledMessage });
+        res.status(201).json({ scheduledMessage: sanitizeMessageForViewer(populatedScheduledMessage, req.userId) });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message || 'Server error' });
     } finally {
@@ -536,9 +519,9 @@ exports.getScheduledMessages = async (req, res) => {
 // DELETE /api/messages/scheduled/:id - Delete a scheduled message
 exports.deleteScheduledMessage = async (req, res) => {
     try {
-        const scheduledMessage = await ScheduledMessage.findOne({
+        const scheduledMessage = await ScheduledMessage.findOneAndDelete({
             _id: req.params.id,
-            senderId: req.userId,
+            senderId: req.userId, leaseUntil: null,
         });
 
         if (!scheduledMessage) {
@@ -548,11 +531,11 @@ exports.deleteScheduledMessage = async (req, res) => {
         if (scheduledMessage.publicId) {
             await deleteImage(
                 scheduledMessage.publicId,
-                scheduledMessage.mediaResourceType || getMediaResourceType(scheduledMessage.type)
+                scheduledMessage.mediaResourceType || getMediaResourceType(scheduledMessage.type), scheduledMessage.protectedMedia
             );
         }
 
-        await ScheduledMessage.findByIdAndDelete(scheduledMessage._id);
+
         res.json({ success: true, scheduledMessageId: scheduledMessage._id, chatId: scheduledMessage.chatId });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
@@ -564,7 +547,7 @@ exports.updateScheduledMessage = async (req, res) => {
     try {
         const scheduledMessage = await ScheduledMessage.findOne({
             _id: req.params.id,
-            senderId: req.userId,
+            senderId: req.userId, leaseUntil: null,
         });
 
         if (!scheduledMessage) {
@@ -597,9 +580,10 @@ exports.updateScheduledMessage = async (req, res) => {
             return res.status(400).json({ error: 'Message must have text or media' });
         }
 
+        scheduledMessage.$where = { leaseUntil: null };
         await scheduledMessage.save();
         const populatedScheduledMessage = await populateScheduledMessage(scheduledMessage._id);
-        res.json({ scheduledMessage: populatedScheduledMessage });
+        res.json({ scheduledMessage: sanitizeMessageForViewer(populatedScheduledMessage, req.userId) });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
     }
@@ -648,15 +632,29 @@ exports.markAsSeen = async (req, res) => {
             return res.status(403).json({ error: 'Access denied' });
         }
 
-        await markMessagesAsSeenForReader({ chatId, readerId: req.userId });
-
-        // Reset unread count
-        chat.unreadCount.set(req.userId.toString(), 0);
-        await chat.save();
+        await assertDirectAccess(chat);
+        const { through } = req.body;
+        if (!through || typeof through !== 'string') return res.sendStatus(400);
+        const last = await Message.findOne({ _id: through, chatId }).select('createdAt');
+        if (!last) return res.sendStatus(404);
+        const changed = await markMessagesAsSeenForReader({ chatId, readerId: req.userId, last });
+        const io = req.app.get('io');
+        const bySender = new Map();
+        for (const row of changed) {
+            const sender = String(row.senderId);
+            if (!bySender.has(sender)) bySender.set(sender, []);
+            bySender.get(sender).push(row._id);
+        }
+        for (const [sender, ids] of bySender) {
+            io?.to(`user:${sender}`).emit('messagesSeen', { chatId, ids, seenBy: req.userId });
+        }
+        const reset = await Chat.updateOne({ _id: chatId, lastMessage: through },
+            { $set: { [`unreadCount.${req.userId}`]: 0 } }, { timestamps: false });
+        if (reset.matchedCount) io?.to(`user:${req.userId}`).emit('readSync', { chatId, through });
 
         res.json({ success: true });
     } catch (error) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(error.statusCode || 500).json({ error: 'Server error' });
     }
 };
 
@@ -667,12 +665,14 @@ exports.editMessage = async (req, res) => {
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }
+        if (message.isDeleted || message.deletedFor.includes(req.userId)) return res.sendStatus(404);
         ensureMessageNotExpired(message);
 
         if (message.senderId.toString() !== req.userId.toString()) {
             return res.status(403).json({ error: 'Can only edit your own messages' });
         }
 
+        await assertDirectAccess(await ensureChatParticipant(message.chatId, req.userId));
         if (!canEditMessage(message)) {
             return res.status(400).json({ error: 'Can only edit messages within 15 minutes' });
         }
@@ -701,6 +701,7 @@ exports.getMessageInfo = async (req, res) => {
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }
+        if (message.isDeleted || message.deletedFor.includes(req.userId)) return res.sendStatus(404);
         ensureMessageNotExpired(message);
 
         const chat = await Chat.findOne({
@@ -766,6 +767,7 @@ exports.deleteMessage = async (req, res) => {
         }
         ensureMessageNotExpired(message);
 
+        await ensureChatParticipant(message.chatId, req.userId);
         if (type === 'everyone') {
             if (message.senderId.toString() !== req.userId.toString()) {
                 return res.status(403).json({ error: 'Can only delete your own messages for everyone' });
@@ -812,17 +814,18 @@ exports.openViewOnceMessage = async (req, res) => {
         const chat = await ensureChatParticipant(message.chatId, req.userId);
         const isSender = sameId(message.senderId, req.userId);
 
-        if (!isSender && hasViewedViewOnce(message, req.userId)) {
-            return res.status(410).json({ error: 'This media has already been viewed' });
-        }
-
+        await assertDirectAccess(chat);
+        const mediaUrl = require('../services/cloudinaryService').mediaGrant(message, message.viewOnce.durationSeconds + 15);
         if (!isSender) {
-            message.viewOnce.views.push({
-                userId: req.userId,
-                viewedAt: new Date(),
-            });
-            await message.save();
+            const claim = await Message.updateOne({
+                _id: message._id,
+                ...require('../services/messageDelivery').visible(req.userId),
+                'viewOnce.enabled': true,
+                'viewOnce.views.userId': { $ne: req.userId },
+            }, { $push: { 'viewOnce.views': { userId: req.userId, viewedAt: new Date() } } });
+            if (!claim.modifiedCount) return res.status(410).json({ error: 'This media is no longer available' });
         }
+        res.set('Cache-Control', 'private, no-store');
 
         const populatedMessage = await populateMessage(message._id);
         emitToChatParticipants(req, chat, 'messageUpdated', (viewerId) => ({
@@ -830,7 +833,7 @@ exports.openViewOnceMessage = async (req, res) => {
         }), null);
 
         res.json({
-            mediaUrl: message.fileUrl,
+            mediaUrl,
             type: message.type,
             durationSeconds: message.viewOnce?.durationSeconds || 10,
             message: sanitizeMessageForViewer(populatedMessage, req.userId),
@@ -849,6 +852,7 @@ exports.addReaction = async (req, res) => {
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }
+        if (message.isDeleted || message.deletedFor.includes(req.userId)) return res.sendStatus(404);
         ensureMessageNotExpired(message);
 
         const chat = await Chat.findOne({
@@ -860,6 +864,7 @@ exports.addReaction = async (req, res) => {
             return res.status(403).json({ error: 'Access denied' });
         }
 
+        await assertDirectAccess(chat);
         const existingReaction = message.reactions.find(
             (r) => r.userId.toString() === req.userId.toString()
         );
@@ -883,7 +888,7 @@ exports.addReaction = async (req, res) => {
 
         res.json({ message: sanitizeMessageForViewer(populated, req.userId) });
     } catch (error) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(error.statusCode || 500).json({ error: 'Server error' });
     }
 };
 
@@ -928,6 +933,7 @@ exports.togglePinMessage = async (req, res) => {
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }
+        if (message.isDeleted || message.deletedFor.includes(req.userId)) return res.sendStatus(404);
         ensureMessageNotExpired(message);
         if (message.isDeleted || message.deletedFor?.some((entry) => entry.toString() === req.userId.toString())) {
             return res.status(400).json({ error: 'Deleted messages cannot be pinned' });
@@ -966,7 +972,7 @@ exports.forwardMessage = async (req, res) => {
         const { chatId } = req.body;
         const originalMessage = await Message.findById(req.params.id).populate('senderId', MESSAGE_SENDER_FIELDS);
 
-        if (!originalMessage || originalMessage.isDeleted) {
+        if (!originalMessage || originalMessage.isDeleted || originalMessage.deletedFor.includes(req.userId)) {
             return res.status(404).json({ error: 'Message not found' });
         }
         ensureMessageNotExpired(originalMessage);
@@ -1001,6 +1007,8 @@ exports.forwardMessage = async (req, res) => {
             text: originalMessage.text,
             type: originalMessage.type,
             fileUrl: originalMessage.fileUrl,
+            protectedMedia: originalMessage.protectedMedia,
+            mediaFormat: originalMessage.mediaFormat,
             fileName: originalMessage.fileName,
             fileSize: originalMessage.fileSize,
             publicId: originalMessage.publicId,
@@ -1107,6 +1115,7 @@ exports.votePoll = async (req, res) => {
         if (!message || message.type !== 'poll') {
             return res.status(404).json({ error: 'Poll not found' });
         }
+        if (message.isDeleted || message.deletedFor.includes(req.userId)) return res.sendStatus(404);
         ensureMessageNotExpired(message);
 
         const chat = await Chat.findOne({

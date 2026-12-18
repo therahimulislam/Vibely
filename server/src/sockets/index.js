@@ -1,100 +1,103 @@
-// Socket.io initialization and event handling
-
 const { verifyAccessToken } = require('../services/tokenService');
 const User = require('../models/User');
-const { getRedis } = require('../config/redis');
+const { audience } = require('../services/privacy');
 const chatHandler = require('./chatHandler');
 const callHandler = require('./callHandler');
 
-// Map of userId -> Set<socketId> for multi-tab/device presence tracking
 const onlineUsers = new Map();
+const getOnlineUsers = () => onlineUsers;
 
-const initializeSocket = (io) => {
+async function publishPresence(io, id, refresh = false) {
+    const peers = await audience(id);
+    const online = onlineUsers.has(id);
+    if (online) {
+        io.to(`user:${id}`).emit('onlineUsers', { userIds: peers.filter(p => onlineUsers.has(p)) });
+    }
+    if (!refresh) {
+        for (const peer of peers) {
+            io.to(`user:${peer}`).emit(online ? 'userOnline' : 'userOffline', { userId: id });
+        }
+    }
+}
+
+function sessionError(code) {
+    return Object.assign(new Error('Sign in again'), { data: { code } });
+}
+
+const initializeSocket = io => {
     io.use(async (socket, next) => {
         try {
-            const token = socket.handshake.auth.token;
-            if (!token) {
-                return next(new Error('Authentication required'));
-            }
-
-            const decoded = verifyAccessToken(token);
-            const user = await User.findById(decoded.userId).select('+sessions');
-            if (!user) {
-                return next(new Error('User not found'));
-            }
-
-            if (decoded.sessionId) {
-                const activeSession = user.sessions?.find((session) => session._id.toString() === decoded.sessionId.toString());
-                if (!activeSession) {
-                    return next(new Error('Session revoked'));
-                }
-            }
-
-            socket.userId = user._id.toString();
+            const claims = verifyAccessToken(socket.handshake.auth.token);
+            const user = claims.sessionId && await User.findOne({
+                _id: claims.userId, 'sessions._id': claims.sessionId,
+            }).select('name username avatar');
+            if (!user) return next(sessionError('SESSION_REVOKED'));
+            socket.userId = String(user._id);
             socket.user = user;
+            socket.data.sessionId = claims.sessionId;
+            socket.data.exp = claims.exp;
             next();
         } catch (error) {
-            next(new Error('Invalid token'));
+            if (error.name === 'TokenExpiredError') return next(sessionError('TOKEN_EXPIRED'));
+            next(sessionError(error.name === 'JsonWebTokenError' ? 'INVALID_TOKEN' : 'SERVICE_UNAVAILABLE'));
         }
     });
 
-    io.on('connection', async (socket) => {
-        const userId = socket.userId;
-        console.log(`User connected: ${userId}`);
-        socket.join(`user:${userId}`);
-
-        const userSockets = onlineUsers.get(userId) || new Set();
-        const wasOffline = userSockets.size === 0;
-        userSockets.add(socket.id);
-        onlineUsers.set(userId, userSockets);
-
-        await User.findByIdAndUpdate(userId, { isOnline: true, lastSeen: new Date() });
-
-        const redis = getRedis();
-        if (redis) {
-            await redis.sadd('online_users', userId);
-        }
-
-        socket.emit('onlineUsers', { userIds: [...onlineUsers.keys()] });
-
-        if (wasOffline) {
-            socket.broadcast.emit('userOnline', { userId });
-        }
-
-        chatHandler(io, socket, onlineUsers);
-        callHandler(io, socket, onlineUsers);
-
-        socket.on('disconnect', async () => {
-            console.log(`User disconnected: ${userId}`);
-
-            const activeSockets = onlineUsers.get(userId);
-            if (activeSockets) {
-                activeSockets.delete(socket.id);
-                if (activeSockets.size === 0) {
-                    onlineUsers.delete(userId);
-                } else {
-                    onlineUsers.set(userId, activeSockets);
-                }
+    io.on('connection', socket => {
+        const { userId, data } = socket;
+        socket.join([`user:${userId}`, `session:${userId}:${data.sessionId}`]);
+        let expiry;
+        const scheduleExpiry = () => {
+            clearTimeout(expiry);
+            expiry = setTimeout(() => {
+                socket.emit('tokenExpired');
+                socket.disconnect(true);
+            }, Math.max(0, data.exp * 1000 - Date.now()));
+        };
+        scheduleExpiry();
+        let windowEnd = 0;
+        let remaining = 0;
+        socket.use(([event, payload], next) => {
+            const now = Date.now();
+            if (now >= data.exp * 1000) {
+                socket.emit('tokenExpired');
+                return socket.disconnect(true);
             }
+            if (now >= windowEnd) {
+                windowEnd = now + 10_000;
+                remaining = 240;
+            }
+            if (--remaining < 0 || !payload || typeof payload !== 'object' || Array.isArray(payload)) {
+                return socket.disconnect(true);
+            }
+            next();
+        });
+        socket.on('renewSession', ({ token }) => {
+            try {
+                const next = verifyAccessToken(token);
+                if (next.userId !== userId || next.sessionId !== data.sessionId) return;
+                data.exp = next.exp;
+                scheduleExpiry();
+            } catch { /* The existing token still expires on schedule. */ }
+        });
 
-            const isStillOnline = onlineUsers.has(userId);
-
-            if (!isStillOnline) {
-                await User.findByIdAndUpdate(userId, {
-                    isOnline: false,
-                    lastSeen: new Date(),
+        const sockets = onlineUsers.get(userId) || new Set();
+        sockets.add(socket.id);
+        onlineUsers.set(userId, sockets);
+        socket.on('disconnect', () => {
+            clearTimeout(expiry);
+            sockets.delete(socket.id);
+            if (!sockets.size) {
+                onlineUsers.delete(userId);
+                if (!io.closing) publishPresence(io, userId).catch(() => {
+                    if (!io.closing) console.error('Presence refresh failed');
                 });
-
-                if (redis) {
-                    await redis.srem('online_users', userId);
-                }
-
-                socket.broadcast.emit('userOffline', { userId, lastSeen: new Date() });
             }
         });
+        chatHandler(io, socket, onlineUsers);
+        callHandler(io, socket, onlineUsers);
+        publishPresence(io, userId, sockets.size > 1).catch(() => console.error('Presence unavailable'));
     });
 };
 
-const getOnlineUsers = () => onlineUsers;
-
-module.exports = { initializeSocket, getOnlineUsers };
+module.exports = { initializeSocket, getOnlineUsers, publishPresence };

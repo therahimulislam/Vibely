@@ -7,21 +7,7 @@ import ChatItem from './ChatItem';
 import { MessageCircle } from 'lucide-react';
 import { getDisplayName } from '../../utils/userDisplay';
 
-function ChatSection({ title, count, children }) {
-    if (!children) return null;
-
-    return (
-        <section className="space-y-2">
-            <div className="px-2 flex items-center justify-between">
-                <p className="text-[11px] uppercase tracking-[0.24em] opacity-35 font-semibold">{title}</p>
-                <span className="badge-pill">{count}</span>
-            </div>
-            <div className="space-y-1">{children}</div>
-        </section>
-    );
-}
-
-export default function ChatList({ filterMode = 'all', showSavedMessages = true }) {
+export default function ChatList({ filterMode = 'all', showSavedMessages = true, onSelect }) {
     const { chats, activeChat, setActiveChat, searchQuery, isLoadingChats, onlineUsers, typingUsers } = useChatStore();
     const { user } = useAuthStore();
     const chatFolders = Array.isArray(user?.preferences?.chatFolders) ? user.preferences.chatFolders : [];
@@ -105,7 +91,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true 
     const pinnedChats = sortedChats.filter((chat) => chat.pinnedBy?.includes(user._id));
     const recentChats = sortedChats.filter((chat) => !chat.pinnedBy?.includes(user._id));
 
-    if (isLoadingChats) {
+    if (isLoadingChats && !safeChats.length) {
         return (
             <div className="flex items-center justify-center py-12">
                 <div className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
@@ -117,7 +103,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true 
         return (
             <div className="flex flex-col items-center justify-center py-16 px-4">
                 <MessageCircle className="w-12 h-12 opacity-20 mb-3" />
-                <p className="text-sm opacity-40 text-center">
+                <p className="text-sm muted text-center">
                     {searchQuery
                         ? 'No conversations found'
                         : activeFolder
@@ -126,8 +112,8 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true 
                                 ? 'No archived chats yet'
                                 : 'No conversations yet'}
                 </p>
-                <p className="text-xs opacity-30 text-center mt-1">
-                    {activeFolder ? 'Assign chats to this folder from the folder manager.' : 'Start a new chat using the + button above'}
+                <p className="text-xs muted text-center mt-1">
+                    {activeFolder ? 'Assign chats to this folder from the folder manager.' : 'Use New chat to find a friend.'}
                 </p>
             </div>
         );
@@ -185,24 +171,15 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true 
                 folderColor={chatFolder?.color || ''}
                 draftText={draftText}
                 currentUserId={user?._id}
-                onClick={() => setActiveChat(chat)}
+                onClick={() => { onSelect?.(); if (activeChat?._id !== chat._id) setActiveChat(chat); }}
             />
         );
     };
 
     return (
-        <div className="px-2 py-2 space-y-4">
-            {pinnedChats.length > 0 && (
-                <ChatSection title="Pinned" count={pinnedChats.length}>
-                    {pinnedChats.map(renderChat)}
-                </ChatSection>
-            )}
-
-            {recentChats.length > 0 && (
-                <ChatSection title={pinnedChats.length > 0 ? 'Recent' : 'Chats'} count={recentChats.length}>
-                    {recentChats.map(renderChat)}
-                </ChatSection>
-            )}
+        <div className="chat-list">
+            {pinnedChats.map(renderChat)}
+            {recentChats.map(renderChat)}
         </div>
     );
 }

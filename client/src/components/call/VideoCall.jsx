@@ -124,7 +124,7 @@ function DraggablePiP({
                 borderRadius: 20,
                 border: '2px solid rgba(255,255,255,0.18)',
                 boxShadow: isDragging
-                    ? '0 22px 52px rgba(0,0,0,0.75), 0 0 0 3px rgba(124,109,255,0.4)'
+                    ? '0 22px 52px rgba(0,0,0,0.75), 0 0 0 3px rgba(28,181,139,0.4)'
                     : '0 10px 36px rgba(0,0,0,0.65)',
                 transition: isAnimating
                     ? 'left 0.35s cubic-bezier(0.34,1.56,0.64,1), top 0.35s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.2s ease'
@@ -145,7 +145,7 @@ function DraggablePiP({
                     : <video ref={localVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
             ) : (
                 <div className="w-full h-full flex items-center justify-center"
-                    style={{ background: 'radial-gradient(circle at 50% 40%, rgba(124,109,255,0.18), transparent 70%)' }}>
+                    style={{ background: 'radial-gradient(circle at 50% 40%, rgba(28,181,139,0.18), transparent 70%)' }}>
                     {isSwapped
                         ? <AvatarFallback name={remoteParticipant?.name} className="text-xl" />
                         : (isVideoOff
@@ -256,14 +256,14 @@ function MainTile({ participant, localVideoRef, isSwapped, isVideoCall, isVideoO
             )}
             {!showRemote && !showLocal && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center"
-                    style={{ background: 'radial-gradient(circle at 50% 38%, rgba(124,109,255,0.22) 0%, transparent 65%)' }}>
+                    style={{ background: 'radial-gradient(circle at 50% 38%, rgba(28,181,139,0.22) 0%, transparent 65%)' }}>
                     <div className="relative">
                         <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(124,109,255,0.12)', transform: 'scale(1.9)', animationDuration: '2.2s' }} />
+                            style={{ background: 'rgba(28,181,139,0.12)', transform: 'scale(1.9)', animationDuration: '2.2s' }} />
                         <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(124,109,255,0.07)', transform: 'scale(2.6)', animationDuration: '2.2s', animationDelay: '0.65s' }} />
+                            style={{ background: 'rgba(28,181,139,0.07)', transform: 'scale(2.6)', animationDuration: '2.2s', animationDelay: '0.65s' }} />
                         <div className="relative w-32 h-32 rounded-full overflow-hidden"
-                            style={{ boxShadow: '0 0 0 3.5px rgba(124,109,255,0.4), 0 24px 64px rgba(0,0,0,0.6)' }}>
+                            style={{ boxShadow: '0 0 0 3.5px rgba(28,181,139,0.4), 0 24px 64px rgba(0,0,0,0.6)' }}>
                             {(isSwapped ? (participant?.avatar) : participant?.avatar)
                                 ? <img src={participant.avatar} alt={participant.name} className="w-full h-full object-cover" />
                                 : <AvatarFallback name={isSwapped ? 'You' : participant?.name} className="text-4xl" />}
@@ -438,9 +438,9 @@ export default function VideoCall() {
             {/* Aurora atmosphere */}
             <div className="absolute inset-0 pointer-events-none overflow-hidden">
                 <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full blur-[130px] opacity-20"
-                    style={{ background: 'radial-gradient(circle, #7c6dff, transparent)' }} />
+                    style={{ background: 'radial-gradient(circle, #20a980, transparent)' }} />
                 <div className="absolute bottom-0 right-0 w-[300px] h-[300px] rounded-full blur-[100px] opacity-12"
-                    style={{ background: 'radial-gradient(circle, #06b6d4, transparent)' }} />
+                    style={{ background: 'radial-gradient(circle, #e8b55a, transparent)' }} />
             </div>
 
             {/* ── Main video area (fills screen) ── */}
@@ -474,11 +474,11 @@ export default function VideoCall() {
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
                     <div className="relative mb-6">
                         <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(124,109,255,0.12)', transform: 'scale(1.8)', animationDuration: '2.2s' }} />
+                            style={{ background: 'rgba(28,181,139,0.12)', transform: 'scale(1.8)', animationDuration: '2.2s' }} />
                         <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(124,109,255,0.07)', transform: 'scale(2.5)', animationDuration: '2.2s', animationDelay: '0.6s' }} />
+                            style={{ background: 'rgba(28,181,139,0.07)', transform: 'scale(2.5)', animationDuration: '2.2s', animationDelay: '0.6s' }} />
                         <div className="relative w-32 h-32 rounded-full overflow-hidden"
-                            style={{ boxShadow: '0 0 0 3px rgba(124,109,255,0.4), 0 20px 60px rgba(0,0,0,0.6)' }}>
+                            style={{ boxShadow: '0 0 0 3px rgba(28,181,139,0.4), 0 20px 60px rgba(0,0,0,0.6)' }}>
                             {avatar
                                 ? <img src={avatar} alt={title} className="w-full h-full object-cover" />
                                 : <AvatarFallback name={title} className="text-4xl" variant={callMode === 'group' ? 'group' : 'person'} icon={callMode === 'group' ? <Users className="w-12 h-12" /> : null} />}
@@ -685,7 +685,7 @@ function RemoteMultiTile({ participant, isVideoCall }) {
             {show
                 ? <video ref={vRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
                 : <div className="absolute inset-0 flex items-center justify-center"
-                    style={{ background: 'radial-gradient(circle at 50% 40%, rgba(124,109,255,0.18), transparent 70%)' }}>
+                    style={{ background: 'radial-gradient(circle at 50% 40%, rgba(28,181,139,0.18), transparent 70%)' }}>
                     <AvatarFallback name={participant?.name} className="text-2xl" />
                   </div>}
             <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />

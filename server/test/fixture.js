@@ -1,0 +1,67 @@
+// Ephemeral only. Never loads a developer .env or connects to an existing DB.
+const { randomBytes } = require('node:crypto');
+const http = require('node:http');
+const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server-core');
+const mongoose = require('mongoose');
+const { Server } = require('socket.io');
+
+async function start(port = 0) {
+    Object.assign(process.env, {
+        NODE_ENV: 'test', CLIENT_URL: 'http://127.0.0.1:5180',
+        JWT_SECRET: randomBytes(32).toString('hex'), REFRESH_SECRET: randomBytes(32).toString('hex'),
+        REVIEWER_IDS: '', EMAIL_SCRIPT_URL: '', GOOGLE_CLIENT_ID: '',
+    });
+    const codes = new Map();
+    require('../src/services/emailService').sendOTPEmail = async (email, code) => { codes.set(email, code); };
+    const app = require('../src/app');
+    const db = port ? await MongoMemoryServer.create()
+        : await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: 'wiredTiger' } });
+    await mongoose.connect(db.getUri());
+    await require('../src/services/messageDelivery').initializeDelivery();
+    const server = http.createServer(app);
+    const io = new Server(server, { cors: { origin: process.env.CLIENT_URL } });
+    app.set('io', io);
+    require('../src/sockets').initializeSocket(io);
+    await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+    await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
+    return {
+        url: 'http://127.0.0.1:' + server.address().port, io, codes,
+        async stop() {
+            io.closing = true;
+            await io.close();
+            await mongoose.disconnect();
+            await db.stop();
+        },
+    };
+}
+
+module.exports = { start };
+if (require.main === module) {
+    (async () => {
+        const fixture = await start(5179);
+        const User = mongoose.model('User'), Chat = mongoose.model('Chat'), Message = mongoose.model('Message');
+        const users = await Promise.all(['Riya Sen', 'Mira Shah', 'Ayaan Ali', 'Ira Kapoor', 'Kabir Bose', 'Tara Roy'].map(name => {
+            const username = name.split(' ')[0].toLowerCase();
+            return User.create({ name, username, email: username + '@example.com', password: 'local-fixture', isVerified: true });
+        }));
+        for (const [i, name] of ['Weekend Club', 'Mira Shah', 'Ayaan Ali', 'Ira Kapoor', 'Kabir Bose', 'Tara Roy'].entries()) {
+            const chat = await Chat.create({
+                participants: (i ? [users[0],users[i]] : users).map(u=>u._id), groupName: i ? '' : name,
+                isGroup: !i, groupOwner: i ? null : users[0]._id,
+            });
+            const lines = i ? [[i,['','I’ll bring the maps.','See you on Sunday','The prints came out so well!','Did you get the tickets?','Lunch is at our place.'][i]]] :
+                [[1,'Morning everyone! Who’s up for a photo walk this Sunday?'],[2,'I’m in. Shall we try Lodhi Garden?'],
+                [0,'That sounds lovely. Is it still 7?'],[1,'Let’s meet at 8 instead. That way everyone can make it.'],
+                [0,'Perfect, see you at Gate 3 🌿'],[2,'@Riya can you bring your spare camera? I’ll bring the film.']];
+            for (const [index,text] of lines) {
+                const row = await Message.create({ senderId: users[index]._id, chatId: chat._id, text });
+                chat.lastMessage = row._id;
+            }
+            if (i === 1 || !i) chat.unreadCount.set(String(users[0]._id), 1);
+            if (!i) chat.pinnedBy = [users[0]._id];
+            await chat.save();
+        }
+        console.log('Fictional accounts ready at', fixture.url);
+        process.on('SIGINT', async () => { await fixture.stop(); process.exit(0); });
+    })();
+}

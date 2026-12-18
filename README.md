@@ -1,10 +1,26 @@
 # Vibely
 
-Vibely is a modern full-stack messaging, status, and calling platform inspired by WhatsApp Web, but designed as a more premium real-time workspace. It combines private messaging, media sharing, disappearing statuses, session management, and audio/video calling in a polished web experience.
+Vibely is a web messenger for direct and group conversations, voice and video calls, and 24-hour updates. People can find each other by username, approve chat requests and keep track of messages across conversations.
+
+## Phase 0 and the Grove interface
+
+[Implementation notes and release checks](docs/PHASE-0.md) cover trust controls, offline text delivery, design decisions and the remaining production work.
+
+After installing dependencies, run `npm run demo` and open [the local preview](http://127.0.0.1:5180). Use `riya@example.com` and `local-fixture` for the disposable demo. The preview uses fictional data, an isolated database and a local email stub.
+
+## Planning the next release
+
+- [Product roadmap](docs/ROADMAP.md) covers the competitive review, design direction, proposed features and pilot.
+- [Engineering review](docs/ENGINEERING-REVIEW.md) covers the code audit, reproduced issues, release checks and scaling plan.
+- [Interactive design concept](docs/preview.html) runs locally in a browser. Open the file and try **Catch up** in Weekend Club. It uses fictional conversations and resets on reload.
+
+The roadmap and concept describe proposals. The inventory below describes features present in the code.
 
 ## Highlights
 
 - Real-time 1:1 and group messaging with Socket.IO
+- Retryable text outbox, device delivery acknowledgements and visible-chat read receipts
+- Direct-chat blocking, limited online visibility, reporting and a restricted review queue
 - Username-based people search and privacy-focused profiles
 - Chat request accept/reject flow for new direct conversations
 - Message reactions, edit/delete, read receipts, pinning, and polls
@@ -43,6 +59,7 @@ Vibely is a modern full-stack messaging, status, and calling platform inspired b
 .
 ├── client/   # Vite + React frontend
 ├── server/   # Express + Socket.IO backend
+├── docs/     # Product plan, engineering review and interactive concept
 └── package.json
 ```
 
@@ -55,8 +72,12 @@ Vibely is a modern full-stack messaging, status, and calling platform inspired b
 - Message reactions
 - Edit and delete message flows
 - Poll messages in groups
-- Media and document uploads
-- Multiple pinned chats
+- Media and document uploads, voice notes and timed view-once photos and videos
+- Replies, forwarding, scheduled sends and per-chat drafts
+- Pinned chats and messages, folders, archive and per-chat notification settings
+- Saved Messages, stars, bookmark collections and message reminders
+- In-chat search with date, media type and group sender filters
+- Group roles, invite links, join approval, slow mode and disappearing messages
 
 ### Privacy and Identity
 
@@ -87,8 +108,8 @@ Vibely is a modern full-stack messaging, status, and calling platform inspired b
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/yourusername/vibely.git
-cd vibely
+git clone https://github.com/therahimulislam/Vibely.git
+cd Vibely
 ```
 
 ### 2. Install dependencies
@@ -100,12 +121,7 @@ npm install
 npm run install:all
 ```
 
-Or install manually:
-
-```bash
-cd server && npm install
-cd ../client && npm install
-```
+For a clean installation with Node 24, run `npm ci`, `npm ci --prefix server` and `npm ci --prefix client` from the repository root.
 
 ### 3. Configure environment variables
 
@@ -121,6 +137,7 @@ JWT_SECRET=your_access_token_secret
 REFRESH_SECRET=your_refresh_token_secret
 
 CLIENT_URL=http://localhost:5173
+REDIS_URL=redis://localhost:6379
 
 GOOGLE_CLIENT_ID=your_google_client_id
 
@@ -135,9 +152,11 @@ TRUST_PROXY=false
 Notes:
 
 - `MONGO_URI`, `JWT_SECRET`, and `REFRESH_SECRET` are required.
+- `REVIEWER_IDS` optionally lists comma-separated moderator account IDs. An empty list disables review access.
 - `CLIENT_URL` is strongly recommended in production for CORS.
 - `CLIENT_URL` can be a comma-separated list of allowed frontend origins.
-- `GOOGLE_CLIENT_ID`, Cloudinary, and email settings are optional depending on which features you use.
+- Email signup, verification and password reset use `EMAIL_SCRIPT_URL`. Google sign-in requires matching Google client IDs. Media uploads require Cloudinary.
+- Redis is optional. The server attempts the local address above by default. The current Redis connection alone does not enable multi-server messaging.
 
 #### `client/.env`
 
@@ -146,6 +165,8 @@ VITE_API_URL=http://localhost:5000/api
 VITE_SOCKET_URL=http://localhost:5000
 VITE_GOOGLE_CLIENT_ID=your_google_client_id
 ```
+
+These absolute URLs connect directly to port 5000. The relative-path dev proxies in `client/vite.config.js` target 5001. Keep the API and socket addresses aligned with your server's actual port.
 
 ## Run the App
 
@@ -181,11 +202,9 @@ Run the repo-level verification command from the root:
 npm run verify
 ```
 
-This currently runs:
+Verification checks environment settings, parses the backend, runs the client and API/socket suites and builds the production frontend. Integration tests use a temporary MongoDB replica set on loopback. An initial MongoDB binary download may be required.
 
-- environment preflight
-- backend syntax checks
-- frontend production build
+Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. [Phase 0](docs/PHASE-0.md) lists test coverage and remaining staging checks.
 
 ## API Health Check
 
@@ -264,27 +283,11 @@ The frontend includes:
 
 - JWT access + refresh token auth
 - Session-aware authentication with revoke support
-- Revoked sessions are blocked from protected HTTP and socket flows
-- Upload MIME validation for avatars, statuses, and media
+- Protected requests and sockets check session-bound tokens. Revocation disconnects open sockets on the current server.
+- Uploads are filtered by declared MIME type and limited to 50 MiB per file.
 - CORS origin validation for browser clients
-- Generic responses for verification and password reset requests to reduce account enumeration
-
-## Product Direction
-
-Vibely is built as a premium messaging platform, not just a demo chat app. The current product includes:
-
-- premium responsive UI
-- real-time presence
-- contact-aware status visibility
-- session/device management
-- modern call experience
-
-There is still room for future work such as:
-
-- advanced search
-- view-once media with timers
-- richer call diagnostics and device selection
-- more automated test coverage
+- Verification resends and password reset requests return generic responses. Codes are single-use and expire after ten minutes.
+- The server can read message text and drafts. Chat end-to-end encryption is a proposed upgrade. Timed media limits viewing in the app and cannot prevent capture by a recipient.
 
 ## Scripts
 
@@ -297,6 +300,9 @@ npm run build:client
 npm run check:env
 npm run check:server
 npm run check:client
+npm test
+npm run test:browser
+npm run demo
 npm run verify
 ```
 

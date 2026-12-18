@@ -13,15 +13,15 @@ import ChatDetailsDrawer from '../components/user/ChatDetailsDrawer';
 import StatusPage from '../components/status/StatusPage';
 import StatusComposerModal from '../components/status/StatusComposerModal';
 import StatusViewer from '../components/status/StatusViewer';
-import { MessageCircle } from 'lucide-react';
+import { PenLine } from 'lucide-react';
 import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function Chat() {
     const { fetchChats, activeChat, joinGroupViaInvite } = useChatStore();
     const { user } = useAuthStore();
     const { myStatuses, statuses, fetchStatuses, isLoading: isLoadingStatuses } = useStatusStore();
+    const [composeRequest, setComposeRequest] = useState(0);
     const [profileView, setProfileView] = useState(null);
-    const [showSidebar, setShowSidebar] = useState(true);
     const [handledInviteCode, setHandledInviteCode] = useState('');
     const [workspaceView, setWorkspaceView] = useState('chats');
     const [showStatusComposer, setShowStatusComposer] = useState(false);
@@ -53,56 +53,30 @@ export default function Chat() {
             });
     }, [inviteCode, handledInviteCode, joinGroupViaInvite, navigate]);
 
-    // On mobile, hide sidebar when chat is active
+    const showSidebar = !activeChat && workspaceView === 'chats';
     useEffect(() => {
-        if (activeChat && typeof window !== 'undefined' && window.innerWidth < 768) {
-            setShowSidebar(false);
-        }
-        if (activeChat) {
-            setWorkspaceView('chats');
-        }
-    }, [activeChat]);
+        if (activeChat) setWorkspaceView('chats');
+    }, [activeChat?._id]);
 
-    const handleBack = () => {
-        setShowSidebar(true);
-        useChatStore.getState().setActiveChat(null);
-    };
-    const handleOpenStatusPage = (shouldOpen = true) => {
-        setWorkspaceView(shouldOpen ? 'status' : 'chats');
-        if (typeof window !== 'undefined' && window.innerWidth < 768 && shouldOpen) {
-            setShowSidebar(false);
-        }
-        if (!shouldOpen && typeof window !== 'undefined' && window.innerWidth < 768 && !activeChat) {
-            setShowSidebar(true);
-        }
-    };
+    const handleBack = () => useChatStore.getState().setActiveChat(null);
+    const handleOpenStatusPage = (open = true) => setWorkspaceView(open ? 'status' : 'chats');
     const handleOpenStatusGroup = (group, isOwn = false) => {
         setActiveStatusUserId(group?.user?._id || null);
         setIsOwnStatusGroup(isOwn);
     };
     const handleStatusBack = () => {
-        setShowSidebar(true);
+        setWorkspaceView('chats');
     };
 
     return (
         <div className="h-[100dvh] flex overflow-hidden relative">
-            {/* Animated aurora background orbs */}
-            <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                <div className="absolute -top-32 -left-16 w-[480px] h-[480px] rounded-full blur-[120px] animate-breathe bg-[#7c6dff]"
-                    style={{ animationDelay: '0s', opacity: 0.15 }} />
-                <div className="absolute top-[20%] right-[-5%] w-[400px] h-[400px] rounded-full blur-[130px] animate-breathe bg-[#06b6d4]"
-                    style={{ animationDelay: '2.5s', opacity: 0.10 }} />
-                <div className="absolute bottom-[-10%] left-[30%] w-[380px] h-[380px] rounded-full blur-[130px] animate-breathe bg-[#9d4edd]"
-                    style={{ animationDelay: '5s', opacity: 0.10 }} />
-            </div>
-            {/* Sidebar */}
-            <div className={`${showSidebar ? 'flex' : 'hidden'} md:flex w-full md:w-[360px] lg:w-[420px] xl:w-[448px] flex-shrink-0 min-w-0 min-h-0 p-1.5 sm:p-2 md:p-3 z-10`}>
+            <div className={`${showSidebar ? 'flex' : 'hidden'} md:flex inbox-shell w-full flex-shrink-0 min-w-0 min-h-0 z-20`}>
                 <ErrorBoundary>
                     <Sidebar
+                        composeRequest={composeRequest}
+                        viewingStatus={workspaceView === 'status'}
                         onProfileClick={() => setProfileView({ mode: 'self' })}
                         onOpenStatusPage={handleOpenStatusPage}
-                        onCreateStatus={() => setShowStatusComposer(true)}
-                        onOpenStatusGroup={handleOpenStatusGroup}
                     />
                 </ErrorBoundary>
             </div>
@@ -110,7 +84,7 @@ export default function Chat() {
 
 
             {/* Main Chat Area */}
-            <div className={`${!showSidebar || activeChat ? 'flex' : 'hidden'} md:flex flex-1 flex-col min-w-0 min-h-0 p-1.5 sm:p-2 md:p-3 md:pl-0 z-10`}>
+            <div className={`${!showSidebar ? 'flex' : 'hidden'} md:flex flex-1 flex-col min-w-0 min-h-0 z-10`}>
                 {workspaceView === 'status' ? (
                     <ErrorBoundary>
                         <StatusPage
@@ -126,26 +100,20 @@ export default function Chat() {
                     </ErrorBoundary>
                 ) : activeChat ? (
                     <ErrorBoundary>
-                        <MessageArea
+                        <MessageArea key={activeChat._id}
                             onBack={handleBack}
                             onProfileClick={setProfileView}
                         />
                     </ErrorBoundary>
                 ) : (
-                    // Empty state
-                    <div className="flex-1 flex items-center justify-center surface-elevated rounded-[28px]">
-                        <div className="text-center animate-fade-in max-w-md px-5 sm:px-6 py-8">
-                            <div className="w-24 h-24 mx-auto mb-6 rounded-[28px] flex items-center justify-center animate-float shadow-[0_18px_46px_rgba(111,107,255,0.25)]"
-                                style={{ background: 'var(--gradient-primary)', opacity: 0.96 }}>
-                                <MessageCircle className="w-12 h-12 text-white" />
-                            </div>
-                            <span className="badge-pill mb-4">Private. Fast. Beautiful.</span>
-                            <h2 className="text-2xl sm:text-3xl font-semibold mb-3 opacity-90">Welcome to Vibely</h2>
-                            <p className="opacity-50 text-sm max-w-xs mx-auto leading-6">
-                                A next-generation messaging workspace for fluid conversations, presence, calls, and shared moments.
-                            </p>
-                        </div>
-                    </div>
+                    <section className="welcome flex-1 flex flex-col items-center justify-center text-center px-8">
+                        <img src="/grove.svg" alt="" />
+                        <h1>Hi, {user?.name?.split(' ')[0]}.</h1>
+                        <p className="muted mb-6">Pick a chat or say hello to someone new.</p>
+                        <button className="btn-primary inline-flex gap-2 items-center" onClick={() => setComposeRequest(count => count + 1)}>
+                            <PenLine size={18} /> New chat
+                        </button>
+                    </section>
                 )}
             </div>
 

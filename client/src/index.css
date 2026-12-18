@@ -9,22 +9,14 @@
   --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   --font-body: 'Inter', system-ui, sans-serif;
 
-  /* Aurora gradients */
-  --gradient-primary: linear-gradient(135deg, #7c6dff 0%, #9d4edd 55%, #06b6d4 100%);
-  --gradient-sent: linear-gradient(145deg, #6f6bff 0%, #8b5cf6 48%, #a78bfa 100%);
-  --gradient-accent: linear-gradient(135deg, #06b6d4 0%, #7c6dff 100%);
-  --gradient-danger: linear-gradient(135deg, #f43f5e 0%, #e11d48 100%);
-
-  /* Panel gradients */
-  --gradient-panel-dark: linear-gradient(180deg, rgba(16,18,36,0.96) 0%, rgba(10,12,24,0.98) 100%);
-  --gradient-panel-light: linear-gradient(180deg, rgba(255,255,255,0.90) 0%, rgba(244,246,255,0.95) 100%);
-  --gradient-bg-dark: radial-gradient(ellipse at 15% 0%, rgba(124,109,255,0.18) 0%, transparent 50%),
-                      radial-gradient(ellipse at 85% 15%, rgba(6,182,212,0.10) 0%, transparent 40%),
-                      radial-gradient(ellipse at 50% 100%, rgba(157,78,221,0.12) 0%, transparent 50%),
-                      linear-gradient(160deg, #060810 0%, #0c0f1e 45%, #10142a 100%);
-  --gradient-bg-light: radial-gradient(ellipse at 15% 0%, rgba(124,109,255,0.12) 0%, transparent 50%),
-                       radial-gradient(ellipse at 85% 15%, rgba(6,182,212,0.08) 0%, transparent 40%),
-                       linear-gradient(160deg, #f8f9ff 0%, #eef0ff 45%, #e6eaff 100%);
+  --gradient-primary: #086954;
+  --gradient-sent: #096a56;
+  --gradient-accent: #0a8066;
+  --gradient-danger: #bb2539;
+  --gradient-bg-dark: #0f201e;
+  --gradient-bg-light: #f6f6f0;
+  --gradient-panel-light: var(--pane);
+  --gradient-panel-dark: var(--pane);
 
   /* Glass surfaces */
   --glass-bg: rgba(255, 255, 255, 0.055);
@@ -38,7 +30,7 @@
   --shadow-card: 0 8px 32px rgba(76, 60, 255, 0.18), 0 2px 8px rgba(0,0,0,0.12);
   --shadow-bubble-sent: 0 6px 20px rgba(111, 107, 255, 0.30);
   --shadow-bubble-recv: 0 4px 14px rgba(0, 0, 0, 0.16);
-  --shadow-glow-primary: 0 0 0 3px rgba(124, 109, 255, 0.25), 0 0 24px rgba(124,109,255,0.18);
+  --shadow-glow-primary: 0 0 0 3px rgba(8, 105, 84, 0.25), 0 0 24px rgba(8,105,84,0.18);
   --shadow-glow-online: 0 0 0 2px rgba(34, 197, 94, 0.5), 0 0 12px rgba(34,197,94,0.25);
 
   /* Surfaces */
@@ -48,8 +40,8 @@
   --surface-muted-light: rgba(255, 255, 255, 0.60);
 
   /* Text */
-  --text-dark: #e4e8ff;
-  --text-light: #12172a;
+  --text-dark: var(--ink);
+  --text-light: var(--ink);
 }
 
 /* ─── Reset ─────────────────────────────────────── */
@@ -99,285 +91,59 @@ h1, h2, h3, h4, h5, h6 {
 /* ─── Component Layer ───────────────────────────── */
 @layer components {
 
-  /* Glass Card */
-  .glass-card {
+  .glass-card, .glass-card-dark, .glass-panel, .surface-elevated, .surface-muted {
+    background: var(--pane);
+    border-color: var(--line);
+  }
+  .glass-card, .glass-card-dark, .surface-elevated {
     @apply rounded-[22px] border;
-    backdrop-filter: blur(28px) saturate(200%);
-    -webkit-backdrop-filter: blur(28px) saturate(200%);
-    box-shadow: var(--shadow-card);
+    box-shadow: var(--card-shadow);
   }
-  html.dark .glass-card {
-    background: var(--gradient-panel-dark);
-    border-color: var(--glass-border);
-  }
-  html:not(.dark) .glass-card {
-    background: var(--gradient-panel-light);
-    border-color: var(--glass-border-light);
-  }
-
-  /* Glass Panel */
-  .glass-panel {
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-  }
-
-  /* Surface Elevated */
-  .surface-elevated {
-    @apply border rounded-[28px];
-    box-shadow: var(--shadow-soft);
-  }
-  html.dark .surface-elevated {
-    background: linear-gradient(180deg, rgba(16,20,38,0.95) 0%, rgba(10,13,24,0.92) 100%);
-    border-color: rgba(255,255,255,0.07);
-  }
-  html:not(.dark) .surface-elevated {
-    background: linear-gradient(180deg, rgba(255,255,255,0.94) 0%, rgba(244,247,255,0.96) 100%);
-    border-color: rgba(210,218,255,0.85);
-  }
-
-  /* Surface Muted — NO border-radius here; set it inline where needed */
-  .surface-muted {
-    @apply border;
-  }
-  html.dark .surface-muted {
-    background: var(--surface-muted-dark);
-    border-color: rgba(255,255,255,0.055);
-  }
-  html:not(.dark) .surface-muted {
-    background: var(--surface-muted-light);
-    border-color: rgba(200,210,245,0.6);
-  }
-
-  /* Glass Card Dark (legacy compat) */
-  .glass-card-dark {
-    @apply rounded-[18px] border;
-    backdrop-filter: blur(22px) saturate(180%);
-    -webkit-backdrop-filter: blur(22px) saturate(180%);
-  }
-  html.dark .glass-card-dark {
-    background: rgba(12,15,28,0.72);
-    border-color: rgba(255,255,255,0.08);
-  }
-  html:not(.dark) .glass-card-dark {
-    background: rgba(240,242,255,0.82);
-    border-color: rgba(200,210,245,0.5);
-  }
-
-  /* ─── Message Bubbles ─── */
+  .surface-muted { background: var(--chip); }
   .bubble-sent {
-    background: var(--gradient-sent);
+    position: relative;
     color: white;
-    border-radius: 20px 20px 4px 20px;
-    box-shadow: var(--shadow-bubble-sent);
-    position: relative;
-  }
-  /* Sent bubble tail */
-  .bubble-sent::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    right: -6px;
-    width: 12px;
-    height: 14px;
     background: var(--gradient-sent);
-    clip-path: polygon(0 0, 100% 0, 0 100%);
+    border-radius: 19px 19px 5px 19px;
   }
-
   .bubble-received {
-    @apply border;
-    border-radius: 20px 20px 20px 4px;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    box-shadow: var(--shadow-bubble-recv);
     position: relative;
+    background: var(--pane);
+    border-radius: 19px 19px 19px 5px;
   }
-  /* Received bubble tail */
-  .bubble-received::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: -6px;
-    width: 12px;
-    height: 14px;
+  .btn-primary, .btn-glass {
+    @apply px-5 py-2.5 rounded-xl font-semibold transition-colors;
+    min-height: 44px;
   }
-  html.dark .bubble-received {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.08);
-  }
-  html.dark .bubble-received::after {
-    background: rgba(255,255,255,0.07);
-    clip-path: polygon(100% 0, 0 0, 100% 100%);
-  }
-  html:not(.dark) .bubble-received {
-    background: rgba(255, 255, 255, 0.92);
-    border-color: rgba(209, 216, 240, 0.55);
-    box-shadow: 0 4px 14px rgba(17, 24, 48, 0.06);
-  }
-  html:not(.dark) .bubble-received::after {
-    background: rgba(255,255,255,0.92);
-    clip-path: polygon(100% 0, 0 0, 100% 100%);
-  }
-
-  /* ─── Buttons ─── */
-  .btn-primary {
-    @apply px-5 py-2.5 rounded-2xl font-semibold text-white transition-all duration-300;
-    background: var(--gradient-primary);
-    box-shadow: 0 8px 24px rgba(124,109,255,0.32);
-    letter-spacing: -0.01em;
-  }
-  .btn-primary:hover {
-    box-shadow: 0 12px 32px rgba(124,109,255,0.48);
-    transform: translateY(-1px) scale(1.01);
-  }
-  .btn-primary:active {
-    transform: translateY(0) scale(0.99);
-  }
-
-  .btn-glass {
-    @apply px-4 py-2 rounded-2xl border transition-all duration-200;
-    backdrop-filter: blur(14px);
-  }
-  html.dark .btn-glass {
-    background: rgba(255,255,255,0.06);
-    border-color: rgba(255,255,255,0.1);
-    color: #e2e8f0;
-  }
-  html:not(.dark) .btn-glass {
-    background: rgba(255,255,255,0.72);
-    border-color: rgba(200,205,230,0.5);
-    color: #1a1a2e;
-  }
-  .btn-glass:hover {
-    background: rgba(124,109,255,0.14);
-    border-color: rgba(124,109,255,0.28);
-  }
-
-  /* ─── Inputs ─── */
+  .btn-primary { background: var(--gradient-primary); color: white; }
+  .btn-glass { background: var(--chip); }
+  .btn-glass:hover { background: var(--soft); }
   .input-glass {
-    @apply w-full px-4 py-3 rounded-2xl border outline-none transition-all duration-200;
-    backdrop-filter: blur(14px);
-    font-family: var(--font-body);
+    @apply w-full px-4 py-3 rounded-xl border;
+    background: var(--chip);
+    border-color: var(--line);
+    color: var(--ink);
   }
-  html.dark .input-glass {
-    background: rgba(255,255,255,0.055);
-    border-color: rgba(255,255,255,0.10);
-    color: var(--text-dark);
-  }
-  html:not(.dark) .input-glass {
-    background: rgba(255,255,255,0.78);
-    border-color: rgba(200,205,235,0.5);
-    color: var(--text-light);
-  }
-  .input-glass:focus {
-    border-color: rgba(124,109,255,0.75);
-    box-shadow: 0 0 0 3px rgba(124,109,255,0.14);
-  }
-  .input-glass::placeholder {
-    color: rgba(148,148,185,0.55);
-  }
-
-  /* ─── Icon Buttons ─── */
-  .icon-button {
-    @apply inline-flex items-center justify-center rounded-[14px] border transition-all duration-200;
+  .icon-button, .send-button {
+    @apply inline-flex items-center justify-center rounded-full transition-colors;
     width: 42px;
     height: 42px;
     flex-shrink: 0;
   }
-  html.dark .icon-button {
-    background: rgba(255,255,255,0.04);
-    border-color: rgba(255,255,255,0.07);
+  .icon-button:hover { background: var(--chip); color: var(--green); }
+  .send-button { color: white; background: var(--gradient-primary); }
+  .send-button:disabled { color: var(--green); background: var(--soft); }
+  .badge-pill, .floating-separator {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium border;
+    background: var(--pane);
+    color: var(--muted);
+    border-color: var(--line);
   }
-  html:not(.dark) .icon-button {
-    background: rgba(255,255,255,0.80);
-    border-color: rgba(210,218,244,0.70);
-  }
-  .icon-button:hover {
-    transform: translateY(-1px);
-    border-color: rgba(124,109,255,0.3);
-    box-shadow: 0 8px 20px rgba(124,109,255,0.14);
-  }
-  .icon-button:active {
-    transform: translateY(0) scale(0.96);
-  }
-
-  /* ─── Badge Pills ─── */
-  .badge-pill {
-    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium;
-    letter-spacing: 0.01em;
-  }
-  html.dark .badge-pill {
-    background: rgba(255,255,255,0.06);
-    color: rgba(228,232,255,0.70);
-    border: 1px solid rgba(255,255,255,0.07);
-  }
-  html:not(.dark) .badge-pill {
-    background: rgba(255,255,255,0.76);
-    color: rgba(18,23,42,0.70);
-    border: 1px solid rgba(200,210,240,0.5);
-  }
-
-  /* ─── Floating Date Separator ─── */
-  .floating-separator {
-    @apply px-3.5 py-1.5 rounded-full text-[11px] font-semibold;
-    backdrop-filter: blur(16px) saturate(160%);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
-    letter-spacing: 0.02em;
-  }
-  html.dark .floating-separator {
-    background: rgba(255,255,255,0.07);
-    color: rgba(228,232,255,0.60);
-    border: 1px solid rgba(255,255,255,0.08);
-  }
-  html:not(.dark) .floating-separator {
-    background: rgba(255,255,255,0.86);
-    color: rgba(18,23,42,0.62);
-    border: 1px solid rgba(210,218,244,0.65);
-    box-shadow: 0 4px 14px rgba(17,24,48,0.06);
-  }
-
-  /* ─── Aurora Glow ─── */
-  .aurora-glow {
-    box-shadow: var(--shadow-glow-primary);
-  }
-
-  /* ─── Send Button ─── */
-  .send-button {
-    @apply flex items-center justify-center flex-shrink-0 text-white transition-all duration-200;
-    width: 44px;
-    height: 44px;
-    border-radius: 16px;
-    background: var(--gradient-primary);
-    box-shadow: 0 8px 22px rgba(124,109,255,0.35);
-  }
-  .send-button:hover:not(:disabled) {
-    box-shadow: 0 12px 28px rgba(124,109,255,0.50);
-    transform: scale(1.05) translateY(-1px);
-  }
-  .send-button:active:not(:disabled) {
-    transform: scale(0.95);
-  }
-  .send-button:disabled {
-    opacity: 0.28;
-    cursor: not-allowed;
-    background: rgba(124,109,255,0.18);
-    box-shadow: none;
-  }
-
-  /* ─── Message Action Pill ─── */
   .msg-action-pill {
     @apply flex items-center gap-0.5 rounded-full border px-1.5 py-1;
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
-  }
-  html.dark .msg-action-pill {
-    background: rgba(16,20,38,0.88);
-    border-color: rgba(255,255,255,0.10);
-    box-shadow: 0 8px 24px rgba(0,0,0,0.28);
-  }
-  html:not(.dark) .msg-action-pill {
-    background: rgba(255,255,255,0.94);
-    border-color: rgba(200,210,240,0.65);
-    box-shadow: 0 8px 24px rgba(17,24,48,0.10);
+    background: var(--pane);
+    border-color: var(--line);
+    box-shadow: var(--card-shadow);
   }
 
   /* ─── Reaction Pill ─── */
@@ -396,7 +162,7 @@ h1, h2, h3, h4, h5, h6 {
   }
   .reaction-pill:hover {
     transform: scale(1.1);
-    border-color: rgba(124,109,255,0.30);
+    border-color: rgba(8,105,84,0.30);
   }
 
   /* ─── Pulse Badge ─── */
@@ -409,11 +175,11 @@ h1, h2, h3, h4, h5, h6 {
 ::-webkit-scrollbar { width: 3px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(124,109,255,0.25);
+  background: rgba(8,105,84,0.25);
   border-radius: 10px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124,109,255,0.45);
+  background: rgba(8,105,84,0.45);
 }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -466,8 +232,8 @@ h1, h2, h3, h4, h5, h6 {
 .typing-dot:nth-child(3) { animation-delay: 0.36s; }
 
 @keyframes badgePulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(124,109,255,0.3); }
-  50%       { transform: scale(1.08); box-shadow: 0 0 0 6px rgba(124,109,255,0); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(8,105,84,0.3); }
+  50%       { transform: scale(1.08); box-shadow: 0 0 0 6px rgba(8,105,84,0); }
 }
 
 @keyframes fabIn {
@@ -514,7 +280,7 @@ html:not(.dark) .otp-input {
 }
 .otp-input:focus {
   border-color: #7c6dff;
-  box-shadow: 0 0 0 3px rgba(124,109,255,0.18);
+  box-shadow: 0 0 0 3px rgba(8,105,84,0.18);
 }
 
 /* ─── Message Image ──────────────────────────────── */

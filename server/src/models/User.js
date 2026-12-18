@@ -167,8 +167,8 @@ const userSchema = new mongoose.Schema(
         preferences: {
             chatTheme: {
                 type: String,
-                enum: ['aurora', 'ocean', 'ember', 'forest'],
-                default: 'aurora',
+                enum: ['grove', 'aurora', 'ocean', 'ember', 'forest'],
+                default: 'grove',
             },
             chatFolders: {
                 type: [chatFolderSchema],
@@ -183,6 +183,8 @@ const userSchema = new mongoose.Schema(
                 default: [],
             },
         },
+        blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+        hidePresence: { type: Boolean, default: false },
         lastSeen: {
             type: Date,
             default: Date.now,

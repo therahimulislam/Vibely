@@ -3,8 +3,8 @@
 const Message = require('../models/Message');
 const Chat = require('../models/Chat');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
-const { ensureCanPostInGroup, getMessageExpiryForChat } = require('../utils/chatRules');
-const { canEditMessage, markMessagesAsSeenForReader } = require('../utils/messageReadState');
+const { assertDirectAccess } = require('../services/privacy');
+const { canEditMessage } = require('../utils/messageReadState');
 
 module.exports = (io, socket, onlineUsers) => {
     const senderFields = 'name avatar username';
@@ -13,16 +13,20 @@ module.exports = (io, socket, onlineUsers) => {
         .populate('reactions.userId', 'name')
         .populate({
             path: 'replyTo',
-            select: 'text type fileUrl fileName createdAt isDeleted poll forwardedFrom viewOnce senderId',
+            select: 'text type fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted poll forwardedFrom viewOnce senderId expiresAt deletedFor',
             populate: {
                 path: 'senderId',
                 select: senderFields,
             },
         });
-    const getChatForUser = async (chatId) => Chat.findOne({
-        _id: chatId,
-        participants: socket.userId,
-    });
+    const getChatForUser = async chatId => {
+        if (typeof chatId !== 'string' && !chatId?.toHexString) return null;
+        try {
+            const chat = await Chat.findOne({ _id: chatId, participants: socket.userId });
+            if (chat) await assertDirectAccess(chat);
+            return chat;
+        } catch { return null; }
+    };
 
     const getSocketIdsForUser = (userId) => {
         const socketIds = onlineUsers.get(userId);
@@ -43,104 +47,19 @@ module.exports = (io, socket, onlineUsers) => {
         });
     };
 
-    const canSendInChat = (chat) => {
-        if (!chat.isGroup && chat.requestStatus === 'pending' && chat.requestedBy?.toString() !== socket.userId) {
-            return 'Accept this chat request before replying';
-        }
-
-        if (!chat.isGroup && chat.requestStatus === 'rejected') {
-            return 'This chat request has been rejected';
-        }
-
-        return null;
-    };
-
-    socket.on('sendMessage', async (data) => {
+    const { sendText, confirmDelivery, visible } = require('../services/messageDelivery');
+    socket.on('sendMessage', async (data, acknowledge) => {
         try {
-            const { chatId, text, tempId, replyTo } = data;
-            const normalizedText = typeof text === 'string' ? text.trim() : '';
-            const chat = await getChatForUser(chatId);
-
-            if (!chat) {
-                socket.emit('messageError', { error: 'Access denied' });
-                return;
-            }
-
-            const sendError = canSendInChat(chat);
-            if (sendError) {
-                socket.emit('messageError', { error: sendError });
-                return;
-            }
-
-            if (!normalizedText) {
-                socket.emit('messageError', { error: 'Message must have text or media' });
-                return;
-            }
-
-            await ensureCanPostInGroup(chat, socket.userId, { messageType: 'text' });
-
-            let replyMessageId = null;
-            if (replyTo) {
-                const replyMessage = await Message.findOne({ _id: replyTo, chatId });
-                if (!replyMessage) {
-                    socket.emit('messageError', { error: 'Reply target not found in this chat' });
-                    return;
-                }
-                replyMessageId = replyMessage._id;
-            }
-
-            const message = await Message.create({
-                chatId,
-                senderId: socket.userId,
-                text: normalizedText,
-                replyTo: replyMessageId,
-                expiresAt: getMessageExpiryForChat(chat),
-                status: 'sent',
-            });
-
-            chat.lastMessage = message._id;
-            chat.updatedAt = new Date();
-            chat.archivedBy = [];
-
-            chat.participants.forEach((participantId) => {
-                if (participantId.toString() !== socket.userId) {
-                    const count = chat.unreadCount.get(participantId.toString()) || 0;
-                    chat.unreadCount.set(participantId.toString(), count + 1);
-                }
-            });
-
-            await chat.save();
-
-            const populated = await populateMessage(message._id);
-
-            let delivered = false;
-            chat.participants.forEach((participantId) => {
-                const recipientId = participantId.toString();
-                if (recipientId === socket.userId) return;
-
-                getSocketIdsForUser(recipientId).forEach((socketId) => {
-                    delivered = true;
-                    io.to(socketId).emit('receiveMessage', {
-                        message: sanitizeMessageForViewer(populated, recipientId),
-                        chatId,
-                    });
-                });
-            });
-
-            if (delivered) {
-                message.status = 'delivered';
-                await message.save();
-                populated.status = 'delivered';
-            }
-
-            socket.emit('messageSent', {
-                message: populated,
-                tempId,
-                chatId,
-            });
+            const message = await sendText(io, socket.userId, data);
+            if (typeof acknowledge === 'function') acknowledge({ message });
         } catch (error) {
-            socket.emit('messageError', { error: error.message });
+            const failure = { error: error.statusCode ? error.message : 'Could not send message', code: error.statusCode || 500 };
+            if (typeof acknowledge === 'function') acknowledge(failure);
+            else socket.emit('messageError', failure);
         }
+    });
+    socket.on('delivered', ({ chatId, messageIds }) => {
+        confirmDelivery(io, socket.userId, chatId, messageIds).catch(() => console.error('Delivery receipt failed'));
     });
 
     socket.on('typing', ({ chatId }) => {
@@ -166,34 +85,9 @@ module.exports = (io, socket, onlineUsers) => {
         });
     });
 
-    socket.on('messageSeen', async ({ chatId, senderId }) => {
-        try {
-            const chat = await getChatForUser(chatId);
-            if (!chat) return;
-
-            await markMessagesAsSeenForReader({
-                chatId,
-                readerId: socket.userId,
-                senderId: senderId || null,
-            });
-
-            chat.unreadCount.set(socket.userId, 0);
-            await chat.save();
-
-            getSocketIdsForUser(senderId).forEach((socketId) => {
-                io.to(socketId).emit('messagesSeen', {
-                    chatId,
-                    seenBy: socket.userId,
-                });
-            });
-        } catch (error) {
-            console.error('Message seen error:', error);
-        }
-    });
-
     socket.on('messageReaction', async ({ messageId, emoji }) => {
         try {
-            const message = await Message.findById(messageId);
+            const message = await Message.findOne({ _id: messageId, ...visible(socket.userId) });
             if (!message) return;
 
             const chat = await getChatForUser(message.chatId);
@@ -216,7 +110,7 @@ module.exports = (io, socket, onlineUsers) => {
 
             const populated = await populateMessage(messageId);
 
-            socket.emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
+            io.to(`user:${socket.userId}`).emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
             await notifyChatParticipants(message.chatId, 'messageUpdated', (viewerId) => ({
                 message: sanitizeMessageForViewer(populated, viewerId),
             }), socket.userId);
@@ -230,7 +124,8 @@ module.exports = (io, socket, onlineUsers) => {
             const message = await Message.findById(messageId);
             if (!message) return;
 
-            const activeChatId = chatId || message.chatId;
+            const activeChatId = String(message.chatId);
+            if (chatId && chatId !== activeChatId) return;
             const chat = await getChatForUser(activeChatId);
             if (!chat) return;
 
@@ -250,7 +145,7 @@ module.exports = (io, socket, onlineUsers) => {
                 message.pinnedBy = null;
                 await message.save();
 
-                socket.emit('messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' });
+                io.to(`user:${socket.userId}`).emit('messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' });
                 await notifyChatParticipants(activeChatId, 'messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' }, socket.userId);
                 return;
             }
@@ -260,7 +155,7 @@ module.exports = (io, socket, onlineUsers) => {
                 await message.save();
             }
 
-            socket.emit('messageDeleted', { messageId, chatId: activeChatId, type: 'me' });
+            io.to(`user:${socket.userId}`).emit('messageDeleted', { messageId, chatId: activeChatId, type: 'me' });
         } catch (error) {
             console.error('Delete error:', error);
         }
@@ -268,7 +163,7 @@ module.exports = (io, socket, onlineUsers) => {
 
     socket.on('editMessage', async ({ messageId, text }) => {
         try {
-            const message = await Message.findById(messageId);
+            const message = await Message.findOne({ _id: messageId, ...visible(socket.userId) });
             if (!message || message.senderId.toString() !== socket.userId) return;
             if (message.expiresAt && new Date(message.expiresAt).getTime() <= Date.now()) {
                 socket.emit('messageError', { error: 'Message not found' });
@@ -296,7 +191,7 @@ module.exports = (io, socket, onlineUsers) => {
 
             const populated = await populateMessage(messageId);
 
-            socket.emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
+            io.to(`user:${socket.userId}`).emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
             await notifyChatParticipants(message.chatId, 'messageUpdated', (viewerId) => ({
                 message: sanitizeMessageForViewer(populated, viewerId),
             }), socket.userId);

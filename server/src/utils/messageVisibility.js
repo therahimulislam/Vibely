@@ -3,6 +3,13 @@
 
 const sameId = (left, right) => String(left || '') === String(right || '');
 
+const hidden = (message, id) => message.isDeleted ||
+    message.deletedFor?.some(viewer => sameId(viewer, id)) ||
+    (message.expiresAt && new Date(message.expiresAt).getTime() <= Date.now());
+
+const canViewReference = (message, id) => !!message && !hidden(message, id) &&
+    message.chatId?.participants?.some(p => sameId(p?._id || p, id));
+
 const isViewOnceMedia = (message = {}) =>
     !!message?.viewOnce?.enabled && ['image', 'video'].includes(message.type);
 
@@ -33,10 +40,20 @@ const sanitizeMessageForViewer = (message, userId, options = {}) => {
     const { includeMediaUrl = false } = options;
     const plain = toPlainObject(message);
 
-    if (plain.replyTo) {
+    if (typeof plain !== 'object') return plain;
+    delete plain.intentHash;
+    if (plain.starredBy) plain.starredBy = plain.starredBy.filter(id => sameId(id, userId));
+    if (hidden(plain, userId)) {
+        return { _id: plain._id, chatId: plain.chatId, senderId: plain.senderId, createdAt: plain.createdAt, isDeleted: true };
+    }
+    delete plain.deletedFor;
+    if (plain.replyTo && typeof plain.replyTo === 'object') {
         plain.replyTo = sanitizeMessageForViewer(plain.replyTo, userId);
     }
 
+    if (plain.protectedMedia && !isViewOnceMedia(plain)) {
+        plain.fileUrl = require('../services/cloudinaryService').mediaGrant(plain);
+    }
     if (!isViewOnceMedia(plain)) {
         return plain;
     }
@@ -49,7 +66,7 @@ const sanitizeMessageForViewer = (message, userId, options = {}) => {
         preserveViews: isSender,
     });
 
-    if (!isSender && !includeMediaUrl) {
+    if (!includeMediaUrl) {
         plain.fileUrl = '';
         plain.fileName = '';
         plain.fileSize = 0;
@@ -65,6 +82,7 @@ const sanitizeMessagesForViewer = (messages = [], userId, options = {}) =>
 
 module.exports = {
     sameId,
+    canViewReference,
     isViewOnceMedia,
     hasViewedViewOnce,
     sanitizeMessageForViewer,

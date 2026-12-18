@@ -30,9 +30,6 @@ const io = new Server(server, {
 });
 app.set('io', io);
 
-// Initialize Cron Jobs
-initCronJobs(io);
-
 // Startup sequence
 const startServer = async () => {
     try {
@@ -47,6 +44,7 @@ const startServer = async () => {
 
         // Initialize Socket.io handlers
         initializeSocket(io);
+        initCronJobs(io);
 
         // Start server
         server.listen(PORT, () => {

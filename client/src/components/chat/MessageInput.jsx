@@ -1,8 +1,9 @@
+import PendingMessages from './PendingMessages';
 // client/src/components/chat/MessageInput.jsx
 // Message input with emoji picker, image upload, and floating send button
 
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
-import { Send, Smile, Image, X, Paperclip, FileText, BarChart3, Plus, Minus, Mic, Sparkles, Reply, CalendarDays, Clock3, Trash2, Edit3, EyeOff } from 'lucide-react';
+import { ArrowUp, Smile, Image, X, Paperclip, FileText, BarChart3, Plus, Minus, Mic, Sparkles, Reply, CalendarDays, Clock3, Trash2, Edit3, EyeOff } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -28,7 +29,9 @@ export default function MessageInput({
         nextHour.setSeconds(0, 0);
         return formatDateTimeLocal(nextHour);
     };
-    const [text, setText] = useState('');
+    const { user, saveChatDraft } = useAuthStore();
+    const savedDraftText = (user?.preferences?.chatDrafts || []).find((entry) => `${entry.chatId}` === `${chatId}`)?.text || '';
+    const [text, setText] = useState(savedDraftText);
     const [media, setMedia] = useState(null);
     const [mediaPreview, setMediaPreview] = useState(null);
     const [mediaType, setMediaType] = useState('text');
@@ -58,9 +61,7 @@ export default function MessageInput({
     const recordingStreamRef = useRef(null);
     const recordingChunksRef = useRef([]);
     const recordingTimerRef = useRef(null);
-    const hydratedChatIdRef = useRef(null);
     const { sendMessage, emitTyping, emitStopTyping } = useSocket();
-    const { user, saveChatDraft } = useAuthStore();
     const {
         createPoll,
         createScheduledMessage,
@@ -72,7 +73,6 @@ export default function MessageInput({
         replyingTo,
         clearReplyingTo,
     } = useChatStore();
-    const savedDraftText = (user?.preferences?.chatDrafts || []).find((entry) => `${entry.chatId}` === `${chatId}`)?.text || '';
     const adminOnlyMessages = isGroup && groupSettings?.adminOnlyMessages && !isGroupAdmin;
     const mediaBlocked = isGroup && groupSettings?.allowMemberMedia === false && !isGroupAdmin;
     const pollBlocked = isGroup && groupSettings?.allowMemberPolls === false && !isGroupAdmin;
@@ -89,13 +89,13 @@ export default function MessageInput({
     const isVideoFile = (selectedFile) =>
         !!selectedFile && (selectedFile.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(selectedFile.name));
     const persistDraft = useCallback(async (nextText) => {
-        if (!chatId) return;
+        if (!chatId || user?._id !== useAuthStore.getState().user?._id) return;
         try {
             await saveChatDraft(chatId, nextText);
         } catch (error) {
-            console.error('Draft sync error:', error);
+            if (error.code !== 'ERR_CANCELED') toast.error('Draft saved on this screen only', { id: 'draft-sync' });
         }
-    }, [chatId, saveChatDraft]);
+    }, [chatId, saveChatDraft, user?._id]);
 
     const getReplyPreview = (message) => {
         if (!message) return '';
@@ -117,22 +117,18 @@ export default function MessageInput({
             minute: '2-digit',
         });
 
-    // Focus input on mount
-    useEffect(() => {
-        inputRef.current?.focus();
-    }, [chatId]);
+    const unsavedDraft = useRef(null);
+    useEffect(() => () => {
+        if (unsavedDraft.current !== null && useAuthStore.getState().user?._id === user?._id) {
+            persistDraft(unsavedDraft.current);
+        }
+        clearTimeout(typingTimeoutRef.current);
+    }, [persistDraft, user?._id]);
 
+    // Leave the mobile keyboard closed until the user taps the composer.
     useEffect(() => {
-        if (hydratedChatIdRef.current === chatId) return;
-        hydratedChatIdRef.current = chatId;
-        setText(savedDraftText);
-        clearReplyingTo();
-        setShowScheduleComposer(false);
-        setScheduledFor(getDefaultScheduleTime());
-        setEditingScheduledMessage(null);
-        setScheduledEditText('');
-        setViewOnceEnabled(false);
-    }, [chatId, savedDraftText, clearReplyingTo]);
+        if (window.matchMedia('(pointer: fine)').matches) inputRef.current?.focus();
+    }, [chatId]);
 
     useEffect(() => {
         // Clear view-once only for non-media types (document) or when media is removed
@@ -143,9 +139,11 @@ export default function MessageInput({
 
     useEffect(() => {
         if (!chatId) return undefined;
-        if (savedDraftText === text) return undefined;
+        unsavedDraft.current = savedDraftText === text ? null : text;
+        if (unsavedDraft.current === null) return undefined;
 
         const timer = window.setTimeout(() => {
+            unsavedDraft.current = null;
             persistDraft(text);
         }, 450);
 
@@ -171,7 +169,7 @@ export default function MessageInput({
         recordingStreamRef.current?.getTracks?.().forEach((track) => track.stop());
     }, []);
 
-    // Removed strict mode useEffect revocation bug. Blob URLs are now revoked when explicitly cleared.
+
 
     // Handle typing indicator
     const handleTyping = useCallback(() => {
@@ -374,7 +372,6 @@ export default function MessageInput({
                     chatId,
                     text: text.trim(),
                     replyTo: replyingTo?._id || null,
-                    tempId: Date.now().toString(),
                 });
             }
 
@@ -382,6 +379,7 @@ export default function MessageInput({
             clearSelectedMedia();
             clearReplyingTo();
             inputRef.current?.focus();
+            unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
             toast.error('Failed to send message');
@@ -421,6 +419,7 @@ export default function MessageInput({
             setScheduledFor(getDefaultScheduleTime());
             clearReplyingTo();
             inputRef.current?.focus();
+            unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
             console.error('Schedule error:', error);
@@ -500,7 +499,7 @@ export default function MessageInput({
     const handleUnavailableFeature = (label) => toast(label);
 
     return (
-        <div className="px-3 sm:px-4 py-3 flex-shrink-0 border-t border-white/5">
+        <div className="composer">
             {(isLoadingScheduledMessages || scheduledMessages.length > 0) && (
                 <div className="mb-3 glass-card rounded-2xl px-4 py-3 animate-slide-up">
                     <div className="flex items-center justify-between gap-3 mb-3">
@@ -940,20 +939,8 @@ export default function MessageInput({
                                         setShowGif(false);
                                         setGifSearch('');
                                         if (isSending || composerDisabled) return;
-                                        setIsSending(true);
-                                        try {
-                                            const { data } = await api.post('/messages/send-gif', {
-                                                chatId,
-                                                gifUrl: gif.url,
-                                                replyTo: replyingTo?._id || null,
-                                            });
-                                            addMessage(data.message);
-                                            clearReplyingTo();
-                                        } catch {
-                                            // Fallback: send as text with link
-                                            sendMessage({ chatId, text: gif.url, replyTo: replyingTo?._id || null, tempId: Date.now().toString() });
-                                            clearReplyingTo();
-                                        } finally { setIsSending(false); }
+                                        sendMessage({ chatId, text: gif.url, replyTo: replyingTo?._id || null });
+                                        clearReplyingTo();
                                     }}
                                 >
                                     <img src={gif.preview} alt="GIF" loading="lazy" />
@@ -968,79 +955,21 @@ export default function MessageInput({
                 </div>
             )}
 
-            {/* Input row */}
-            <div className="surface-muted !rounded-[22px] p-2.5 sm:p-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2 flex-wrap">
-                        <span className="badge-pill">Messages</span>
-                        {isGroup && (
-                            <span className={`badge-pill ${pollBlocked ? '!bg-amber-500/10 !text-amber-200' : ''}`}>
-                                {pollBlocked ? 'Polls admin only' : 'Polls enabled'}
-                            </span>
-                        )}
-                        {isGroup && mediaBlocked && (
-                            <span className="badge-pill !bg-amber-500/10 !text-amber-200">Media admin only</span>
-                        )}
-                        {disappearingMessages?.enabled && (
-                            <span className="badge-pill !bg-primary-500/12 !text-primary-200">
-                                <Clock3 className="w-3.5 h-3.5" />
-                                {formatDisappearingLabel(disappearingMessages.durationHours)}
-                            </span>
-                        )}
-                        {adminOnlyMessages && (
-                            <span className="badge-pill !bg-rose-500/10 !text-rose-200">Admins posting only</span>
-                        )}
-                    </div>
-                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                        <button
-                            onClick={() => { setShowGif(v => !v); setShowEmoji(false); }}
-                            className={`badge-pill hover:opacity-100 transition-opacity whitespace-nowrap ${showGif ? 'opacity-100 !border-primary-400/20' : 'opacity-70'}`}
-                            style={showGif ? { background: 'rgba(124,109,255,0.2)', color: 'rgb(196,181,255)' } : undefined}
-                            disabled={composerDisabled}
-                        >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            GIF
-                        </button>
-                        <button
-                            onClick={() => (isRecording ? stopVoiceRecording() : startVoiceRecording())}
-                            className={`badge-pill hover:opacity-100 transition-opacity whitespace-nowrap ${isRecording ? 'text-red-200 border-red-400/20 bg-red-500/10 opacity-100' : 'opacity-70'}`}
-                            disabled={composerDisabled || mediaBlocked || isSending}
-                        >
-                            <Mic className="w-3.5 h-3.5" />
-                            {isRecording ? 'Stop' : 'Voice'}
-                        </button>
-                        <button
-                            onClick={() => {
-                                setEditingScheduledMessage(null);
-                                setShowScheduleComposer((current) => !current);
-                                if (!showScheduleComposer) {
-                                    setScheduledFor(getDefaultScheduleTime());
-                                }
-                            }}
-                            className={`badge-pill hover:opacity-100 transition-opacity whitespace-nowrap ${showScheduleComposer ? 'opacity-100 bg-primary-500/15 text-primary-200 border-primary-400/20' : 'opacity-70'}`}
-                            disabled={composerDisabled || isRecording}
-                        >
-                            <CalendarDays className="w-3.5 h-3.5" />
-                            Later
-                        </button>
-                        {media && ['image', 'video', 'audio'].includes(mediaType) && (
-                            <button
-                                onClick={() => setViewOnceEnabled((current) => !current)}
-                                className={`badge-pill hover:opacity-100 transition-opacity whitespace-nowrap ${viewOnceEnabled ? 'opacity-100 !border-primary-400/20' : 'opacity-70'}`}
-                                style={viewOnceEnabled ? { background: 'rgba(124,109,255,0.2)', color: 'rgb(196,181,255)' } : undefined}
-                                disabled={composerDisabled || isRecording || isSending}
-                            >
-                                <EyeOff className="w-3.5 h-3.5" />
-                                {viewOnceEnabled ? 'View once ✓' : 'View once'}
-                            </button>
-                        )}
-                    </div>
-                </div>
-
-                <div className="flex items-end gap-1.5 sm:gap-2">
+            <PendingMessages chatId={chatId} />
+            {disappearingMessages?.enabled && (
+                <p className="muted text-xs mb-2">Messages disappear after {formatDisappearingLabel(disappearingMessages.durationHours)}</p>
+            )}
+            {media && ['image', 'video', 'audio'].includes(mediaType) && (
+                <button className="badge-pill mb-2" aria-pressed={viewOnceEnabled}
+                    onClick={() => setViewOnceEnabled(current => !current)} disabled={composerDisabled || isSending}>
+                    <EyeOff size={16} /> {viewOnceEnabled ? 'View once ✓' : 'View once'}
+                </button>
+            )}
+            <div className="composer-bar">
+                <div className="flex items-end gap-0.5 sm:gap-1">
                 {/* Emoji toggle */}
                 <button
-                    onClick={() => setShowEmoji(!showEmoji)}
+                    aria-label="Emoji" onClick={() => { setShowEmoji(!showEmoji); setShowAttach(false); }}
                     className={`icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px] flex-shrink-0 ${showEmoji ? 'bg-primary-500/20 text-primary-400' : ''}`}
                     disabled={composerDisabled}
                 >
@@ -1050,7 +979,18 @@ export default function MessageInput({
                 {/* Attach Menu */}
                 <div className="relative">
                     {showAttach && (
-                        <div className="absolute bottom-full mb-2 left-0 right-auto glass-card p-2 min-w-[140px] max-w-[min(16rem,calc(100vw-2rem))] flex flex-col gap-1 z-20 animate-slide-up">
+                        <div className="absolute bottom-full mb-2 left-0 right-auto glass-card p-2 min-w-[190px] max-w-[min(16rem,calc(100vw-2rem))] pop-menu flex flex-col gap-1 z-20 animate-slide-up">
+                            <button onClick={() => { setShowGif(v => !v); setShowEmoji(false); setShowAttach(false); }}>
+                                <Sparkles size={16} /> GIF link
+                            </button>
+                            <button disabled={isRecording} onClick={() => {
+                                setEditingScheduledMessage(null);
+                                setShowScheduleComposer(current => !current);
+                                if (!showScheduleComposer) setScheduledFor(getDefaultScheduleTime());
+                                setShowAttach(false);
+                            }}>
+                                <CalendarDays size={16} /> Schedule
+                            </button>
                             <button
                                 onClick={() => {
                                     if (mediaBlocked) {
@@ -1100,7 +1040,7 @@ export default function MessageInput({
                         </div>
                     )}
                     <button
-                        onClick={() => setShowAttach(!showAttach)}
+                        onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); }}
                         className={`icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px] flex-shrink-0 ${showAttach ? 'bg-primary-500/20 text-primary-400' : ''}`}
                         title="Attach file"
                         disabled={composerDisabled}
@@ -1117,8 +1057,10 @@ export default function MessageInput({
                 />
 
                 {/* Text input */}
-                <div className="flex-1">
+                <div className="flex-1 min-w-0">
                     <textarea
+                        aria-label="Message"
+                        maxLength={16000}
                         ref={inputRef}
                         value={text}
                         onChange={(e) => { setText(e.target.value); handleTyping(); }}
@@ -1137,8 +1079,13 @@ export default function MessageInput({
                     />
                 </div>
 
-                {/* Send button */}
+                <button className="icon-button flex-shrink-0" aria-label={isRecording ? 'Stop recording' : 'Record a voice message'}
+                    disabled={composerDisabled || mediaBlocked || isSending}
+                    onClick={() => isRecording ? stopVoiceRecording() : startVoiceRecording()}>
+                    <Mic size={19} className={isRecording ? 'text-red-500' : ''} />
+                </button>
                 <button
+                    aria-label="Send message"
                     onClick={handleSend}
                     disabled={composerDisabled || isSending || isRecording || (!text.trim() && !media)}
                     className="send-button flex-shrink-0"
@@ -1146,10 +1093,7 @@ export default function MessageInput({
                     {isSending ? (
                         <span className="w-4.5 h-4.5 border-2 border-white/30 border-t-white rounded-full animate-spin block" style={{width:'18px',height:'18px'}} />
                     ) : (
-                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="22" y1="2" x2="11" y2="13" />
-                            <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                        </svg>
+                        <ArrowUp size={21} />
                     )}
                 </button>
             </div>

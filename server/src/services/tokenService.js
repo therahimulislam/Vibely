@@ -8,7 +8,7 @@ const generateAccessToken = (userId, sessionId) => {
 };
 
 const generateRefreshToken = (userId) => {
-    return jwt.sign({ userId }, process.env.REFRESH_SECRET, { expiresIn: '7d' });
+    return jwt.sign({ userId }, process.env.REFRESH_SECRET, { expiresIn: '7d', jwtid: require('node:crypto').randomUUID() });
 };
 
 const verifyAccessToken = (token) => {

@@ -154,12 +154,12 @@ export default function UserProfile({ onClose }) {
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="sticky top-0 z-10 p-4 flex items-center justify-between border-b border-white/5 backdrop-blur-xl bg-[rgba(10,12,20,0.45)]">
+                <div className="sticky top-0 z-10 p-4 flex items-center justify-between border-b border-[var(--line)] bg-[var(--pane)]">
                     <div>
                         <h2 className="font-semibold text-sm">Account Management</h2>
                         <p className="text-xs opacity-45 mt-0.5">Profile details, active devices, and session controls</p>
                     </div>
-                    <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/5">
+                    <button onClick={onClose} className="icon-button" aria-label="Close panel">
                         <X className="w-5 h-5 opacity-50" />
                     </button>
                 </div>
@@ -366,7 +366,7 @@ export default function UserProfile({ onClose }) {
                                         window.__setChatTheme?.(theme.id);
                                         if (!isEditing) setIsEditing(true);
                                     }}
-                                    className={`rounded-2xl border p-3 text-left transition-all ${chatTheme === theme.id ? 'border-primary-400/50 shadow-[0_10px_24px_rgba(111,107,255,0.18)]' : 'border-white/10 hover:bg-white/5'}`}
+                                    className={`rounded-2xl border p-3 text-left transition-all ${chatTheme === theme.id ? 'border-primary-400/50 shadow-[0_10px_24px_rgba(8,105,84,0.18)]' : 'border-white/10 hover:bg-white/5'}`}
                                 >
                                     <div className="h-20 rounded-xl mb-3 border border-white/10" style={{ background: theme.preview }} />
                                     <div className="flex items-center justify-between gap-3">

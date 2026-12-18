@@ -36,7 +36,7 @@ const normalizeReminder = (reminder, userId) => {
 
 const ensureMessageAccess = async (messageId, userId) => {
     const message = await Message.findById(messageId);
-    if (!message || message.isDeleted || message.deletedFor?.some((entry) => sameId(entry, userId))) {
+    if (!message || message.isDeleted || (message.expiresAt && message.expiresAt <= new Date()) || message.deletedFor?.some((entry) => sameId(entry, userId))) {
         throw Object.assign(new Error('Message not found'), { statusCode: 404 });
     }
 
@@ -62,7 +62,7 @@ exports.getReminders = async (req, res) => {
 
         res.json({
             reminders: reminders
-                .filter((reminder) => reminder.messageId)
+                .filter(reminder => require('../utils/messageVisibility').canViewReference(reminder.messageId, req.userId))
                 .map((reminder) => normalizeReminder(reminder, req.userId)),
         });
     } catch (error) {

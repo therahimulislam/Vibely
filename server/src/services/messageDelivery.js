@@ -1,0 +1,141 @@
+const { createHash } = require('node:crypto');
+const Chat = require('../models/Chat');
+const Message = require('../models/Message');
+const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
+const { ensureCanPostInGroup, getMessageExpiryForChat } = require('../utils/chatRules');
+
+const invalid = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+const visible = userId => ({
+    isDeleted: { $ne: true }, deletedFor: { $ne: userId },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+});
+
+const populate = id => Message.findById(id)
+    .populate('senderId', 'name username avatar')
+    .populate('reactions.userId', 'name')
+    .populate({
+        path: 'replyTo',
+        select: 'senderId text type fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted deletedFor expiresAt poll forwardedFrom viewOnce',
+        populate: { path: 'senderId', select: 'name username avatar' },
+    });
+
+let transactions = false;
+async function initializeDelivery() {
+    // Wait for the unique index before accepting any transport retries.
+    await Message.init();
+    const hello = await Message.db.db.command({ hello: 1 });
+    transactions = Boolean(hello.setName || hello.msg === 'isdbgrid');
+}
+
+async function updateChatAfterMessage(chat, senderId, messageId, session = null) {
+    const inc = {};
+    for (const peer of chat.participants) {
+        if (String(peer) !== String(senderId)) inc[`unreadCount.${peer}`] = 1;
+    }
+    const updated = await Chat.updateOne({
+        _id: chat._id, participants: { $all: chat.participants, $size: chat.participants.length },
+    }, {
+        $inc: inc, $set: { deletedBy: [], archivedBy: [] },
+        $max: { lastMessage: messageId },
+    }, { session });
+    if (!updated.matchedCount) throw invalid('Conversation changed. Please retry.', 409);
+}
+
+// All transport retries share the same durable key. Old rows have no clientMessageId.
+async function commit({ io, chat, senderId, payload, clientMessageId, fingerprint, scheduledMessageId }) {
+    const chatId = String(chat._id);
+    const key = { senderId, chatId, clientMessageId };
+    const saved = async () => {
+        const previous = await Message.findOne(key).select('+intentHash');
+        if (!previous) return null;
+        if (previous.intentHash !== fingerprint) throw invalid('Message ID already used', 409);
+        if (previous.deletedFor.includes(senderId) || (previous.expiresAt && previous.expiresAt <= new Date())) {
+            throw invalid('Message is no longer available', 410);
+        }
+        return sanitizeMessageForViewer(await populate(previous._id), senderId);
+    };
+
+    if (!chat.isGroup && (chat.requestStatus === 'rejected' ||
+        (chat.requestStatus === 'pending' && String(chat.requestedBy) !== String(senderId)))) {
+        throw invalid('Chat request must be accepted', 403);
+    }
+    await require('./privacy').assertDirectAccess(chat);
+    const existing = await saved();
+    if (existing) return existing;
+    if (chat.isGroup) await ensureCanPostInGroup(chat, senderId, {
+        messageType: payload.type, skipSlowMode: !!scheduledMessageId,
+    });
+    if (payload.replyTo && !await Message.exists({ _id: payload.replyTo, chatId, ...visible(senderId) })) {
+        throw invalid('Reply target is unavailable');
+    }
+    let message;
+    const persist = async session => {
+        message = new Message({
+            ...payload, ...key, intentHash: fingerprint, expiresAt: getMessageExpiryForChat(chat),
+        });
+        await message.save({ session });
+        await updateChatAfterMessage(chat, senderId, message._id, session);
+    };
+    try {
+        if (transactions) await Message.db.transaction(persist);
+        else await persist(null); // Local standalone MongoDB has no multi-document transactions.
+    } catch (error) {
+        if (error.code !== 11000) throw error;
+        const duplicate = await saved();
+        if (!duplicate) throw error;
+        return duplicate;
+    }
+    const hydrated = await populate(message._id);
+    for (const peer of chat.participants) {
+        const mine = String(peer) === String(senderId);
+        io?.to(`user:${peer}`).emit(mine ? 'messageSent' : 'receiveMessage', {
+            chatId, message: sanitizeMessageForViewer(hydrated, peer),
+            ...(mine ? { tempId: clientMessageId, scheduledMessageId } : {}),
+        });
+    }
+    return sanitizeMessageForViewer(hydrated, senderId);
+}
+
+function fingerprint(value) {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+async function sendText(io, senderId, data) {
+    const { chatId, replyTo = null } = data;
+    const clientMessageId = data.clientMessageId || data.tempId;
+    const text = typeof data.text === 'string' ? data.text.trim() : '';
+    if (!text || text.length > 16000) throw invalid('Enter 1 to 16,000 characters');
+    if (typeof clientMessageId !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(clientMessageId)) {
+        throw invalid('Invalid message ID');
+    }
+    if (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/i.test(chatId) ||
+        (replyTo !== null && (typeof replyTo !== 'string' || !/^[a-f0-9]{24}$/i.test(replyTo)))) throw invalid('Invalid conversation');
+    const chat = await Chat.findOne({ _id: chatId, participants: senderId });
+    if (!chat) throw invalid('Access denied', 403);
+    const payload = { type: 'text', text, replyTo };
+    return commit({ io, chat, senderId, payload, clientMessageId, fingerprint: fingerprint(payload) });
+}
+
+async function confirmDelivery(io, readerId, chatId, messageIds) {
+    if (typeof chatId !== 'string' || !Array.isArray(messageIds) || !messageIds.length || messageIds.length > 100 || messageIds.some(id => typeof id !== 'string')) return;
+    const chat = await Chat.findOne({ _id: chatId, participants: readerId });
+    if (!chat) return;
+    await require('./privacy').assertDirectAccess(chat);
+    const conditions = {
+        _id: { $in: messageIds }, chatId, senderId: { $ne: readerId }, ...visible(readerId),
+        deliveredTo: { $ne: readerId },
+    };
+    const rows = await Message.find(conditions).select('senderId');
+    if (!rows.length) return;
+    await Message.updateMany({ ...conditions, _id: { $in: rows.map(row => row._id) } }, [
+        { $set: {
+            deliveredTo: { $setUnion: [{ $ifNull: ['$deliveredTo', []] }, [require('mongoose').Types.ObjectId.createFromHexString(String(readerId))]] },
+            status: { $cond: [{ $eq: ['$status', 'sent'] }, 'delivered', '$status'] },
+        } },
+    ]);
+    for (const row of rows) {
+        io.to(`user:${row.senderId}`).emit('messageDelivered', { chatId, messageId: row._id, readerId });
+    }
+}
+
+module.exports = { initializeDelivery, sendText, commit, updateChatAfterMessage, fingerprint, confirmDelivery, visible };

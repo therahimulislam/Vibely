@@ -1,12 +1,9 @@
-// client/src/pages/VerifyOTP.jsx
-// OTP verification page with auto-focus input boxes
-
+import AuthLayout from '../components/layout/AuthLayout';
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { ShieldCheck, ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
 import useAuthStore from '../store/useAuthStore';
-import ThemeToggle from '../components/layout/ThemeToggle';
 
 export default function VerifyOTP() {
     const [otp, setOtp] = useState(['', '', '', '', '', '']);
@@ -95,70 +92,58 @@ export default function VerifyOTP() {
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
-            <div className="bg-orb bg-orb-1" />
-            <div className="bg-orb bg-orb-2" />
-            <div className="absolute top-4 right-4 z-20">
-                <ThemeToggle />
+        <AuthLayout>
+            <button
+                onClick={() => navigate(-1)}
+                className="flex items-center gap-1 text-sm opacity-50 hover:opacity-80 transition-opacity mb-6"
+            >
+                <ArrowLeft className="w-4 h-4" /> Back
+            </button>
+
+            <div className="mb-8">
+                <h1 className="text-2xl font-bold">Verify Your Email</h1>
+                <p className="text-sm opacity-60 mt-2">
+                    We sent a 6-digit code to<br />
+                    <span className="text-primary-400 font-medium">{email}</span>
+                </p>
             </div>
 
-            <div className="glass-card w-full max-w-md p-8 animate-slide-up relative z-10">
+            {/* OTP Inputs */}
+            <div className="flex justify-center gap-2 mb-6" onPaste={handlePaste}>
+                {otp.map((digit, index) => (
+                    <input
+                        key={index} aria-label={`Code digit ${index + 1}`}
+                        ref={(el) => (inputRefs.current[index] = el)}
+                        id={`otp-input-${index}`}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={1}
+                        value={digit}
+                        onChange={(e) => handleChange(index, e.target.value)}
+                        onKeyDown={(e) => handleKeyDown(index, e)}
+                        className="otp-input"
+                        disabled={isLoading}
+                    />
+                ))}
+            </div>
+
+            {isLoading && (
+                <div className="flex justify-center mb-4">
+                    <span className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
+                </div>
+            )}
+
+            {/* Resend */}
+            <div className="text-center">
+                <p className="text-sm opacity-50 mb-2">Didn't receive the code?</p>
                 <button
-                    onClick={() => navigate(-1)}
-                    className="flex items-center gap-1 text-sm opacity-50 hover:opacity-80 transition-opacity mb-6"
+                    onClick={handleResend}
+                    disabled={resendCooldown > 0}
+                    className="text-primary-400 hover:text-primary-300 text-sm font-medium disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                 >
-                    <ArrowLeft className="w-4 h-4" /> Back
+                    {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Code'}
                 </button>
-
-                <div className="text-center mb-8">
-                    <div className="w-16 h-16 mx-auto mb-4 rounded-2xl flex items-center justify-center"
-                        style={{ background: 'var(--gradient-accent)' }}>
-                        <ShieldCheck className="w-8 h-8 text-white" />
-                    </div>
-                    <h1 className="text-2xl font-bold">Verify Your Email</h1>
-                    <p className="text-sm opacity-60 mt-2">
-                        We sent a 6-digit code to<br />
-                        <span className="text-primary-400 font-medium">{email}</span>
-                    </p>
-                </div>
-
-                {/* OTP Inputs */}
-                <div className="flex justify-center gap-3 mb-6" onPaste={handlePaste}>
-                    {otp.map((digit, index) => (
-                        <input
-                            key={index}
-                            ref={(el) => (inputRefs.current[index] = el)}
-                            id={`otp-input-${index}`}
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={1}
-                            value={digit}
-                            onChange={(e) => handleChange(index, e.target.value)}
-                            onKeyDown={(e) => handleKeyDown(index, e)}
-                            className="otp-input"
-                            disabled={isLoading}
-                        />
-                    ))}
-                </div>
-
-                {isLoading && (
-                    <div className="flex justify-center mb-4">
-                        <span className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
-                    </div>
-                )}
-
-                {/* Resend */}
-                <div className="text-center">
-                    <p className="text-sm opacity-50 mb-2">Didn't receive the code?</p>
-                    <button
-                        onClick={handleResend}
-                        disabled={resendCooldown > 0}
-                        className="text-primary-400 hover:text-primary-300 text-sm font-medium disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                    >
-                        {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Code'}
-                    </button>
-                </div>
             </div>
-        </div>
+        </AuthLayout>
     );
 }

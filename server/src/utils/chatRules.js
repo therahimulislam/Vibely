@@ -90,7 +90,7 @@ const ensureGroupAdmin = (chat, userId) => {
 };
 
 const ensureCanPostInGroup = async (chat, userId, { messageType = 'text', skipSlowMode = false } = {}) => {
-    if (!chat?.isGroup) return;
+    if (!chat?.isGroup) return require('../services/privacy').assertDirectAccess(chat);
 
     if (isGroupAdmin(chat, userId)) return;
 

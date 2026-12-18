@@ -1,4 +1,17 @@
 export const CHAT_THEME_PRESETS = {
+    grove: {
+        id: 'grove',
+        label: 'Grove',
+        description: 'Evergreen, warm paper and soft mint',
+        preview: 'linear-gradient(135deg, #086954 0% 50%, #a8ebd0 50% 80%, #ffd794 80%)',
+        variables: {
+            '--gradient-primary': '#086954',
+            '--gradient-accent': '#0a8066',
+            '--gradient-sent': '#096a56',
+            '--gradient-bg-dark': '#0f201e',
+            '--gradient-bg-light': '#f6f6f0',
+        },
+    },
     aurora: {
         id: 'aurora',
         label: 'Aurora',
@@ -53,7 +66,7 @@ export const CHAT_THEME_PRESETS = {
     },
 };
 
-export const DEFAULT_CHAT_THEME = 'aurora';
+export const DEFAULT_CHAT_THEME = 'grove';
 
 export const applyChatThemePreset = (presetId = DEFAULT_CHAT_THEME) => {
     if (typeof document === 'undefined') return;

@@ -15,27 +15,27 @@ const handleValidation = (req, res, next) => {
 // Validation rules
 const validateSignup = [
     body('name').trim().notEmpty().withMessage('Name is required').isLength({ min: 2, max: 50 }).withMessage('Name must be 2-50 characters'),
-    body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+    body('password').isString().isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
     handleValidation,
 ];
 
 const validateLogin = [
-    body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
-    body('password').notEmpty().withMessage('Password is required'),
+    body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+    body('password').isString().notEmpty().withMessage('Password is required'),
     handleValidation,
 ];
 
 const validateOTP = [
-    body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
-    body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
+    body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+    body('otp').isString().matches(/^\d{6}$/).withMessage('OTP must be 6 digits'),
     handleValidation,
 ];
 
 const validateResetPassword = [
-    body('email').trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
-    body('otp').isLength({ min: 6, max: 6 }).withMessage('OTP must be 6 digits'),
-    body('newPassword').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
+    body('otp').isString().matches(/^\d{6}$/).withMessage('OTP must be 6 digits'),
+    body('newPassword').isString().isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
     handleValidation,
 ];
 

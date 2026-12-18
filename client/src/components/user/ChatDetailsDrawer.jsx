@@ -5,7 +5,6 @@ import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import api from '../../api/axios';
 import AvatarFallback from '../ui/AvatarFallback';
-import { formatLastSeen } from '../../utils/formatters';
 import { getDisplayName } from '../../utils/userDisplay';
 
 const InfoRow = ({ label, value }) => (
@@ -54,7 +53,7 @@ const ChatLibrarySection = ({ activeTab, setActiveTab, items, counts, isLoading 
                     <button
                         key={value}
                         onClick={() => setActiveTab(value)}
-                        className={`badge-pill whitespace-nowrap transition-all ${activeTab === value ? 'text-white shadow-[0_10px_22px_rgba(111,107,255,0.24)]' : ''}`}
+                        className={`badge-pill whitespace-nowrap transition-all ${activeTab === value ? 'text-white shadow-[0_10px_22px_rgba(8,105,84,0.24)]' : ''}`}
                         style={activeTab === value ? { background: 'var(--gradient-primary)' } : undefined}
                     >
                         <Icon className="w-3.5 h-3.5" />
@@ -158,6 +157,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
         createInviteLink,
         revokeInviteLink,
         reviewJoinRequest,
+        onlineUsers,
     } = useChatStore();
     const [profileUser, setProfileUser] = useState(initialUser);
     const [groupChatState, setGroupChatState] = useState(chat);
@@ -521,7 +521,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                             <button
                                 key={option.value}
                                 onClick={() => persistNotificationSettings({ mutedUntil: option.mutedUntil })}
-                                className={`badge-pill whitespace-nowrap transition-all ${activeMutePreset === option.value ? 'text-white shadow-[0_10px_22px_rgba(111,107,255,0.24)]' : ''}`}
+                                className={`badge-pill whitespace-nowrap transition-all ${activeMutePreset === option.value ? 'text-white shadow-[0_10px_22px_rgba(8,105,84,0.24)]' : ''}`}
                                 style={activeMutePreset === option.value ? { background: 'var(--gradient-primary)' } : undefined}
                             >
                                 {option.label}
@@ -592,7 +592,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                 className="relative w-full sm:max-w-sm md:max-w-md lg:max-w-lg h-[100dvh] glass-panel animate-slide-in-right border-l border-white/5 overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
             >
-                <div className="sticky top-0 z-10 p-4 flex items-center justify-between border-b border-white/5 backdrop-blur-xl bg-[rgba(10,12,20,0.45)]">
+                <div className="sticky top-0 z-10 p-4 flex items-center justify-between border-b border-[var(--line)] bg-[var(--pane)]">
                     <div>
                         <h2 className="font-semibold text-sm">
                             {mode === 'group' ? 'Group Details' : 'Profile'}
@@ -603,7 +603,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                                 : 'View this contact’s public profile'}
                         </p>
                     </div>
-                    <button onClick={onClose} className="p-2 rounded-xl hover:bg-white/5">
+                    <button onClick={onClose} className="icon-button" aria-label="Close panel">
                         <X className="w-5 h-5 opacity-50" />
                     </button>
                 </div>
@@ -693,7 +693,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                                                     key={option.value}
                                                     onClick={() => persistGroupControls({ disappearingMessages: { durationHours: option.value } })}
                                                     disabled={!isCurrentUserGroupAdmin}
-                                                    className={`badge-pill whitespace-nowrap transition-all ${isActive ? 'text-white shadow-[0_10px_22px_rgba(111,107,255,0.24)]' : ''} ${!isCurrentUserGroupAdmin ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                                    className={`badge-pill whitespace-nowrap transition-all ${isActive ? 'text-white shadow-[0_10px_22px_rgba(8,105,84,0.24)]' : ''} ${!isCurrentUserGroupAdmin ? 'opacity-60 cursor-not-allowed' : ''}`}
                                                     style={isActive ? { background: 'var(--gradient-primary)' } : undefined}
                                                 >
                                                     <Clock3 className="w-3.5 h-3.5" />
@@ -717,7 +717,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                                                     key={option.value}
                                                     onClick={() => persistGroupControls({ groupSettings: { slowModeSeconds: option.value } })}
                                                     disabled={!isCurrentUserGroupAdmin}
-                                                    className={`badge-pill whitespace-nowrap transition-all ${isActive ? 'text-white shadow-[0_10px_22px_rgba(111,107,255,0.24)]' : ''} ${!isCurrentUserGroupAdmin ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                                    className={`badge-pill whitespace-nowrap transition-all ${isActive ? 'text-white shadow-[0_10px_22px_rgba(8,105,84,0.24)]' : ''} ${!isCurrentUserGroupAdmin ? 'opacity-60 cursor-not-allowed' : ''}`}
                                                     style={isActive ? { background: 'var(--gradient-primary)' } : undefined}
                                                 >
                                                     {option.label}
@@ -1145,7 +1145,7 @@ export default function ChatDetailsDrawer({ mode, user: initialUser, chat, onClo
                                     </p>
                                 )}
                                 <p className="text-xs opacity-45 mt-2">
-                                    {profileUser?.isOnline ? 'Online now' : `Last seen ${formatLastSeen(profileUser?.lastSeen)}`}
+                                    {onlineUsers?.has(profileUser?._id) ? 'Online now' : profileUser?.username ? '@' + profileUser.username : ''}
                                 </p>
                             </div>
 

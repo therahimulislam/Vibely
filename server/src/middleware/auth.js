@@ -19,14 +19,17 @@ const authenticate = async (req, res, next) => {
             return res.status(401).json({ error: 'User not found.' });
         }
 
+        if (!decoded.sessionId) return res.status(401).json({ code: 'SESSION_REVOKED', error: 'Please sign in again' });
         if (decoded.sessionId) {
             const activeSession = user.sessions?.find((session) => session._id.toString() === decoded.sessionId.toString());
             if (!activeSession) {
                 return res.status(401).json({ error: 'Session has been revoked.', code: 'SESSION_REVOKED' });
             }
 
-            activeSession.lastActive = new Date();
-            await user.save();
+            if (Date.now() - (activeSession.lastActive?.getTime() || 0) > 60_000) {
+                await User.updateOne({ _id: user._id, 'sessions._id': activeSession._id },
+                    { $set: { 'sessions.$.lastActive': new Date() } });
+            }
         }
 
         req.user = user;
@@ -37,7 +40,8 @@ const authenticate = async (req, res, next) => {
         if (error.name === 'TokenExpiredError') {
             return res.status(401).json({ error: 'Token expired.', code: 'TOKEN_EXPIRED' });
         }
-        return res.status(401).json({ error: 'Invalid token.' });
+        if (error.name === 'JsonWebTokenError') return res.status(401).json({ error: 'Invalid token.' });
+        return res.status(503).json({ error: 'Session service unavailable' });
     }
 };
 

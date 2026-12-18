@@ -46,6 +46,8 @@ const scheduledMessageSchema = new mongoose.Schema(
             type: String,
             default: '',
         },
+        protectedMedia: Boolean,
+        mediaFormat: String,
         mediaResourceType: {
             type: String,
             default: '',
@@ -60,6 +62,7 @@ const scheduledMessageSchema = new mongoose.Schema(
                 default: 10,
             },
         },
+        leaseUntil: Date,
         scheduledFor: {
             type: Date,
             required: true,
@@ -67,6 +70,7 @@ const scheduledMessageSchema = new mongoose.Schema(
     },
     {
         timestamps: true,
+        optimisticConcurrency: true,
     }
 );
 

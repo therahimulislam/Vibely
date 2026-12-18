@@ -2,7 +2,13 @@
 // Authentication controller - handles HTTP auth requests
 
 const authService = require('../services/authService');
-const User = require('../models/User');
+const endSessions = (req, target) => {
+    const io = req.app.get('io');
+    if (!io) return;
+    const rooms = target(io);
+    rooms.emit('sessionRevoked');
+    rooms.disconnectSockets(true);
+};
 
 // POST /api/auth/signup
 exports.signup = async (req, res) => {
@@ -51,8 +57,9 @@ exports.verifyOTP = async (req, res) => {
 exports.resetPassword = async (req, res) => {
     try {
         const { email, otp, newPassword } = req.body;
-        const result = await authService.resetPasswordWithOTP(email, otp, newPassword);
-        res.json(result);
+        const { userId, message } = await authService.resetPasswordWithOTP(email, otp, newPassword);
+        endSessions(req, io => io.in(`user:${userId}`));
+        res.json({ message });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message });
     }
@@ -93,7 +100,10 @@ exports.refreshToken = async (req, res) => {
         const result = await authService.refreshAccessToken(refreshToken);
         res.json(result);
     } catch (error) {
-        res.status(401).json({ error: 'Invalid refresh token' });
+        if (error.statusCode === 401 || ['TokenExpiredError','JsonWebTokenError'].includes(error.name)) {
+            return res.status(401).json({ error: 'Invalid refresh token' });
+        }
+        res.status(503).json({ error: 'Session service unavailable' });
     }
 };
 
@@ -119,10 +129,8 @@ exports.getSessions = async (req, res) => {
 // POST /api/auth/logout
 exports.logout = async (req, res) => {
     try {
-        const { refreshToken } = req.body;
-        if (refreshToken) {
-            await authService.logout(req.user._id, refreshToken);
-        }
+        await authService.logout(req.userId, req.sessionId);
+        endSessions(req, io => io.in(`session:${req.userId}:${req.sessionId}`));
         res.json({ message: 'Logged out' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -134,6 +142,7 @@ exports.revokeSession = async (req, res) => {
     try {
         const { sessionId } = req.params;
         await authService.revokeSession(req.user._id, sessionId);
+        endSessions(req, io => io.in(`session:${req.userId}:${sessionId}`));
         res.json({ message: 'Session revoked' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -143,8 +152,8 @@ exports.revokeSession = async (req, res) => {
 // DELETE /api/auth/sessions
 exports.revokeAllOtherSessions = async (req, res) => {
     try {
-        const { currentRefreshToken } = req.body; // Client must provide its own RT to keep it alive
-        await authService.revokeAllOtherSessions(req.user._id, currentRefreshToken);
+        await authService.revokeAllOtherSessions(req.userId, req.sessionId);
+        endSessions(req, io => io.in(`user:${req.userId}`).except(`session:${req.userId}:${req.sessionId}`));
         res.json({ message: 'All other sessions revoked' });
     } catch (error) {
         res.status(500).json({ error: error.message });

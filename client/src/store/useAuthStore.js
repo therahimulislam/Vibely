@@ -1,6 +1,8 @@
 import { create } from 'zustand';
-import api from '../api/axios';
+import api, { endSession } from '../api/axios';
 import { getDeviceId, getDeviceInfo } from '../utils/deviceUtils';
+
+let draftWrites = Promise.resolve();
 
 const useAuthStore = create((set, get) => ({
     user: null,
@@ -20,9 +22,9 @@ const useAuthStore = create((set, get) => ({
             const { data } = await api.get('/auth/me');
             set({ user: data.user, isAuthenticated: true, isLoading: false });
         } catch (error) {
-            localStorage.removeItem('accessToken');
-            localStorage.removeItem('refreshToken');
-            set({ isLoading: false, isAuthenticated: false });
+            if (error.code === 'ERR_CANCELED') return;
+            if (error.response?.status === 401) endSession();
+            else set({ isLoading: false, isAuthenticated: false, error: 'Could not reconnect. Reload to try again.' });
         }
     },
 
@@ -146,8 +148,7 @@ const useAuthStore = create((set, get) => ({
     // Revoke all other sessions
     revokeAllOtherSessions: async () => {
         try {
-            const refreshToken = localStorage.getItem('refreshToken');
-            await api.delete('/auth/sessions', { data: { currentRefreshToken: refreshToken } });
+            await api.delete('/auth/sessions');
         } catch (error) {
             throw new Error(error.response?.data?.error || 'Failed to revoke other sessions');
         }
@@ -155,17 +156,13 @@ const useAuthStore = create((set, get) => ({
 
     // Logout
     logout: async () => {
-        const refreshToken = localStorage.getItem('refreshToken');
-        if (refreshToken) {
-            try {
-                await api.post('/auth/logout', { refreshToken });
-            } catch (err) {
-                console.error('Logout API failed', err);
-            }
+        try {
+            await api.post('/auth/logout', {}, { timeout: 5000 });
+        } catch (error) {
+            if (error.code !== 'ERR_CANCELED') console.warn('Server sign-out could not be confirmed.');
+        } finally {
+            if (get().isAuthenticated) endSession();
         }
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
-        set({ user: null, isAuthenticated: false, error: null });
     },
 
     // Update user in store
@@ -223,23 +220,19 @@ const useAuthStore = create((set, get) => ({
     },
 
     saveChatDraft: async (chatId, text) => {
-        try {
-            const { data } = await api.put('/users/chat-draft', { chatId, text });
-            set((state) => ({
-                user: {
-                    ...state.user,
-                    ...data.user,
-                    preferences: {
-                        ...(state.user?.preferences || {}),
-                        ...(data.user?.preferences || {}),
-                        chatDrafts: data.chatDrafts || data.user?.preferences?.chatDrafts || [],
-                    },
-                },
-            }));
-            return data.chatDrafts || [];
-        } catch (error) {
-            throw new Error(error.response?.data?.error || 'Failed to save draft');
-        }
+        const owner = get().user?._id;
+        if (!owner) return;
+        // Update the local preview immediately, including a switch before the request resolves.
+        const drafts = (get().user.preferences?.chatDrafts || []).filter(item => item.chatId !== chatId);
+        if (text.trim()) drafts.push({ chatId, text });
+        get().updateUser({ preferences: { chatDrafts: drafts } });
+        const write = async () => {
+            if (get().user?._id === owner) await api.put('/users/chat-draft', { chatId, text });
+        };
+        const next = draftWrites.then(write, write);
+        draftWrites = next;
+        await next;
+        return drafts;
     },
 
     addContact: async (userId, preferredName = '') => {
@@ -279,5 +272,11 @@ const useAuthStore = create((set, get) => ({
 
     clearError: () => set({ error: null }),
 }));
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('vibely:logout', () => {
+        useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error: null });
+    });
+}
 
 export default useAuthStore;

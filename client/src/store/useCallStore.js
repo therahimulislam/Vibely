@@ -20,6 +20,7 @@ const getInitialState = () => ({
     isMinimized: false,
     showParticipants: false,
     callMode: 'direct',
+    callId: null,
     callType: 'video',
     chatId: null,
     chatName: '',
@@ -44,6 +45,7 @@ const useCallStore = create((set, get) => ({
             ...getInitialState(),
             isCalling: true,
             callMode: 'direct',
+            callId: crypto.randomUUID(),
             recipientId,
             callerInfo: recipientInfo,
             callType,
@@ -72,6 +74,7 @@ const useCallStore = create((set, get) => ({
             return {
                 ...state,
                 isReceivingCall: true,
+                callId: payload.callId || null,
                 callMode: payload?.isGroupCall ? 'group' : 'direct',
                 callType: payload?.callType || 'video',
                 callerId: payload?.callerId || null,

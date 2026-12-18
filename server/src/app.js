@@ -46,12 +46,15 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ─── Logging ────────────────────────────────────────
-if (process.env.NODE_ENV !== 'production') {
+if (process.env.NODE_ENV === 'development') {
     app.use(morgan('dev'));
 }
 
 // ─── Rate Limiting ──────────────────────────────────
-app.use('/api', apiLimiter);
+app.use('/api', apiLimiter, (req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+});
 
 // ─── API Routes ─────────────────────────────────────
 app.use('/api/auth', authRoutes);

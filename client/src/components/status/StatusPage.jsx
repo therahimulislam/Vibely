@@ -26,7 +26,7 @@ const StatusListItem = ({ user, latestItem, latestAt, hasUnviewed, count, label,
         className="w-full rounded-[24px] border border-white/8 bg-white/5 px-4 py-4 text-left hover:bg-white/8 hover:border-primary-400/20 transition-all"
     >
         <div className="flex items-center gap-3">
-            <div className={`w-14 h-14 rounded-full p-[3px] flex-shrink-0 ${hasUnviewed ? 'bg-gradient-to-br from-[#25d366] via-[#7c5cfc] to-[#f59f00]' : 'bg-white/10'}`}>
+            <div className={`w-14 h-14 rounded-full p-[3px] flex-shrink-0 ${hasUnviewed ? 'bg-gradient-to-br from-[#25d366] via-[#11946c] to-[#f59f00]' : 'bg-white/10'}`}>
                 <div className="w-full h-full rounded-full bg-[rgba(10,12,20,0.92)] overflow-hidden flex items-center justify-center">
                     {user?.avatar ? (
                         <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" />
@@ -76,7 +76,7 @@ export default function StatusPage({
     return (
         <div className="flex-1 min-h-0 surface-elevated rounded-[28px] overflow-hidden">
             <div className="h-full overflow-y-auto">
-                <div className="sticky top-0 z-10 px-4 sm:px-6 py-4 border-b border-white/6 backdrop-blur-xl bg-[rgba(10,12,20,0.46)]">
+                <div className="sticky top-0 z-10 px-4 sm:px-6 py-4 border-b border-white/6 backdrop-blur-xl bg-[var(--pane)]">
                     <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                             <button

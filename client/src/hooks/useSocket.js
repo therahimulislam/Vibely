@@ -8,13 +8,15 @@ import useChatStore from '../store/useChatStore';
 import useCallStore from '../store/useCallStore';
 import useStatusStore from '../store/useStatusStore';
 import useReminderStore from '../store/useReminderStore';
-import { API_URL } from '../api/axios';
+import useOutbox from '../store/useOutbox';
+import { API_URL, refreshAccess, endSession } from '../api/axios';
 import { normalizeSocketUrl } from '../utils/env';
 
 const SOCKET_URL = normalizeSocketUrl(import.meta.env.VITE_SOCKET_URL, API_URL);
 
 let socketInstance = null;
-let socketToken = null;
+let renewTimer;
+let retryTimer;
 let listenersBound = false;
 let audioContext = null;
 
@@ -129,32 +131,68 @@ export const getSocket = () => socketInstance;
 const bindSocketListeners = () => {
     if (!socketInstance || listenersBound) return;
 
-    socketInstance.on('connect', () => {
-        console.log('Socket connected');
+    const socket = socketInstance;
+    let connectedBefore = false;
+    const renew = async () => {
+        if (socket !== socketInstance) return;
+        clearTimeout(retryTimer);
+        try {
+            await refreshAccess();
+            if (socket === socketInstance && !socket.connected) socket.connect();
+        } catch {
+            if (socket === socketInstance) retryTimer = setTimeout(renew, 5000);
+        }
+    };
+    renewTimer = setInterval(renew, 12 * 60 * 1000);
+    socket.on('connect', async () => {
+        useOutbox.getState().connect(socket);
+        if (connectedBefore) {
+            const chatId = useChatStore.getState().activeChat?._id;
+            await useChatStore.getState().fetchChats();
+            if (socket !== socketInstance) return;
+            const state = useChatStore.getState();
+            if (chatId && state.activeChat?._id === chatId) state.setActiveChat(state.activeChat);
+            useStatusStore.getState().fetchStatuses();
+        }
+        connectedBefore = true;
     });
-
-    socketInstance.on('connect_error', (err) => {
-        console.error('Socket connection error:', err.message);
+    socket.on('disconnect', reason => {
+        useOutbox.getState().disconnect();
+        useChatStore.getState().setOnlineUsers([]);
+        if (reason === 'io server disconnect' && useAuthStore.getState().isAuthenticated) {
+            retryTimer = setTimeout(() => { if (socket === socketInstance && !socket.connected) socket.connect(); }, 3000);
+        }
     });
-
-    socketInstance.on('receiveMessage', ({ message, chatId }) => {
+    socket.on('connect_error', err => {
+        connectedBefore = true;
+        if (err.data?.code === 'TOKEN_EXPIRED') renew();
+        if (err.data?.code === 'SERVICE_UNAVAILABLE') {
+            retryTimer = setTimeout(() => { if (socket === socketInstance) socket.connect(); }, 5000);
+        }
+        if (['SESSION_REVOKED', 'INVALID_TOKEN'].includes(err.data?.code)) endSession();
+    });
+    socket.on('tokenExpired', renew);
+    socket.on('sessionRevoked', endSession);
+    socket.on('chatsChanged', () => useChatStore.getState().fetchChats());
+    socket.on('privacyChanged', data => useAuthStore.getState().updateUser(data));
+    socket.on('blocksChanged', data => useAuthStore.getState().updateUser(data));
+    socket.on('receiveMessage', ({ message, chatId }) => {
+        socket.emit('delivered', { chatId, messageIds: [message._id] });
         const chatStore = useChatStore.getState();
-        const knownChat = (chatStore.chats || []).some((chat) => sameId(chat._id, chatId));
-        useChatStore.getState().addMessage(message);
-        if (!knownChat) {
-            chatStore.fetchChats().catch(() => { });
-        }
-        notifyIncomingMessage({ message, chatId });
-
-        if (useChatStore.getState().activeChat?._id === chatId) {
-            socketInstance?.emit('messageSeen', {
-                chatId,
-                senderId: message.senderId._id || message.senderId,
-            });
-        }
+        const fresh = chatStore.addMessage(message);
+        if (!chatStore.chats.some(chat => sameId(chat._id, chatId))) chatStore.fetchChats();
+        if (fresh) notifyIncomingMessage({ message, chatId });
+    });
+    socket.on('messageDelivered', ({ chatId, messageId }) => {
+        useChatStore.getState().applyReceipt(chatId, [messageId], 'delivered');
+    });
+    socket.on('readSync', ({ chatId, through }) => {
+        const state = useChatStore.getState();
+        if (state.chats.some(c => c._id === chatId && c.lastMessage?._id === through)) state.clearUnread(chatId);
     });
 
-    socketInstance.on('messageSent', ({ message, scheduledMessageId }) => {
+    socketInstance.on('messageSent', ({ message, scheduledMessageId, tempId }) => {
+        if (tempId) useOutbox.getState().remove(tempId);
         const chatStore = useChatStore.getState();
         const knownChat = (chatStore.chats || []).some((chat) => sameId(chat._id, message.chatId));
         chatStore.addMessage(message);
@@ -174,8 +212,8 @@ const bindSocketListeners = () => {
         useChatStore.getState().removeMessage(messageId, type);
     });
 
-    socketInstance.on('messagesSeen', ({ chatId }) => {
-        useChatStore.getState().setMessagesSeen(chatId);
+    socketInstance.on('messagesSeen', ({ chatId, ids }) => {
+        useChatStore.getState().applyReceipt(chatId, ids, 'seen');
     });
 
     socketInstance.on('messageError', ({ error }) => {
@@ -208,10 +246,6 @@ const bindSocketListeners = () => {
         useCallStore.getState().receiveCall(payload);
     });
 
-    socketInstance.on('callRejected', () => {
-        useCallStore.getState().endCall();
-    });
-
     socketInstance.on('mediaToggled', ({ userId, type, enabled }) => {
         useCallStore.getState().setParticipantMediaState(userId, type, enabled);
     });
@@ -242,15 +276,27 @@ const bindSocketListeners = () => {
 const disconnectSocket = () => {
     if (socketInstance) {
         socketInstance.disconnect();
+        socketInstance.removeAllListeners();
         socketInstance = null;
     }
-    socketToken = null;
+    clearInterval(renewTimer);
+    clearTimeout(retryTimer);
     listenersBound = false;
     useChatStore.getState().setOnlineUsers([]);
 };
 
+window.addEventListener('vibely:renew', ({ detail: token }) => {
+    if (socketInstance?.connected) socketInstance.emit('renewSession', { token });
+});
+window.addEventListener('vibely:logout', () => {
+    disconnectSocket();
+    useCallStore.getState().endCall();
+    for (const store of [useStatusStore, useReminderStore]) store.setState(store.getInitialState(), true);
+    toast.dismiss();
+});
+
 const useSocket = () => {
-    const { isAuthenticated } = useAuthStore();
+    const isAuthenticated = useAuthStore(state => state.isAuthenticated);
 
     useEffect(() => {
         if (!isAuthenticated) {
@@ -261,34 +307,28 @@ const useSocket = () => {
         const token = localStorage.getItem('accessToken');
         if (!token) return;
 
-        if (!socketInstance || socketToken !== token) {
+        if (!socketInstance) {
             disconnectSocket();
             socketInstance = io(SOCKET_URL, {
-                auth: { token },
+                auth: done => done({ token: localStorage.getItem('accessToken') }),
                 transports: ['websocket', 'polling'],
-                reconnectionAttempts: 5,
                 reconnectionDelay: 1000,
             });
-            socketToken = token;
         }
 
         bindSocketListeners();
     }, [isAuthenticated]);
 
     const sendMessage = useCallback((data) => {
-        socketInstance?.emit('sendMessage', data);
+        useOutbox.getState().enqueue(data);
     }, []);
 
     const emitTyping = useCallback((chatId, recipientId) => {
-        socketInstance?.emit('typing', { chatId, recipientId });
+        socketInstance?.volatile.emit('typing', { chatId, recipientId });
     }, []);
 
     const emitStopTyping = useCallback((chatId, recipientId) => {
-        socketInstance?.emit('stopTyping', { chatId, recipientId });
-    }, []);
-
-    const emitMessageSeen = useCallback((chatId, senderId) => {
-        socketInstance?.emit('messageSeen', { chatId, senderId });
+        socketInstance?.volatile.emit('stopTyping', { chatId, recipientId });
     }, []);
 
     const emitReaction = useCallback((messageId, emoji, recipientId) => {
@@ -298,7 +338,6 @@ const useSocket = () => {
     const emitDeleteMessage = useCallback((messageId, chatId, recipientId, type = 'me') => {
         if (!socketInstance) return;
         socketInstance.emit('deleteMessage', { messageId, chatId, recipientId, type });
-        useChatStore.getState().removeMessage(messageId, type);
     }, []);
 
     const emitEditMessage = useCallback((messageId, text, recipientId) => {
@@ -310,7 +349,6 @@ const useSocket = () => {
         sendMessage,
         emitTyping,
         emitStopTyping,
-        emitMessageSeen,
         emitReaction,
         emitDeleteMessage,
         emitEditMessage,

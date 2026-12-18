@@ -1,0 +1,189 @@
+import { test, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+import { fileURLToPath } from 'node:url';
+
+const vite = await createServer({
+    root: fileURLToPath(new URL('../', import.meta.url)),
+    configFile: false, envFile: false, logLevel: 'silent',
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+});
+after(() => vite.close());
+const load = async path => (await vite.ssrLoadModule('/src/' + path + '.js')).default;
+const api = await load('api/axios');
+const auth = await load('store/useAuthStore');
+const store = await load('store/useChatStore');
+const state = store.getState;
+const A = { _id: 'A' }, B = { _id: 'B' };
+const message = (chatId, id = chatId) => ({ _id: id, chatId, senderId: 'peer', createdAt: '2026-12-17' });
+let pending;
+beforeEach(() => {
+    store.setState(store.getInitialState(), true);
+    auth.setState({ user: { _id: 'me' }, isAuthenticated: true });
+    store.setState({ chats: [A,B] });
+    pending = [];
+    // Deliberately ignore AbortSignal to exercise the stale response guard.
+    api.get = url => new Promise(resolve => pending.push((...rows) => resolve({
+        data: { messages: rows, scheduledMessages: rows, pinnedMessages: rows, results: rows, pagination: { hasMore: true } },
+    })));
+});
+const loadChat = chat => {
+    const done = state().setActiveChat(chat);
+    const requests = pending.splice(0);
+    return async (...items) => {
+        requests.forEach(resolve => resolve(...items));
+        await done;
+    };
+};
+
+test('late A results cannot change B history, pins or schedule', async () => {
+    const a = loadChat(A), b = loadChat(B);
+    await b(message('B'));
+    await a(message('A'));
+    for (const key of ['messages','pinnedMessages','scheduledMessages']) {
+        assert.deepEqual(state()[key].map(m => m.chatId), ['B']);
+    }
+});
+test('A → B → A drops stale pages and searches, including same chat', async () => {
+    await loadChat(A)(message('A'));
+    const page = state().loadMoreMessages(), search = state().searchChatMessages('A');
+    const stale = pending.splice(0);
+    await loadChat(B)();
+    await loadChat(A)(message('A','fresh'));
+    stale.forEach(resolve => resolve(message('A','stale')));
+    await Promise.all([page,search]);
+    assert.deepEqual(state().messages.map(m => m._id), ['fresh']);
+    assert.deepEqual(state().messageSearchResults, []);
+});
+test('duplicate background event adds only one unread', async () => {
+    await loadChat(B)();
+    state().addMessage(message('A'));
+    state().addMessage(message('A'));
+    assert.equal(state().chats.find(c=>c._id==='A').unreadCount.me,1);
+});
+test('the first page merges a concurrent live message once', async () => {
+    const finish = loadChat(A);
+    state().addMessage(message('A','live'));
+    await finish(message('A','old'));
+    assert.deepEqual(state().messages.map(m=>m._id).sort(),['live','old']);
+});
+test('logout invalidates pending reads and clears the previous account', async () => {
+    const a = loadChat(A);
+    auth.setState({user:null,isAuthenticated:false});
+    await a(message('A'));
+    assert.deepEqual(state().messages,[]);
+    assert.deepEqual(state().chats,[]);
+});
+
+test('late delivery acknowledgements never downgrade seen messages or other chats', async () => {
+    await loadChat(A)(message('A','first'));
+    state().applyReceipt('A',['first'],'seen');
+    state().applyReceipt('A',['first'],'delivered');
+    assert.equal(state().messages[0].status,'seen');
+    await loadChat(B)(message('B','second'));
+    state().applyReceipt('A',['first'],'seen');
+    assert.equal(state().messages[0].status,undefined);
+});
+
+test('offline text keeps one ID across disconnect, retry and duplicate confirmation', async () => {
+    const queue = await load('store/useOutbox');
+    await loadChat(A)();
+    const outbox = queue.getState;
+    const ids = [];
+    let confirm;
+    const socket = {
+        connected: true, timeout() { return this; },
+        emitWithAck(event, payload) {
+            assert.equal(event, 'sendMessage');
+            ids.push(payload.clientMessageId);
+            return new Promise(resolve => { confirm = resolve; });
+        },
+    };
+    outbox().enqueue({chatId:'A',text:'test'});
+    assert.equal(outbox().items[0].state,'queued');
+    outbox().connect(socket);
+    assert.equal(outbox().items[0].state,'sending');
+    outbox().disconnect();
+    outbox().connect(socket);
+    confirm({error:'Unconfirmed'});
+    await new Promise(setImmediate);
+    assert.equal(outbox().items[0].state,'failed');
+    outbox().retry(ids[0]);
+    const row={...message('A','saved'),senderId:'me'};
+    state().addMessage(row);
+    confirm({message:row});
+    await new Promise(setImmediate);
+    assert.equal(ids.length,3);
+    assert.equal(new Set(ids).size,1);
+    assert.equal(outbox().items.length,0);
+    assert.equal(state().messages.length,1);
+    outbox().disconnect();
+    outbox().enqueue({chatId:'A',text:'clear me'});
+    auth.setState({user:null,isAuthenticated:false});
+    assert.equal(outbox().items.length,0);
+});
+
+test('deletion clears the preview, the reply target and an in-flight quoted excerpt', async () => {
+    const finish = loadChat(A);
+    const row = { ...message('A','source'), text:'gone', fileUrl:'private' };
+    state().addMessage(row);
+    state().setReplyingTo(row);
+    state().removeMessage(row._id, 'me');
+    await finish(row, { ...message('A','quote'), replyTo:row });
+    assert.equal(state().messages.length,1);
+    assert.equal(state().messages[0].replyTo.text,undefined);
+    assert.equal(state().messages[0].replyTo.fileUrl,undefined);
+    assert.equal(state().replyingTo,null);
+    assert.equal(state().activeChat.lastMessage,null);
+});
+
+test('an older inbox response cannot erase a concurrent unread', async () => {
+    const calls=[];
+    api.get=() => new Promise(resolve => calls.push(chats => resolve({data:{chats}})));
+    const fetching=state().fetchChats();
+    state().addMessage(message('A','new'));
+    calls.shift()([A,B]);
+    await new Promise(setImmediate);
+    calls.shift()([{...A,lastMessage:message('A','new'),unreadCount:{me:1}},B]);
+    await fetching;
+    assert.equal(state().chats[0].unreadCount.me,1);
+    assert.equal(state().chats[0].lastMessage._id,'new');
+});
+
+test('encrypted queue restores after a reload and clears at logout', {timeout:4000}, async t => {
+    const queue = await load('store/useOutbox');
+    const saved = new Map();
+    const { promise, resolve } = Promise.withResolvers();
+    for (const [name, value] of Object.entries({
+        localStorage: {getItem: () => 'fixture-session'},
+        sessionStorage: {
+            setItem: (k,v) => { saved.set(k,v); resolve([k,v]); },
+            getItem: k => saved.get(k),
+            removeItem: k => saved.delete(k),
+        },
+    })) {
+        const original = Object.getOwnPropertyDescriptor(globalThis,name);
+        Object.defineProperty(globalThis,name,{ configurable:true, value });
+        t.after(() => {
+            if (original) Object.defineProperty(globalThis,name,original);
+            else delete globalThis[name];
+        });
+    }
+    queue.getState().enqueue({chatId:'A',text:'private fixture'});
+    const [key, ciphertext] = await promise;
+    assert.equal(ciphertext.includes('private fixture'),false);
+    const id=queue.getState().items[0].payload.clientMessageId;
+    auth.setState({user:null,isAuthenticated:false});
+    assert.equal(saved.size,0);
+    saved.set(key,ciphertext);
+    const restored = Promise.withResolvers();
+    const unsubscribe = queue.subscribe(state=>{ if(state.items.length) restored.resolve(state.items[0]); });
+    auth.setState({user:{_id:'me'},isAuthenticated:true});
+    const row=await restored.promise;
+    unsubscribe();
+    assert.equal(row.payload.clientMessageId,id);
+    assert.equal(row.payload.text,'private fixture');
+    auth.setState({user:null,isAuthenticated:false});
+    assert.equal(saved.size,0);
+});

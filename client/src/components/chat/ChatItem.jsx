@@ -1,10 +1,10 @@
 // client/src/components/chat/ChatItem.jsx
-// Premium chat list item — Aurora Dark design
+
 
 import { formatTime, formatMessagePreview } from '../../utils/formatters';
 import { Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
-import { motion } from 'framer-motion';
+
 
 const MessageTypeIcon = ({ lastMsg }) => {
     if (!lastMsg) return null;
@@ -20,7 +20,7 @@ const MessageTypeIcon = ({ lastMsg }) => {
 
 const MessageStatusIcon = ({ msg, isOwn }) => {
     if (!isOwn || !msg) return null;
-    if (msg.status === 'seen') return <CheckCheck className="w-3 h-3 text-cyan-400 flex-shrink-0" />;
+    if (msg.status === 'seen') return <CheckCheck className="w-3 h-3 text-primary-400 flex-shrink-0" />;
     if (msg.status === 'delivered') return <CheckCheck className="w-3 h-3 opacity-40 flex-shrink-0" />;
     return <Check className="w-3 h-3 opacity-40 flex-shrink-0" />;
 };
@@ -47,7 +47,7 @@ export default function ChatItem({
         : displayUser.isGroup
             ? 'Group created'
             : 'Say hello 👋';
-    const isArchived = chat.archivedBy?.length > 0;
+    const isArchived = chat.archivedBy?.includes(currentUserId);
     const hasDraft = !!draftText.trim() && chat.requestStatus !== 'pending';
     const isOwnLastMsg = lastMsg && (
         (lastMsg.senderId?._id || lastMsg.senderId) === currentUserId
@@ -71,35 +71,10 @@ export default function ChatItem({
     const previewText = getPreviewText();
 
     return (
-        <motion.button
-            onClick={onClick}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.985 }}
-            transition={{ duration: 0.16, ease: 'easeOut' }}
-            className={`w-full flex items-center gap-3 p-3 rounded-[20px] transition-all duration-200 text-left relative border ${
-                isActive
-                    ? 'border-[rgba(124,109,255,0.28)] shadow-[0_8px_28px_rgba(124,109,255,0.14),inset_0_1px_0_rgba(255,255,255,0.06)]'
-                    : 'border-transparent hover:border-[rgba(255,255,255,0.05)]'
-            }`}
-            style={isActive ? {
-                background: 'linear-gradient(135deg, rgba(124,109,255,0.14) 0%, rgba(157,78,221,0.08) 100%)',
-            } : undefined}
-        >
-            {/* Active left accent bar */}
-            {isActive && (
-                <div
-                    className="absolute left-0 top-[20%] bottom-[20%] w-[3px] rounded-r-full"
-                    style={{ background: 'var(--gradient-primary)' }}
-                />
-            )}
-
-            {/* Avatar */}
+        <button onClick={onClick} aria-current={isActive ? 'true' : undefined}
+            className="chat-row w-full flex items-center gap-3 text-left relative">
             <div className="relative flex-shrink-0">
-                <div className={`w-12 h-12 rounded-full overflow-hidden ${
-                    isOnline ? 'ring-[2.5px] ring-emerald-400/70' : 'ring-1 ring-white/10'
-                }`}
-                    style={isOnline ? { boxShadow: '0 0 0 4px rgba(34,197,94,0.12)' } : undefined}
-                >
+                <div className="w-12 h-12 rounded-full overflow-hidden">
                     {displayUser.avatar ? (
                         <img src={displayUser.avatar} alt={displayUser.name} className="w-full h-full object-cover" />
                     ) : (
@@ -111,8 +86,8 @@ export default function ChatItem({
                     )}
                 </div>
                 {isOnline && (
-                    <div className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 animate-pulse-online"
-                        style={{ borderColor: 'var(--color-bg, rgba(10,13,24,1))' }}
+                    <div className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2"
+                        style={{ borderColor: 'var(--pane)' }}
                     />
                 )}
             </div>
@@ -122,8 +97,8 @@ export default function ChatItem({
                 {/* Top row: name + timestamp */}
                 <div className="flex items-center justify-between gap-2 mb-0.5">
                     <div className="flex items-center gap-1.5 min-w-0">
-                        <h3 className={`text-sm font-semibold truncate leading-tight ${
-                            unreadCount > 0 ? 'opacity-100' : 'opacity-88'
+                        <h3 className={`text-[15px] font-semibold truncate leading-tight ${
+                            unreadCount > 0 ? 'opacity-100' : 'opacity-100'
                         }`}>
                             {displayUser.name}
                         </h3>
@@ -134,7 +109,7 @@ export default function ChatItem({
                         {isOwnLastMsg && <MessageStatusIcon msg={lastMsg} isOwn={true} />}
                         {lastMsg && (
                             <span className={`text-[11px] tabular-nums ${
-                                unreadCount > 0 ? 'text-primary-300 font-semibold' : 'opacity-38'
+                                unreadCount > 0 ? 'text-primary-300 font-semibold' : 'muted'
                             }`}>
                                 {formatTime(lastMsg.createdAt || chat.updatedAt)}
                             </span>
@@ -144,12 +119,12 @@ export default function ChatItem({
 
                 {/* Bottom row: preview + unread */}
                 <div className="flex items-center justify-between gap-2">
-                    <div className={`text-xs truncate flex items-center gap-1 min-w-0 ${
+                    <div className={`text-[13px] truncate flex items-center gap-1 min-w-0 ${
                         isTyping
                             ? 'text-primary-300'
                             : hasDraft
-                                ? 'text-amber-300'
-                                : 'opacity-48'
+                                ? 'draft-color'
+                                : 'muted'
                     }`}>
                         {isTyping ? (
                             <span className="flex items-center gap-1.5">
@@ -178,7 +153,7 @@ export default function ChatItem({
                     {/* Unread badge */}
                     {unreadCount > 0 && (
                         <span
-                            className="ml-1 min-w-[20px] h-[20px] px-1.5 rounded-full text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0 pulse-badge"
+                            className="ml-1 min-w-[20px] h-[20px] px-1.5 rounded-full text-[10px] font-bold text-white flex items-center justify-center flex-shrink-0"
                             style={{ background: 'var(--gradient-primary)' }}
                         >
                             {unreadCount > 99 ? '99+' : unreadCount}
@@ -194,6 +169,6 @@ export default function ChatItem({
                     </div>
                 )}
             </div>
-        </motion.button>
+        </button>
     );
 }

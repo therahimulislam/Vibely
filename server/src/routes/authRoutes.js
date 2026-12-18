@@ -8,11 +8,25 @@ const { authenticate } = require('../middleware/auth');
 const { validateSignup, validateLogin, validateOTP, validateResetPassword } = require('../middleware/validate');
 const { authLimiter, otpLimiter } = require('../middleware/rateLimiter');
 
+const { body, validationResult } = require('express-validator');
+const rateLimit = require('express-rate-limit');
+const emailInput = [
+    body('email').isString().trim().isEmail().normalizeEmail(),
+    (req, res, next) => validationResult(req).isEmpty() ? next() : res.status(400).json({ error: 'Invalid email' }),
+];
+const accountLimit = max => rateLimit({
+    windowMs: 10 * 60 * 1000, max,
+    keyGenerator: req => req.body.email,
+    message: { error: 'Too many code attempts. Try again later.' },
+});
+const requestLimit = accountLimit(5);
+const verifyLimit = accountLimit(8);
+
 router.post('/signup', authLimiter, validateSignup, authController.signup);
-router.post('/send-otp', otpLimiter, authController.sendOTP);
-router.post('/forgot-password', otpLimiter, authController.forgotPassword);
-router.post('/verify-otp', authLimiter, validateOTP, authController.verifyOTP);
-router.post('/reset-password', authLimiter, validateResetPassword, authController.resetPassword);
+router.post('/send-otp', otpLimiter, emailInput, requestLimit, authController.sendOTP);
+router.post('/forgot-password', otpLimiter, emailInput, requestLimit, authController.forgotPassword);
+router.post('/verify-otp', authLimiter, validateOTP, verifyLimit, authController.verifyOTP);
+router.post('/reset-password', authLimiter, validateResetPassword, verifyLimit, authController.resetPassword);
 router.post('/login', authLimiter, validateLogin, authController.login);
 router.post('/google', authLimiter, authController.googleAuth);
 router.post('/refresh', authController.refreshToken);

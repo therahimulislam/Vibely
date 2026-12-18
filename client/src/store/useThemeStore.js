@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'theme';
-const DARK_THEME_COLOR = '#0f1320';
-const LIGHT_THEME_COLOR = '#eef2ff';
+const DARK_THEME_COLOR = '#0f201e';
+const LIGHT_THEME_COLOR = '#f6f6f0';
 
 const getPreferredTheme = () => {
     if (typeof window === 'undefined') return 'dark';

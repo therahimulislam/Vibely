@@ -4,18 +4,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#7c5cfc" />
+  <meta name="theme-color" content="#086954" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="description"
-    content="Vibely - Modern real-time messaging platform with end-to-end encrypted video calls" />
+    content="Vibely brings your messages, voice calls and video chats together." />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/icons/icon-192.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/vibely.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Poppins:wght@500;600;700&display=swap"
-    rel="stylesheet" />
   <script>
     (() => {
       const savedTheme = localStorage.getItem('theme');
@@ -28,7 +26,7 @@
       root.style.colorScheme = theme;
       const themeColor = document.querySelector('meta[name="theme-color"]');
       if (themeColor) {
-        themeColor.setAttribute('content', theme === 'dark' ? '#0f1320' : '#eef2ff');
+        themeColor.setAttribute('content', theme === 'dark' ? '#0f201e' : '#f6f6f0');
       }
       const appleBar = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
       if (appleBar) {
@@ -36,7 +34,7 @@
       }
     })();
   </script>
-  <title>Vibely | Messaging Web</title>
+  <title>Vibely · Messages and calls</title>
 </head>
 
 <body class="font-sans antialiased">

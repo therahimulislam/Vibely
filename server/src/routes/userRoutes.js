@@ -7,7 +7,15 @@ const userController = require('../controllers/userController');
 const { authenticate } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 
+const privacy = require('../controllers/privacyController');
+const rateLimit = require('express-rate-limit');
 router.use(authenticate);
+router.put('/privacy/presence', privacy.presence);
+router.put('/:id/block', privacy.setBlock);
+router.delete('/:id/block', privacy.setBlock);
+router.post('/:id/report', rateLimit({ windowMs: 60000, max: 5 }), privacy.report);
+router.get('/moderation/reports', privacy.reviewAccess, privacy.queue);
+router.patch('/moderation/reports/:id', privacy.reviewAccess, privacy.review);
 
 router.get('/', userController.getUsers);
 router.get('/contacts/list', userController.getContacts);

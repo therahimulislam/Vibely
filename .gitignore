@@ -5,3 +5,6 @@ build/
 .DS_Store
 *.log
 .vscode/
+
+/test-results/
+/playwright-report/

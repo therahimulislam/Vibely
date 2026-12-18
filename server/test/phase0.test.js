@@ -1,0 +1,236 @@
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const mongoose = require('mongoose');
+const { io } = require('../../client/node_modules/socket.io-client');
+const { start } = require('./fixture');
+let app, alice, bob, a, b, chat, Message, Chat, User;
+const sockets = [];
+const wait = async (s, event) => (await once(s,event,{signal: AbortSignal.timeout(4000)}))[0];
+async function request(path, token, body, method = body ? 'POST' : 'GET', expected = 200) {
+    const res = await fetch(app.url + '/api/' + path, {
+        method, headers: { 'Content-Type':'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(()=>({}));
+    assert.equal(res.status, expected, path + ' ' + (data.error || res.status));
+    return data;
+}
+async function connect(token, event='connect') {
+    const s = io(app.url, { auth: { token }, forceNew:true, reconnection:false, transports:['websocket'] });
+    sockets.push(s);
+    await wait(s,event);
+    return s;
+}
+async function login(name, deviceId = name) {
+    return request('auth/login', null, { email: name+'@example.com', password:'test-pass', deviceId });
+}
+before(async () => {
+    app = await start();
+    ({ Message, Chat, User } = mongoose.models);
+    for (const username of ['alice','bobby']) {
+        await User.create({ username, name: username, email: username+'@example.com', password:'test-pass', isVerified:true });
+    }
+    alice = await login('alice');
+    bob = await login('bobby');
+    a = await connect(alice.accessToken);
+    b = await connect(bob.accessToken);
+    chat = await Chat.create({ participants: [alice.user._id, bob.user._id] });
+});
+after(async () => {
+    for (const s of sockets) s.disconnect();
+    if (app) await app.stop();
+});
+test('concurrent socket and HTTP sends share a durable ID, counters and receipts',async () => {
+    const chatId = String(chat._id);
+    const data = {chatId,text:'hello',clientMessageId:crypto.randomUUID()};
+    const incoming=wait(b,'receiveMessage');
+    const [socket, http] = await Promise.all([
+        a.timeout(4000).emitWithAck('sendMessage',data),
+        request('messages/send',alice.accessToken,data,'POST',201),
+    ]);
+    const {message} = await incoming;
+    assert.equal(message._id,http.message._id);
+    assert.equal(socket.message._id,message._id);
+    assert.equal(await Message.countDocuments({chatId}),1);
+    assert.equal((await Chat.findById(chatId)).unreadCount.get(bob.user._id),1);
+    const { chats } = await request('chats', bob.accessToken);
+    assert.deepEqual(chats[0].unreadCount, { [bob.user._id]: 1 });
+    assert.equal(message.status,'sent');
+    const delivered = wait(a,'messageDelivered');
+    b.emit('delivered',{chatId,messageIds:[message._id]});
+    assert.equal((await delivered).messageId,message._id);
+    const seen=wait(a,'messagesSeen');
+    await request('messages/seen',bob.accessToken,{chatId,through:message._id},'PATCH');
+    assert.deepEqual((await seen).ids,[message._id]);
+    assert.equal((await Message.findById(message._id)).status,'seen');
+    const conflict = await a.timeout(4000).emitWithAck('sendMessage',{...data,text:'changed'});
+    assert.equal(conflict.code,409);
+});
+test('a failed inbox update rolls back the message and retry commits once', async t => {
+    const data = { chatId: String(chat._id), text: 'Retry this', clientMessageId: crypto.randomUUID() };
+    const fail = t.mock.method(Chat, 'updateOne', async () => { throw new Error('simulated write failure'); });
+    const result = await a.timeout(4000).emitWithAck('sendMessage', data);
+    fail.mock.restore();
+    assert.equal(result.code, 500);
+    assert.equal(await Message.countDocuments({clientMessageId:data.clientMessageId}), 0);
+    const first = await a.timeout(4000).emitWithAck('sendMessage', data);
+    const retry = await request('messages/send', alice.accessToken, data, 'POST', 201);
+    assert.equal(first.message._id, retry.message._id);
+    assert.equal(await Message.countDocuments({clientMessageId:data.clientMessageId}), 1);
+});
+
+test('presence requires accepted, unblocked contacts and reciprocal permission', async () => {
+    const { audience } = require('../src/services/privacy');
+    const from = alice.user._id;
+    const to = bob.user._id;
+    assert.deepEqual(await audience(from), [to]);
+    const offline = wait(a, 'onlineUsers');
+    await request('users/privacy/presence', bob.accessToken, {hidePresence:true}, 'PUT');
+    assert.deepEqual((await offline).userIds, []);
+    assert.deepEqual(await audience(to), []);
+    assert.deepEqual(await audience(from), []);
+    await request('users/privacy/presence', bob.accessToken, {hidePresence:false}, 'PUT');
+    const pending=await Chat.create({participants:[from, new mongoose.Types.ObjectId()],requestStatus:'pending'});
+    const deny=wait(a,'callError');
+    a.emit('callUser', {callId:crypto.randomUUID(),recipientId:String(pending.participants[1]),offer:{type:'offer'}});
+    await deny;
+    await Chat.findByIdAndDelete(pending._id);
+});
+
+test('simultaneous refresh requests preserve a valid device session', async () => {
+    const tokens = await Promise.all([1,2].map(() => request('auth/refresh', null, { refreshToken:alice.refreshToken })));
+    for (const token of tokens) {
+        assert.equal((await request('auth/me',token.accessToken)).user._id,alice.user._id);
+    }
+});
+
+test('revocation disconnects both tabs, preserves other devices and rejects refresh', async () => {
+    const laptop=await login('alice','laptop');
+    const s=await connect(laptop.accessToken), t=await connect(laptop.accessToken);
+    const {sessions}=await request('auth/sessions',laptop.accessToken);
+    const disconnected=Promise.all([wait(s,'disconnect'),wait(t,'disconnect')]);
+    await request('auth/sessions/'+sessions.find(row=>row.isCurrent)._id,alice.accessToken,undefined,'DELETE');
+    await disconnected;
+    assert.equal(a.connected,true);
+    await request('auth/refresh',null,{refreshToken:laptop.refreshToken},'POST',401);
+    await request('auth/me',laptop.accessToken,undefined,'GET',401);
+    await connect(laptop.accessToken,'connect_error');
+});
+test('losing the acknowledgement and reconnecting on another device does not double-count', async () => {
+    const device = await login('alice', 'recovery');
+    const first = await connect(device.accessToken);
+    const data = { chatId:String(chat._id), text:'lost acknowledgement', clientMessageId:crypto.randomUUID() };
+    const before = (await Chat.findById(chat._id)).unreadCount.get(bob.user._id);
+    const echo = wait(a, 'messageSent');
+    first.emit('sendMessage', data);
+    const saved = await echo;
+    first.disconnect();
+    const next = await connect(device.accessToken);
+    const retried = await next.timeout(4000).emitWithAck('sendMessage', data);
+    assert.equal(retried.message._id, saved.message._id);
+    assert.equal((await Chat.findById(chat._id)).unreadCount.get(bob.user._id), before + 1);
+    next.disconnect();
+});
+
+test('an authenticated media grant is signed locally and bounded by message expiry', () => {
+    const { cloudinary } = require('../src/config/cloudinary');
+    cloudinary.config({cloud_name:'fixture', api_key:'fixture', api_secret:'fixture'});
+    const { mediaGrant } = require('../src/services/cloudinaryService');
+    const expiresAt = new Date(Date.now()+30000);
+    const url = new URL(mediaGrant({ protectedMedia:true, publicId:'fixture', mediaFormat:'jpg', mediaResourceType:'image', expiresAt }));
+    assert.equal(url.searchParams.get('type'), 'authenticated');
+    assert.ok(url.searchParams.has('signature'));
+    assert.equal(Number(url.searchParams.get('expires_at')), Math.floor(expiresAt.getTime()/1000));
+});
+
+test('view-once claims allow one simultaneous open and hide stored URLs from history', async () => {
+    const media=await Message.create({senderId:alice.user._id, chatId:chat._id,type:'image',fileUrl:'https://example.invalid/fixture',viewOnce:{enabled:true}});
+    const history=await request('messages/'+chat._id,bob.accessToken);
+    assert.equal(history.messages.find(m=>m._id===String(media._id)).fileUrl,'');
+    const open=()=>fetch(app.url+'/api/messages/'+media._id+'/view-once/open',{method:'POST',headers:{Authorization:'Bearer '+bob.accessToken}});
+    const results=await Promise.all([open(),open()]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,410]);
+});
+test('removed group members and expired sources lose access to history and derived content', async () => {
+    const group=await Chat.create({isGroup:true, groupName:'Test',participants:[alice.user._id,bob.user._id]});
+    const row=await Message.create({chatId:group._id,senderId:alice.user._id,text:'obsolete'});
+    const reply=await Message.create({chatId:group._id,senderId:bob.user._id,text:'reply',replyTo:row._id});
+    await Message.updateOne({_id:row._id},{$set:{expiresAt:new Date(0)}});
+    const history=await request('messages/'+group._id,bob.accessToken);
+    assert.equal(history.messages.length,1);
+    assert.equal(history.messages[0]._id,String(reply._id));
+    assert.equal(history.messages[0].replyTo.isDeleted,true);
+    assert.equal(history.messages[0].replyTo.text,undefined);
+    await Chat.updateOne({_id:group._id},{$pull:{participants:bob.user._id}});
+    await request('messages/'+group._id,bob.accessToken,undefined,'GET',403);
+    const result=await b.timeout(4000).emitWithAck('sendMessage',{chatId:String(group._id),text:'later',clientMessageId:crypto.randomUUID()});
+    assert.equal(result.code,403);
+});
+
+test('call identity is server-derived, block prevents direct sends and ringing, report queue is restricted',async () => {
+    const call={recipientId:bob.user._id,offer:{type:'offer'},callerInfo:{name:'other'},callId:crypto.randomUUID()};
+    const ring=wait(b,'incomingCall');
+    a.emit('callUser',call);
+    assert.equal((await ring).callerInfo.name,'alice');
+    await request('users/'+alice.user._id+'/block',bob.accessToken,{},'PUT');
+    const failed=wait(a,'callError');
+    a.emit('callUser',{...call,callId:crypto.randomUUID()});
+    await failed;
+    const denied=await a.timeout(4000).emitWithAck('sendMessage',{chatId:String(chat._id),text:'test',clientMessageId:crypto.randomUUID()});
+    assert.equal(denied.code,403);
+    await request('users/'+alice.user._id+'/report',bob.accessToken,{reason:'test evidence'},'POST',201);
+    await request('users/moderation/reports',alice.accessToken,undefined,'GET',403);
+    process.env.REVIEWER_IDS=bob.user._id;
+    const {reports}=await request('users/moderation/reports',bob.accessToken);
+    assert.equal(reports[0].reason,'test evidence');
+    await request('users/'+alice.user._id+'/block',bob.accessToken,undefined,'DELETE');
+});
+test('concurrent schedulers publish one message and trigger one reminder', async () => {
+    const {dispatchDueScheduledMessages,dispatchDueReminders}=require('../src/services/cronService');
+    const {ScheduledMessage,Reminder}=mongoose.models;
+    await ScheduledMessage.create({senderId:alice.user._id,chatId:chat._id,text:'due',scheduledFor:new Date(0)});
+    await Promise.all([dispatchDueScheduledMessages(app.io), dispatchDueScheduledMessages(app.io)]);
+    const rows=await Message.find({text:'due'});
+    assert.equal(rows.length,1);
+    await Reminder.create({userId:bob.user._id,messageId:rows[0]._id,remindAt:new Date(0)});
+    const due=wait(b,'reminderDue');
+    await Promise.all([dispatchDueReminders(app.io), dispatchDueReminders(app.io)]);
+    assert.equal((await due).reminder.status,'triggered');
+});
+test('concurrent draft writes preserve both chats, including literal dollar prefixes', async () => {
+    const group = await Chat.create({ isGroup:true, groupName:'Drafts', participants:[alice.user._id,bob.user._id] });
+    const write = (chatId,text) => request('users/chat-draft',alice.accessToken,{chatId,text},'PUT');
+    await Promise.all([write(group._id, 'a group'),write(chat._id, '$5 at the gate')]);
+    const { user } = await request('auth/me',alice.accessToken);
+    assert.deepEqual(user.preferences.chatDrafts.map(row=>row.text).sort(), ['$5 at the gate','a group']);
+    assert.equal((await write(chat._id,'')).chatDrafts.length,1);
+});
+
+test('expired reset codes cannot change the password', async () => {
+    const email = 'alice@example.com';
+    await request('auth/forgot-password', null, {email});
+    for (let i=0; i<40 && !app.codes.has(email); i++) await new Promise(resolve => setTimeout(resolve,10));
+    const otp = app.codes.get(email);
+    assert.match(otp,/^\d{6}$/);
+    await User.updateOne({email}, {$set:{resetOtpExpiry:new Date(0)}});
+    await request('auth/reset-password', null, {email, otp, newPassword:'new-password'}, 'POST', 400);
+    assert.equal(a.connected,true);
+});
+
+test('password recovery is generic, single-use, and ends all sessions',async () => {
+    const email='bobby@example.com';
+    const one=await request('auth/forgot-password',null,{email});
+    const two=await request('auth/forgot-password',null,{email:'unknown@example.com'});
+    assert.deepEqual(one,two);
+    for(let i=0;i<20 && !app.codes.has(email);i++) await new Promise(resolve=>setTimeout(resolve,10));
+    const otp=app.codes.get(email);
+    assert.match(otp,/^\d{6}$/);
+    assert.notEqual((await User.findOne({email}).select('+resetOtp')).resetOtp, otp);
+    const disconnected=wait(b,'disconnect');
+    const payload={email,otp,newPassword:'new-password'};
+    await request('auth/reset-password',null,payload);
+    await disconnected;
+    await request('auth/reset-password',null,payload,'POST',400);
+    assert.equal(a.connected,true);
+});
