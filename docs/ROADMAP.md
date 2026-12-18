@@ -1,6 +1,8 @@
 # Vibely product roadmap
 
-**In progress** · [Phase 1 everyday messaging](PHASE-1.md) builds on [Phase 0 and the Grove interface](PHASE-0.md). The interactive concept below also explores later phases.
+**In progress** · [Phase 3 privacy and recovery](PHASE-3.md) is available for local testing. Wider release depends on the security review, provider trials, restore rehearsal and load testing.
+
+Previous work includes [Phase 2 group planning](PHASE-2.md), [Phase 1 everyday messaging](PHASE-1.md) and [Phase 0 and the Grove interface](PHASE-0.md).
 
 **Proposal · 17 December 2026** · [Current features](../README.md) · [Engineering review](ENGINEERING-REVIEW.md) · [Interactive concept](preview.html)
 
@@ -12,7 +14,7 @@ The proposed first audience is recurring groups of 4–20 friends, classmates, f
 
 | What people expect | What already exists elsewhere | How Vibely should compete |
 | --- | --- | --- |
-| Private conversations | WhatsApp describes end-to-end encryption for personal messages and calls. Telegram distinguishes synced cloud chats from end-to-end encrypted Secret Chats. [WhatsApp](https://about.fb.com/news/2026/11/whatsapp-events-brings-people-together-beyond-the-group-chat/) · [Telegram](https://telegram.org/faq) | Give people control over contact, presence and devices. Publish the exact protection of each mode. Today Vibely’s server can read messages. Make reviewed default encryption a flagship release goal. |
+| Private conversations | WhatsApp describes end-to-end encryption for personal messages and calls. Telegram distinguishes synced cloud chats from end-to-end encrypted Secret Chats. [WhatsApp](https://about.fb.com/news/2026/11/whatsapp-events-brings-people-together-beyond-the-group-chat/) · [Telegram](https://telegram.org/faq) | Give people control over contact, presence and devices. Publish the exact protection of each mode. Vibely’s opt-in composer encrypts content on the device. Regular messages remain server-readable. Make reviewed default encryption a flagship release goal. |
 | Catching up | WhatsApp offers optional [unread message summaries](https://blog.whatsapp.com/catch-up-on-conversations-with-private-message-summaries). Telegram supports [topics and advanced polls](https://telegram.org/faq). | Show only confirmed changes, unresolved requests and decisions that affect me. Link every item to its source. Keep ordinary banter out of the recap. |
 | Planning together | WhatsApp has [events and guest RSVPs](https://about.fb.com/news/2026/11/whatsapp-events-brings-people-together-beyond-the-group-chat/) and [timed polls](https://about.fb.com/news/2026/08/were-upgrading-your-whatsapp-group-chats/). Telegram has [shared checklists](https://telegram.org/blog/checklists-suggested-posts). | Carry one plan from a message or poll through changes, reconfirmations and fallback arrangements. Make it clear when yesterday’s answer is out of date. |
 | Calls in a browser | WhatsApp announced [web calling, call history and device transfer](https://about.fb.com/news/2026/07/whatsapp-web-calling-new-features/). Telegram offers [group calls and screen sharing](https://telegram.org/faq). | Compete on recovery. When a call drops, keep the plan, any unanswered question and an optional voice reply together in the same chat. |

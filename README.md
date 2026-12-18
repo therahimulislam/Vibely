@@ -2,6 +2,16 @@
 
 Vibely is a web messenger for direct and group conversations, voice and video calls, and 24-hour updates. People can find each other by username, approve chat requests and keep track of messages across conversations.
 
+## Messaging, calls and status
+
+[Explore the phone and laptop experience](docs/EXPERIENCE.md). Send a chat request, preview a document, schedule a message, check call history or share a 24-hour update. Hold an inbox row or double-click it for chat options. Tap a message timestamp for seen times. Recently opened conversations display cached messages while refreshing in the background.
+
+## Phase 3 · Privacy and recovery
+
+Open **Profile & settings** from your inbox to edit your profile, choose a theme and review active devices. On first sign-in, Vibely creates an encryption key in your browser. Save a backup under **Privacy & recovery → Encryption & recovery** before changing devices. Choose **Encrypted message** from a conversation’s options to use your key. [Try the two-account walkthrough and read the deployment guide](docs/PHASE-3.md).
+
+**Local pilot.** Only the encrypted composer protects message content and its attachment from the service. Regular messages, drafts and plans remain server-readable. Use fictional data until independent review and staging tests are complete.
+
 ## Phase 2 · Group planning
 
 [Try Smart Catch Up and group plans](docs/PHASE-2.md). Open **Catch up** next to Weekend Club in the demo inbox to review a new time, reconfirm an RSVP and find a question addressed to you. Members can record decisions from messages and polls. Group admins can enable the pilot under **Conversation options**. Use non-sensitive data with consenting groups.
@@ -58,7 +68,8 @@ The roadmap and concept describe proposals. The inventory below describes featur
 - Express
 - MongoDB with Mongoose
 - Socket.IO
-- Redis (optional)
+- MongoDB change streams for optional multi-server delivery
+- TURN for production calls and VAPID for optional Web Push
 - Cloudinary
 - JWT authentication
 
@@ -146,7 +157,8 @@ JWT_SECRET=your_access_token_secret
 REFRESH_SECRET=your_refresh_token_secret
 
 CLIENT_URL=http://localhost:5173
-REDIS_URL=redis://localhost:6379
+SOCKET_CLUSTER=0
+RUN_WORKERS=1
 
 GOOGLE_CLIENT_ID=your_google_client_id
 
@@ -162,10 +174,9 @@ Notes:
 
 - `MONGO_URI`, `JWT_SECRET`, and `REFRESH_SECRET` are required.
 - `REVIEWER_IDS` optionally lists comma-separated moderator account IDs. An empty list disables review access.
-- `CLIENT_URL` is strongly recommended in production for CORS.
-- `CLIENT_URL` can be a comma-separated list of allowed frontend origins.
+- Production requires exact HTTPS origins in `CLIENT_URL` or `CLIENT_URLS` (comma-separated) and separate random JWT secrets of at least 32 characters.
 - Email signup, verification and password reset use `EMAIL_SCRIPT_URL`. Google sign-in requires matching Google client IDs. Outside the disposable demo, media uploads require Cloudinary. Set the optional public client setting `VITE_TENOR_API_KEY` for Tenor search. Local GIF uploads work without it.
-- Redis is optional. The server attempts the local address above by default. The current Redis connection alone does not enable multi-server messaging.
+- See [server settings](server/.env.example) and the [Phase 3 guide](docs/PHASE-3.md) for the relay, Web Push, recovery keys, workers and shared MongoDB adapter.
 
 #### `client/.env`
 
@@ -213,7 +224,7 @@ npm run verify
 
 Verification checks environment settings, parses the backend, runs the client and API/socket suites and builds the production frontend. Integration tests use a temporary MongoDB replica set on loopback. An initial MongoDB binary download may be required.
 
-Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. See the [messaging checks](docs/PHASE-1.md#verification) and [group pilot checks](docs/PHASE-2.md#verification-and-remaining-work).
+Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. See the [messaging checks](docs/PHASE-1.md#verification), [group pilot checks](docs/PHASE-2.md#verification-and-remaining-work) and [security tests](docs/PHASE-3.md#verification-and-release-gates).
 
 ## API Health Check
 
@@ -292,11 +303,11 @@ The frontend includes:
 
 - JWT access + refresh token auth
 - Session-aware authentication with revoke support
-- Protected requests and sockets check session-bound tokens. Revocation disconnects open sockets on the current server.
+- Protected requests and sockets check session-bound tokens. Revocation disconnects open sockets and clears associated push subscriptions. Cross-server disconnects require cluster mode.
 - Uploads are filtered by declared MIME type and limited to 50 MiB per file.
 - CORS origin validation for browser clients
 - Verification resends and password reset requests return generic responses. Codes are single-use and expire after ten minutes.
-- The server can read message text and drafts. Chat end-to-end encryption is a proposed upgrade. Timed media limits viewing in the app and cannot prevent capture by a recipient.
+- The opt-in encrypted composer uses signed, client-encrypted messages. [Review its limits](docs/PHASE-3.md#what-the-service-can-see) before use. Recipients can still capture or download content.
 
 ## Scripts
 
