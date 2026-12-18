@@ -328,7 +328,7 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 .text-bubble > p { overflow-wrap: anywhere; min-width: 0; }
 .text-bubble .bubble-time { margin-left: auto; }
 .auth-form form label + div.relative { margin-top: 7px; }
-@media (max-width: 767px) {
+@media (hover: none) {
   .thread-history .msg-action-pill { display: none; }
   .thread-history :focus-within > div > .msg-action-pill:focus-within { display: flex; max-width: 78vw; overflow-x: auto; }
 }

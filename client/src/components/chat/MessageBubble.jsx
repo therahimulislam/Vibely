@@ -44,6 +44,15 @@ const canEditOwnMessage = (message, isOwn) => {
     return Date.now() - createdAt <= EDIT_WINDOW_MS;
 };
 
+// Keep quick actions reachable when the message is against the top of the scroll area.
+function positionActions(event) {
+    const wrapper = event.currentTarget;
+    const log = wrapper.closest('.thread-history');
+    if (!log) return;
+    const top = wrapper.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    wrapper.toggleAttribute('data-actions-below', top < 52);
+}
+
 export default memo(MessageBubble);
 
 function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile, onPlanAction, planActionType }) {
@@ -212,6 +221,8 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                 <div
                     className={`message-touch max-w-[82%] sm:max-w-[72%] lg:max-w-[65%] relative min-w-0 flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
                     {...longPressHandlers}
+                    onPointerEnter={positionActions}
+                    onFocusCapture={positionActions}
                     onContextMenu={e => {
                         if (e.target.closest('input, audio, video, a, textarea')) return;
                         e.preventDefault();
@@ -221,7 +232,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                     <span aria-hidden="true" className="swipe-cue"><Reply size={17} /></span>
                     <div className={`hover-tools ${isOwn ? 'right-0' : 'left-0'}`}>
-                        <div className="msg-action-pill">
+                        <div className="msg-action-pill" role="group" aria-label="Message actions">
                             <ActionBtn icon={<SmilePlus size={16}/>} title="React" onClick={()=>setShowReactions(true)}/>
                             <ActionBtn icon={<Reply size={16}/>} title="Reply" onClick={()=>setReplyingTo(message)}/>
                             {pin && <ActionBtn icon={<Pin size={16}/>} title={isPinnedMessage?'Unpin':'Pin'} onClick={pin}/>}
@@ -533,13 +544,8 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 }
 
 // ── Sub-components ─────────────────────────────────
-function ActionBtn({ icon, title, onClick, danger }) {
-    return (
-        <button onClick={onClick} title={title}
-            className={`p-1.5 rounded-xl transition-all hover:scale-110 ${danger ? 'hover:bg-red-500/15 hover:text-red-300' : 'hover:bg-white/12'}`}>
-            <span className="opacity-60 hover:opacity-90">{icon}</span>
-        </button>
-    );
+function ActionBtn({ icon, title, onClick }) {
+    return <button onClick={onClick} title={title} aria-label={title}>{icon}</button>;
 }
 
 function PremiumModal({ title, subtitle, onClose, children }) {

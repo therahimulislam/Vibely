@@ -85,16 +85,35 @@
 .pinned-strip span { min-width: 0; }
 .pinned-strip small { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; display: block; text-overflow: ellipsis; }
 .pin-entry > button:first-child { flex-direction: column; align-items: start; gap: 3px; }
-.hover-tools { position: absolute; top: -39px; z-index: 15; opacity: 0; padding-bottom: 5px; pointer-events: none; transition: opacity .15s; }
-.hover-tools .msg-action-pill { color: var(--green); }
-.hover-tools button { width: 31px; height: 31px; display: grid; place-items: center; }
-.hover-tools button:hover { background: var(--soft); }
-.hover-tools button span { opacity: 1; }
-.hover-tools:focus-within { opacity: 1; pointer-events: auto; }
+/* One compact action surface, with reaction and overflow anchored at the ends. */
+.hover-tools {
+  position: absolute; bottom: 100%; z-index: 15; opacity: 0; padding-bottom: 4px;
+  pointer-events: none; transform: translateY(4px); transition: opacity .15s, transform .18s;
+}
+[data-actions-below] .hover-tools { top: 100%; bottom: auto; padding: 4px 0 0; }
+.hover-tools .msg-action-pill {
+  color: var(--ink); gap: 2px; padding: 4px; border-radius: 18px;
+  background: color-mix(in srgb, var(--pane) 93%, transparent); backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: inset 0 1px 0 #ffffff16, 0 5px 18px #061f1b21, 0 1px 3px #061f1b0f;
+}
+.hover-tools button {
+  width: 34px; height: 34px; display: grid; place-items: center; border-radius: 13px;
+  transition: transform .16s, color .16s, background .16s;
+}
+.hover-tools button svg { width: 17px; height: 17px; stroke-width: 1.9; }
+.hover-tools button:first-child { background: var(--soft); color: var(--green); }
+.hover-tools button:first-child svg { width: 19px; height: 19px; }
+.hover-tools button:last-child { position: relative; margin-left: 6px; color: var(--muted); }
+.hover-tools button:last-child::before {
+  content: ''; width: 1px; height: 16px; position: absolute; left: -5px; background: var(--line);
+}
+.hover-tools button:is(:hover,:focus-visible) { background: var(--green); color: var(--pane); transform: translateY(-2px); }
+.hover-tools button:active { transform: scale(.92); }
+.hover-tools:focus-within { opacity: 1; pointer-events: auto; transform: none; }
 .bubble-time { min-height: 19px; }
 .bubble-time:hover { text-decoration: underline; }
 @media(hover:hover) {
-  .message-touch:hover .hover-tools { opacity: 1; pointer-events: auto; }
+  .message-touch:hover .hover-tools { opacity: 1; pointer-events: auto; transform: none; }
 }
 @media(prefers-reduced-motion:no-preference) {
   .reaction-chip { animation: settle .18s ease-out; }
