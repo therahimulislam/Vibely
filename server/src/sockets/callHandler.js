@@ -1,307 +1,121 @@
-// WebRTC signaling for direct and group audio/video calls
-
+const history = require('../services/callHistory');
 const Chat = require('../models/Chat');
+const Call = require('../models/Call');
+const User = require('../models/User');
+const { bindDirectCalls, validDescription, validCandidate } = require('./directCalls');
 
-const activeGroupCalls = new Map();
+const profile = user => ({_id:String(user.id || user._id),name:user.name,username:user.username,avatar:user.avatar || ''});
+const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
+const groupKey = chatId => 'group:' + chatId;
+const endOfLease = () => new Date(Date.now()+90000);
+const lease = () => ({expiresAt:{$gt:new Date()}});
+const participant = (id,socket) => ({peers:{$elemMatch:{id,socket}}});
 
-const getCallRoom = (chatId) => `call:${chatId}`;
-
-const serializeUser = (user) => ({
-    _id: user._id.toString(),
-    name: user.name,
-    username: user.username,
-    avatar: user.avatar || '',
-});
-
-const getSocketIdsForUser = (onlineUsers, userId) => {
-    const socketIds = onlineUsers.get(userId?.toString?.() || userId);
-    return socketIds ? [...socketIds] : [];
-};
-
-const getGroupChat = async (chatId, userId) => Chat.findOne({
-    _id: chatId,
-    isGroup: true,
-    participants: userId,
-}).populate('participants', 'name username avatar');
-
-const trackSocketCall = (socket, chatId) => {
-    if (!socket.data.groupCalls) {
-        socket.data.groupCalls = new Set();
-    }
-    socket.data.groupCalls.add(chatId.toString());
-};
-
-const untrackSocketCall = (socket, chatId) => {
-    socket.data.groupCalls?.delete(chatId.toString());
-};
-
-const emitToUser = (io, onlineUsers, userId, eventName, payload) => {
-    getSocketIdsForUser(onlineUsers, userId).forEach((socketId) => {
-        io.to(socketId).emit(eventName, payload);
-    });
-};
-
-const getActiveGroupCall = (chatId) => activeGroupCalls.get(chatId?.toString?.() || chatId);
-
-const isCallParticipant = (call, userId) => !!call?.participants?.has(userId?.toString?.() || userId);
-
-const leaveGroupCall = ({ io, socket, chatId, endedByHost = false }) => {
-    const normalizedChatId = chatId?.toString?.() || chatId;
-    if (!normalizedChatId) return;
-
-    const call = activeGroupCalls.get(normalizedChatId);
-    if (call && call.devices.get(socket.userId) !== socket.id) return;
-    socket.leave(getCallRoom(normalizedChatId));
-    untrackSocketCall(socket, normalizedChatId);
-
-    if (!call) return;
-
-    call.participants.delete(socket.userId);
-    call.devices.delete(socket.userId);
-
-    if (endedByHost || call.hostId === socket.userId || call.participants.size === 0) {
-        for (const id of call.invited || []) {
-            io.to('user:' + id).emit('groupCallEnded', { chatId: normalizedChatId, endedBy: socket.userId });
-        }
-        io.to(getCallRoom(normalizedChatId)).emit('groupCallEnded', {
-            chatId: normalizedChatId,
-            endedBy: socket.userId,
-        });
-        io.in(getCallRoom(normalizedChatId)).socketsLeave(getCallRoom(normalizedChatId));
-        activeGroupCalls.delete(normalizedChatId);
+async function leave(io,chatId,id,socketId) {
+    const query = {_id:groupKey(chatId),...participant(id,socketId)};
+    const closed = await Call.findOneAndDelete({...query,host:id});
+    if (closed) {
+        await history.finish(io,closed);
+        io.to(closed.room).to(closed.invited.map(uid=>'user:'+uid)).emit('groupCallEnded',{chatId,endedBy:id});
+        io.in(closed.room).socketsLeave(closed.room);
         return;
     }
+    const room = await Call.findOneAndUpdate(query,{$pull:{peers:{id,socket:socketId}}});
+    if (!room) return;
+    await history.finish(io,room,{owner:id});
+    io.in(socketId).socketsLeave(room.room);
+    io.to(room.room).emit('groupParticipantLeft',{chatId,userId:id});
+}
 
-    io.to(getCallRoom(normalizedChatId)).emit('groupParticipantLeft', {
-        chatId: normalizedChatId,
-        userId: socket.userId,
+module.exports = (io,socket) => {
+    const id = socket.userId;
+    const fail = (error='Call unavailable') => socket.emit('callError',{error});
+    // Preserve signaling order while admission and device ownership checks run.
+    let chain = Promise.resolve();
+    const on = (event,handler) => socket.on(event,data=>{
+        chain = chain.then(()=>handler(data)).catch(()=>fail());
+    });
+    bindDirectCalls(io,socket,on,profile);
+
+    const enter = start => async ({chatId,callType='video'})=>{
+        if (!validId(chatId) || !['audio','video'].includes(callType)) return fail();
+        const chat = await Chat.findOne({_id:chatId,isGroup:true,participants:id});
+        if (!chat || !socket.connected) return fail();
+        const _id = groupKey(chatId);
+        const peer = {...profile(socket.user),id,socket:socket.id};
+        const info = {chatId,chatName:chat.groupName,chatAvatar:chat.groupAvatar || ''};
+        let call = await Call.findOne({_id,...lease()});
+        const starting = !call && start;
+        if (starting) {
+            const self = await User.findById(id).select('blockedUsers');
+            const invited = (await User.distinct('_id',{_id:{$in:chat.participants,$nin:[id,...self.blockedUsers]},
+                blockedUsers:{$ne:id},disableCalls:{$ne:true}})).map(String);
+            call = await Call.create({_id,chatId,room:'call:'+crypto.randomUUID(),invited,host:id,socket:socket.id,
+                kind:callType,peers:[peer],expiresAt:endOfLease()});
+        } else {
+            if (!call || (start && call.kind!==callType)) return fail('Group call unavailable');
+            if (call.peers.length>=6) return fail('This call already has six participants.');
+            if (await User.exists({_id:id,blockedUsers:call.host}) ||
+                await User.exists({_id:call.host,blockedUsers:id})) return fail();
+            call = await Call.findOneAndUpdate({_id,room:call.room,'peers.id':{$ne:id},'peers.5':{$exists:false},...lease()},
+                {$push:{peers:peer},$pull:{invited:id}},{new:true});
+            if (!call) return fail();
+            socket.to('user:'+id).emit('groupCallEnded',{chatId});
+        }
+        if (!socket.connected || !await Chat.exists({_id:chatId,participants:id})) return leave(io,chatId,id,socket.id);
+        if (starting) await history.begin(io,call);
+        else await history.answer(io,call,id);
+        socket.join(call.room);
+        socket.emit('groupCallJoined',{...info,callType:call.kind,hostId:call.host,participants:call.peers.map(profile)});
+        if (starting) {
+            for (const uid of call.invited) io.to('user:'+uid).emit('incomingCall',{...info,callerId:id,
+                callerInfo:profile(socket.user),callType,isGroupCall:true});
+        } else socket.to(call.room).emit('groupParticipantJoined',{chatId,participant:profile(socket.user),callType:call.kind});
+    };
+    on('startGroupCall',enter(true));
+    on('joinGroupCall',enter(false));
+    for (const [event,field] of [['groupCallOffer','offer'],['groupCallAnswer','answer'],['groupCallIceCandidate','candidate']]) {
+        on(event,async data=>{
+            const {chatId,targetUserId} = data;
+            if (!validId(chatId) || !validId(targetUserId) || targetUserId===id) return;
+            if (field==='candidate' ? !validCandidate(data[field]) : !validDescription(data[field],field)) return;
+            const call = await Call.findOne({_id:groupKey(chatId),...participant(id,socket.id),...lease()}).lean();
+            const peer = call?.peers.find(row=>row.id===targetUserId);
+            if (!peer) return;
+            io.to(peer.socket).emit(event,{chatId,[field]:data[field],senderId:id,senderInfo:profile(socket.user)});
+        });
+    }
+    on('toggleMedia',async ({chatId,type,enabled})=>{
+        if (!validId(chatId) || !['audio','video'].includes(type)) return;
+        const room = await Call.findOne({_id:groupKey(chatId),...participant(id,socket.id),...lease()});
+        if (room) socket.to(room.room).emit('mediaToggled',{chatId,userId:id,type,enabled:!!enabled});
+    });
+    on('declineGroupCall',async ({chatId})=>{
+        if (!validId(chatId)) return;
+        const call = await Call.findOneAndUpdate({_id:groupKey(chatId),invited:id,...lease()},{$pull:{invited:id}});
+        if (call) await history.finish(io,call,{owner:id,declined:true});
+    });
+    on('leaveGroupCall',async ({chatId})=>{
+        if (validId(chatId)) await leave(io,chatId,id,socket.id);
+    });
+    on('disconnect',async ()=>{
+        if (io.closing) return;
+        const calls = await Call.find(participant(id,socket.id)).select('_id');
+        for (const call of calls) await leave(io,call._id.slice(6),id,socket.id);
     });
 };
 
-module.exports = (io, socket, onlineUsers) => {
-    require('./directCalls').bindDirectCalls(io, socket, onlineUsers, serializeUser);
-
-    socket.on('startGroupCall', async ({ chatId, callType = 'video' }) => {
-        try {
-            const normalizedChatId = chatId?.toString?.() || chatId;
-            const chat = await getGroupChat(normalizedChatId, socket.userId);
-
-            if (!chat) {
-                socket.emit('callError', { error: 'Group chat not found' });
-                return;
-            }
-
-            const existingCall = activeGroupCalls.get(normalizedChatId);
-            if (existingCall) {
-                if (existingCall.callType !== callType) {
-                    return socket.emit('callError', { error: 'A group ' + existingCall.callType + ' call is already running' });
-                }
-                if (existingCall.devices.has(socket.userId) && existingCall.devices.get(socket.userId) !== socket.id) {
-                    return socket.emit('callError', { error: 'Already joined on another device' });
-                }
-                existingCall.devices.set(socket.userId, socket.id);
-                const wasParticipant = isCallParticipant(existingCall, socket.userId);
-                const participantInfo = serializeUser(socket.user);
-                existingCall.participants.set(socket.userId, serializeUser(socket.user));
-                socket.join(getCallRoom(normalizedChatId));
-                trackSocketCall(socket, normalizedChatId);
-                socket.emit('groupCallJoined', {
-                    chatId: normalizedChatId,
-                    chatName: chat.groupName,
-                    chatAvatar: chat.groupAvatar || '',
-                    callType: existingCall.callType,
-                    hostId: existingCall.hostId,
-                    participants: [...existingCall.participants.values()],
-                });
-
-                if (!wasParticipant) {
-                    socket.to(getCallRoom(normalizedChatId)).emit('groupParticipantJoined', {
-                        chatId: normalizedChatId,
-                        participant: participantInfo,
-                        callType: existingCall.callType,
-                    });
-                }
-                return;
-            }
-
-            const hostInfo = serializeUser(socket.user);
-            const invited = new Set();
-            activeGroupCalls.set(normalizedChatId, {
-                invited,
-                hostId: socket.userId,
-                callType,
-                participants: new Map([[socket.userId, hostInfo]]),
-                devices: new Map([[socket.userId, socket.id]]),
-            });
-
-            socket.join(getCallRoom(normalizedChatId));
-            trackSocketCall(socket, normalizedChatId);
-
-            socket.emit('groupCallJoined', {
-                chatId: normalizedChatId,
-                chatName: chat.groupName,
-                chatAvatar: chat.groupAvatar || '',
-                callType,
-                hostId: socket.userId,
-                participants: [hostInfo],
-            });
-
-            const { blockedUsers } = await require('../models/User').findById(socket.userId).select('blockedUsers');
-            const blocking = await require('../models/User').distinct('_id', { blockedUsers: socket.userId });
-            if (activeGroupCalls.get(normalizedChatId)?.invited !== invited) return;
-            const excluded = new Set([...blocking, ...blockedUsers, socket.userId].map(String));
-            chat.participants
-                .filter(participant => !excluded.has(String(participant._id)))
-                .filter((participant) => participant._id.toString() !== socket.userId)
-                .forEach((participant) => {
-                    invited.add(String(participant._id));
-                    emitToUser(io, onlineUsers, participant._id.toString(), 'incomingCall', {
-                        callerId: socket.userId,
-                        callerInfo: hostInfo,
-                        callType,
-                        isGroupCall: true,
-                        chatId: normalizedChatId,
-                        chatName: chat.groupName,
-                        chatAvatar: chat.groupAvatar || '',
-                    });
-                });
-        } catch (error) {
-            console.error('Start group call error:', error);
-            socket.emit('callError', { error: 'Failed to start group call' });
-        }
-    });
-
-    socket.on('joinGroupCall', async ({ chatId }) => {
-        try {
-            const normalizedChatId = chatId?.toString?.() || chatId;
-            const call = activeGroupCalls.get(normalizedChatId);
-            if (!call) {
-                socket.emit('callError', { error: 'This group call has already ended' });
-                return;
-            }
-
-            const chat = await getGroupChat(normalizedChatId, socket.userId);
-            if (!chat) {
-                socket.emit('callError', { error: 'Group chat not found' });
-                return;
-            }
-
-            const participantInfo = serializeUser(socket.user);
-            if (activeGroupCalls.get(normalizedChatId) !== call || call.devices.has(socket.userId)) {
-                return socket.emit('callError', { error: 'Call unavailable on this device' });
-            }
-            call.invited?.delete(socket.userId);
-            socket.to('user:' + socket.userId).emit('groupCallEnded', { chatId: normalizedChatId });
-            call.devices.set(socket.userId, socket.id);
-            call.participants.set(socket.userId, participantInfo);
-            socket.join(getCallRoom(normalizedChatId));
-            trackSocketCall(socket, normalizedChatId);
-
-            socket.emit('groupCallJoined', {
-                chatId: normalizedChatId,
-                chatName: chat.groupName,
-                chatAvatar: chat.groupAvatar || '',
-                callType: call.callType,
-                hostId: call.hostId,
-                participants: [...call.participants.values()],
-            });
-
-            socket.to(getCallRoom(normalizedChatId)).emit('groupParticipantJoined', {
-                chatId: normalizedChatId,
-                participant: participantInfo,
-                callType: call.callType,
-            });
-        } catch (error) {
-            console.error('Join group call error:', error);
-            socket.emit('callError', { error: 'Failed to join group call' });
-        }
-    });
-
-    socket.on('groupCallOffer', ({ chatId, targetUserId, offer }) => {
-        const call = getActiveGroupCall(chatId);
-        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
-            socket.emit('callError', { error: 'Invalid group call signaling request' });
-            return;
-        }
-
-        io.to(call.devices.get(String(targetUserId))).emit('groupCallOffer', {
-            chatId,
-            offer,
-            senderId: socket.userId,
-            senderInfo: serializeUser(socket.user),
-        });
-    });
-
-    socket.on('groupCallAnswer', ({ chatId, targetUserId, answer }) => {
-        const call = getActiveGroupCall(chatId);
-        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
-            socket.emit('callError', { error: 'Invalid group call signaling request' });
-            return;
-        }
-
-        io.to(call.devices.get(String(targetUserId))).emit('groupCallAnswer', {
-            chatId,
-            answer,
-            senderId: socket.userId,
-            senderInfo: serializeUser(socket.user),
-        });
-    });
-
-    socket.on('groupCallIceCandidate', ({ chatId, targetUserId, candidate }) => {
-        const call = getActiveGroupCall(chatId);
-        if (!call || call.devices.get(socket.userId) !== socket.id || !isCallParticipant(call, targetUserId)) {
-            socket.emit('callError', { error: 'Invalid group call signaling request' });
-            return;
-        }
-
-        io.to(call.devices.get(String(targetUserId))).emit('groupCallIceCandidate', {
-            chatId,
-            candidate,
-            senderId: socket.userId,
-        });
-    });
-
-    socket.on('leaveGroupCall', ({ chatId }) => {
-        const call = getActiveGroupCall(chatId);
-        if (call && !isCallParticipant(call, socket.userId)) {
-            return;
-        }
-        leaveGroupCall({ io, socket, chatId });
-    });
-
-    socket.on('toggleMedia', ({ recipientId, chatId, type, enabled }) => {
-        if (chatId) {
-            const call = getActiveGroupCall(chatId);
-            if (!call || call.devices.get(socket.userId) !== socket.id) {
-                socket.emit('callError', { error: 'Invalid group call state' });
-                return;
-            }
-
-            socket.to(getCallRoom(chatId)).emit('mediaToggled', {
-                chatId,
-                userId: socket.userId,
-                type,
-                enabled,
-            });
-            return;
-        }
-
-    });
-
-    socket.on('disconnect', () => {
-        if (!socket.data.groupCalls?.size) return;
-
-        [...socket.data.groupCalls].forEach((chatId) => {
-            leaveGroupCall({ io, socket, chatId });
-        });
-    });
-};
-
-module.exports.removeMember = (io, chatId, userId) => {
-    const call = activeGroupCalls.get(chatId);
+module.exports.removeMember = async (io,chatId,userId) => {
+    const call = await Call.findOneAndUpdate({_id:groupKey(chatId)},{$pull:{invited:userId}});
     if (!call) return;
-    const socket = io.sockets.sockets.get(call.devices.get(userId));
-    if (!socket) return;
-    socket.emit('groupCallEnded', { chatId });
-    leaveGroupCall({ io, socket, chatId });
+    io.to('user:'+userId).emit('groupCallEnded',{chatId});
+    const peer = call.peers.find(row=>row.id===userId);
+    if (peer) await leave(io,chatId,userId,peer.socket);
+    else await history.finish(io,call,{owner:userId});
+};
+
+module.exports.renew = async io => {
+    const hosts = [...io.sockets.sockets.keys()];
+    if (hosts.length) await Call.updateMany({socket:{$in:hosts},...lease(),$or:[{room:{$exists:true}},{answerer:{$exists:true}}]},
+        {$set:{expiresAt:endOfLease()}});
 };

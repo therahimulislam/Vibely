@@ -4,19 +4,23 @@ const { audience } = require('../services/privacy');
 const chatHandler = require('./chatHandler');
 const callHandler = require('./callHandler');
 
-const onlineUsers = new Map();
-const getOnlineUsers = () => onlineUsers;
+async function onlineSet(io, ids) {
+    const found = new Set(ids.filter(id=>io.onlineUsers.has(id)));
+    if (io.clustered) {
+        const remote = await io.serverSideEmitWithAck('presenceQuery',ids);
+        for (const matches of remote) for (const id of matches) found.add(id);
+    }
+    return found;
+}
 
 async function publishPresence(io, id, refresh = false) {
     const peers = await audience(id);
-    const online = onlineUsers.has(id);
-    if (online) {
-        io.to(`user:${id}`).emit('onlineUsers', { userIds: peers.filter(p => onlineUsers.has(p)) });
+    const online = await onlineSet(io,[...peers,id]);
+    if (online.has(id)) {
+        io.to('user:'+id).emit('onlineUsers',{userIds:peers.filter(p=>online.has(p))});
     }
     if (!refresh) {
-        for (const peer of peers) {
-            io.to(`user:${peer}`).emit(online ? 'userOnline' : 'userOffline', { userId: id });
-        }
+        for (const peer of peers) io.to('user:'+peer).emit(online.has(id)?'userOnline':'userOffline',{userId:id});
     }
 }
 
@@ -25,9 +29,19 @@ function sessionError(code) {
 }
 
 const initializeSocket = io => {
+    const onlineUsers = new Map();
+    io.onlineUsers = onlineUsers;
+    io.hasUser = async id => (await onlineSet(io,[id])).has(id);
+    if (io.clustered) io.on('presenceQuery',(ids,reply)=>reply(ids.filter(id=>onlineUsers.has(id))));
+    const renewal = setInterval(()=>{
+        if (io.closing) return clearInterval(renewal);
+        callHandler.renew(io).catch(()=>console.error('Call lease renewal failed'));
+    },30000);
+    renewal.unref();
     io.use(async (socket, next) => {
         try {
             const claims = verifyAccessToken(socket.handshake.auth.token);
+            delete socket.handshake.auth.token;
             const user = claims.sessionId && await User.findOne({
                 _id: claims.userId, 'sessions._id': claims.sessionId,
             }).select('name username avatar');
@@ -100,4 +114,4 @@ const initializeSocket = io => {
     });
 };
 
-module.exports = { initializeSocket, getOnlineUsers, publishPresence };
+module.exports = { initializeSocket, publishPresence };

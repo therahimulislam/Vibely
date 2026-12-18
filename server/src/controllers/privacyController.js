@@ -21,7 +21,7 @@ exports.setBlock = handle(async (req, res) => {
         [block ? '$addToSet' : '$pull']: { blockedUsers: req.params.id },
     }, { new: true }).select('blockedUsers');
     const io = req.app.get('io');
-    if (block) require('../sockets/directCalls').stopBetween(String(req.userId), req.params.id);
+    if (block) await require('../sockets/directCalls').stopBetween(io, String(req.userId), req.params.id);
     io?.to(`user:${req.userId}`).emit('blocksChanged', { blockedUsers: user.blockedUsers });
     io?.to([`user:${req.userId}`, `user:${req.params.id}`]).emit('status:updated');
     await refresh(req, [req.userId, req.params.id]);

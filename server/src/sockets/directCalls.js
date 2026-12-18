@@ -1,81 +1,88 @@
 const Chat = require('../models/Chat');
+const User = require('../models/User');
+const Call = require('../models/Call');
 const { isBlocked } = require('../services/privacy');
 
-const calls = new Map();
-function end(call, reason = 'callEnded') {
-    clearTimeout(call.timer);
-    calls.delete(call.id);
-    call.io.to(call.socket).to(`user:${call.to}`).emit(reason, { callId: call.id });
+const history = require('../services/callHistory');
+async function ended(io,call,reason = 'callEnded') {
+    if (!call) return;
+    await history.finish(io,call,{declined:reason==='callRejected'});
+    io.to(call.socket).to('user:' + call.to).emit(reason,{callId:call._id});
 }
-
-function stopBetween(a, b) {
-    for (const call of calls.values()) {
-        if ([a,b].includes(call.from) && [a,b].includes(call.to)) end(call);
-    }
+async function stopBetween(io,a,b) {
+    const call = await Call.findOneAndDelete({host:{$in:[a,b]},to:{$in:[a,b]}});
+    await ended(io,call);
 }
+const validDescription = (value,type) => value?.type === type &&
+    (value.sdp === undefined || (typeof value.sdp === 'string' && value.sdp.length <= 100000));
+const validCandidate = candidate => typeof candidate?.candidate === 'string' && JSON.stringify(candidate).length < 4096;
 
-function bindDirectCalls(io, socket, onlineUsers, profile) {
+function bindDirectCalls(io,socket,on,profile) {
     const from = socket.userId;
-    const unavailable = () => socket.emit('callError', { error: 'Call unavailable' });
-    socket.on('callUser', async ({ callId, recipientId: to, offer, callType }) => {
-        if (!/^[a-f0-9-]{36}$/i.test(callId) || !/^[a-f0-9]{24}$/i.test(to) || to === from ||
-            !offer || calls.has(callId) || [...calls.values()].some(c => c.from === from)) return unavailable();
-        const call = { id: callId, io, from, to, socket: socket.id, early: [] };
-        calls.set(callId, call);
-        try {
-            const accepted = await Chat.exists({
-                isGroup: false, requestStatus: 'accepted', participants: { $all: [from, to], $size: 2 },
-            });
-            if (!accepted || await isBlocked(from, to) || !onlineUsers.has(to)) {
-                calls.delete(callId);
-                return unavailable();
-            }
-            if (calls.get(callId) !== call || !socket.connected) return;
-            call.timer = setTimeout(() => end(call), 45000);
-            io.to(`user:${to}`).emit('incomingCall', {
-                callerId: from, callerInfo: profile(socket.user), callId, offer,
-                callType: callType === 'audio' ? 'audio' : 'video', isGroupCall: false,
-            });
-        } catch {
-            calls.delete(callId);
-            unavailable();
+    const unavailable = () => socket.emit('callError',{error:'Call unavailable'});
+    on('callUser',async ({callId,recipientId:to,offer,callType})=>{
+        if (typeof callId !== 'string' || !/^[a-f0-9-]{36}$/.test(callId) || typeof to !== 'string' ||
+            !/^[a-f0-9]{24}$/.test(to) || to===from || !validDescription(offer,'offer')) return unavailable();
+        const accepted = await Chat.exists({isGroup:false,requestStatus:'accepted',participants:{$all:[from,to],$size:2}});
+        if (!accepted || await isBlocked(from,to) || !await User.exists({_id:to,disableCalls:{$ne:true}}) ||
+            !socket.connected) return unavailable();
+        const kind = callType==='audio'?'audio':'video';
+        const call = new Call({_id:callId,chatId:String(accepted._id),host:from,to,socket:socket.id,kind,expiresAt:new Date(Date.now()+46000)});
+        if (!await io.hasUser(to)) {
+            await history.begin(io,call,true);
+            return unavailable();
         }
+        await call.save();
+        const timer = setTimeout(async()=>{
+            try { await ended(io,await Call.findOneAndDelete({_id:callId,socket:socket.id,answerer:null})); }
+            catch { /* TTL removes abandoned invitations. */ }
+        },45000);
+        timer.unref();
+        if (!socket.connected || await isBlocked(from,to)) {
+            await Call.deleteOne({_id:callId,socket:socket.id});
+            return unavailable();
+        }
+        await history.begin(io,call);
+        io.to('user:'+to).emit('incomingCall',{callerId:from,callerInfo:profile(socket.user),callId,
+            offer,callType:kind,isGroupCall:false});
     });
-    socket.on('answerCall', ({ callId, answer }) => {
-        const call = calls.get(callId);
-        if (!call?.timer || call.to !== from || call.answerer) return;
-        call.answerer = socket.id;
-        clearTimeout(call.timer);
-        socket.to(`user:${from}`).emit('callEnded', { callId });
-        io.to(call.socket).emit('callAnswered', { callId, answer, responderId: from });
-        for (const candidate of call.early) socket.emit('iceCandidate', { callId, candidate, senderId: call.from });
-        call.early = [];
+    on('answerCall',async ({callId,answer})=>{
+        if (typeof callId!=='string' || !validDescription(answer,'answer')) return;
+        const call = await Call.findOneAndUpdate({_id:callId,to:from,answerer:null,expiresAt:{$gt:new Date()}},
+            {$set:{answerer:socket.id,expiresAt:new Date(Date.now()+90000),early:[]}});
+        if (!call) return;
+        await history.answer(io,call,from);
+        socket.to('user:'+from).emit('callEnded',{callId});
+        io.to(call.socket).emit('callAnswered',{callId,answer,responderId:from});
+        for (const candidate of call.early) socket.emit('iceCandidate',{callId,candidate,senderId:call.host});
     });
-    for (const event of ['rejectCall', 'endCall', 'iceCandidate', 'toggleMedia']) {
-        socket.on(event, ({ callId, candidate, type, enabled, chatId }) => {
-            if (chatId) return;
-            const call = calls.get(callId);
-            if (!call) return;
+    for (const event of ['rejectCall','endCall','iceCandidate','toggleMedia','restartOffer','restartAnswer','restartRequest']) {
+        on(event,async ({callId,candidate,type,enabled,chatId,description})=>{
+            if (chatId || typeof callId!=='string') return;
+            const query = {_id:callId,to:{$exists:true},expiresAt:{$gt:new Date()},
+                $or:[{socket:socket.id},{to:from,answerer:null},{answerer:socket.id}]};
+            if (event==='endCall') return ended(io,await Call.findOneAndDelete(query));
+            if (event==='rejectCall') return ended(io,await Call.findOneAndDelete({...query,to:from,answerer:null}),'callRejected');
+            if (event==='iceCandidate') {
+                if (!validCandidate(candidate)) return;
+                const buffered = await Call.updateOne({...query,socket:socket.id,answerer:null,'early.79':{$exists:false}},
+                    {$push:{early:candidate}});
+                if (buffered.modifiedCount) return;
+            }
+            const call = await Call.findOne(query).lean();
+            if (!call?.answerer) return;
             const caller = call.socket === socket.id;
-            if (!caller && (call.to !== from || (call.answerer && call.answerer !== socket.id))) return;
-            if (event === 'endCall') return end(call);
-            if (event === 'rejectCall') {
-                if (!caller && !call.answerer) end(call, 'callRejected');
-                return;
-            }
-            if (!call.answerer) {
-                if (caller && event === 'iceCandidate' && call.early.length < 80) call.early.push(candidate);
-                return;
-            }
-            const peer = caller ? call.answerer : call.socket;
-            if (event === 'iceCandidate') io.to(peer).emit(event, { callId, candidate, senderId: from });
-            else io.to(peer).emit('mediaToggled', { callId, type, enabled, userId: from });
+            const peer = io.to(caller ? call.answerer : call.socket);
+            if (event==='iceCandidate') peer.emit(event,{callId,candidate,senderId:from});
+            else if (event==='toggleMedia' && ['audio','video'].includes(type)) peer.emit('mediaToggled',{callId,type,enabled:!!enabled,userId:from});
+            else if ((caller && event==='restartOffer' && validDescription(description,'offer')) ||
+                (!caller && event==='restartAnswer' && validDescription(description,'answer')) ||
+                (!caller && event==='restartRequest')) peer.emit(event,{callId,senderId:from,description});
         });
     }
-    socket.on('disconnect', () => {
-        for (const call of calls.values()) {
-            if (call.socket === socket.id || call.answerer === socket.id) end(call);
-        }
+    on('disconnect',async ()=>{
+        const calls = await Call.find({to:{$exists:true},$or:[{socket:socket.id},{answerer:socket.id}]}).lean();
+        for (const call of calls) await ended(io,await Call.findOneAndDelete({_id:call._id, socket:call.socket}));
     });
 }
-module.exports = { bindDirectCalls, stopBetween };
+module.exports = {bindDirectCalls,stopBetween,validCandidate,validDescription};
