@@ -52,6 +52,7 @@ const messageSchema = new mongoose.Schema(
             required: true,
         },
         clientMessageId: String,
+        privateEnvelope: { type: new mongoose.Schema({ ciphertext:String, recipients:[[String]] }, { _id:false }), select:false },
         intentHash: { type: String, select: false },
         deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         text: {
@@ -66,7 +67,7 @@ const messageSchema = new mongoose.Schema(
         },
         type: {
             type: String,
-            enum: ['text', 'image', 'video', 'audio', 'document', 'poll'],
+            enum: ['text', 'image', 'video', 'audio', 'document', 'poll', 'sealed'],
             default: 'text',
         },
         fileUrl: {

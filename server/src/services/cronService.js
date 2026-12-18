@@ -51,14 +51,6 @@ const canDeliverScheduledMessage = async (chat, senderId, messageType = 'text') 
         return false;
     }
 
-    if (!chat.isGroup && chat.requestStatus === 'rejected') {
-        return false;
-    }
-
-    if (!chat.isGroup && chat.requestStatus === 'pending' && chat.requestedBy?.toString() !== senderId.toString()) {
-        return false;
-    }
-
     {
         try {
             await ensureCanPostInGroup(chat, senderId, {

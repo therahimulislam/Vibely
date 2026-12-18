@@ -23,8 +23,11 @@ const USER_PUBLIC_FIELDS = 'name username avatar';
 const MESSAGE_SENDER_FIELDS = 'name username avatar';
 const LINK_PATTERN = /(https?:\/\/[^\s]+|www\.[^\s]+)/i;
 const sameId = (left, right) => String(left || '') === String(right || '');
-const areMutualContacts = (user, otherUserId) =>
-    user.contacts?.some((id) => id.toString() === otherUserId.toString());
+const { isBlocked } = require('../services/privacy');
+const notifyInbox = (req, ids) => {
+    const io = req.app.get('io');
+    for (const id of ids) io?.to('user:' + id).emit('chatsChanged');
+};
 const chatPopulateQuery = [
     { path: 'participants', select: USER_PUBLIC_FIELDS },
     { path: 'groupOwner', select: 'name username avatar' },
@@ -46,7 +49,8 @@ const sanitizeChatForViewer = (chat, userId) => {
     const adminIds = getGroupAdminIds(plain);
     const viewerIsAdmin = !!plain.isGroup && isGroupAdmin(plain, userId);
     const now = Date.now();
-    const lastMessage = plain.lastMessage?.expiresAt && new Date(plain.lastMessage.expiresAt).getTime() <= now
+    const lastMessage = plain.lastMessage?.deletedFor?.some(id => sameId(id, userId)) ||
+        (plain.lastMessage?.expiresAt && new Date(plain.lastMessage.expiresAt).getTime() <= now)
         ? null
         : plain.lastMessage
             ? sanitizeMessageForViewer(plain.lastMessage, userId)
@@ -54,6 +58,7 @@ const sanitizeChatForViewer = (chat, userId) => {
 
     return {
         ...plain,
+        directKey: undefined,
         unreadCount: { [userId]: plain.unreadCount?.get?.(String(userId)) ?? plain.unreadCount?.[userId] ?? 0 },
         groupOwner: plain.groupOwner || plain.groupAdmin || null,
         groupAdmin: plain.groupOwner || plain.groupAdmin || null,
@@ -229,74 +234,48 @@ exports.createChat = async (req, res) => {
     try {
         const { participantId } = req.body;
 
-        if (!participantId) {
-            return res.status(400).json({ error: 'Participant ID is required' });
+        if (typeof participantId !== 'string' || !/^[a-f0-9]{24}$/.test(participantId) ||
+            participantId === String(req.userId)) {
+            return res.status(400).json({error:'Choose another person'});
         }
-
-        if (participantId === req.userId.toString()) {
-            return res.status(400).json({ error: 'Cannot chat with yourself' });
+        if (!await User.exists({_id:participantId, isVerified:true}) || await isBlocked(req.userId, participantId)) {
+            return res.status(403).json({error:'Direct messaging is unavailable'});
         }
-
-        if (await require('../services/privacy').isBlocked(req.userId, participantId)) {
-            return res.status(403).json({ error: 'Direct messaging is unavailable' });
-        }
-        // Check if participant exists
-        const participant = await User.findById(participantId).select('contacts');
-        if (!participant) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-
-        // Check if chat already exists between these users
-        let chat = await Chat.findOne({
-            isGroup: false, participants: { $all: [req.userId, participantId], $size: 2 },
-        })
-            .populate('participants', USER_PUBLIC_FIELDS)
-            .populate('requestedBy', 'name username avatar')
-            .populate('lastMessage');
-
-        if (chat) {
-            if (chat.deletedBy?.some((id) => id.toString() === req.userId.toString())) {
-                chat.deletedBy = chat.deletedBy.filter((id) => id.toString() !== req.userId.toString());
-                await chat.save();
-                chat = await Chat.findById(chat._id)
-                    .populate('participants', USER_PUBLIC_FIELDS)
-                    .populate('requestedBy', 'name username avatar')
-                    .populate('lastMessage');
+        const participants = [String(req.userId), participantId].sort();
+        const directKey = participants.join(':');
+        // Existing conversations predate directKey. The unique index serializes simultaneous requests.
+        let chat = await Chat.findOne({isGroup:false,participants:{$all:participants,$size:2}});
+        let isNew = false;
+        if (!chat) {
+            try {
+                chat = await Chat.create({participants,directKey,requestStatus:'pending',requestedBy:req.userId});
+                isNew = true;
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+                chat = await Chat.findOne({directKey});
             }
-            if (chat.requestStatus === 'rejected') {
-                chat.requestStatus = 'pending';
-                chat.requestedBy = req.userId;
-                await chat.save();
-                chat = await Chat.findById(chat._id)
-                    .populate('participants', USER_PUBLIC_FIELDS)
-                    .populate('requestedBy', 'name username avatar')
-                    .populate('lastMessage');
-            }
-            return res.json({ chat: sanitizeChatForViewer(chat, req.userId), isNew: false });
         }
-
-        const requester = await User.findById(req.userId).select('contacts');
-        const isMutual = areMutualContacts(requester, participantId) && areMutualContacts(participant, req.userId);
-
-        // Create new chat
-        chat = await Chat.create({
-            participants: [req.userId, participantId],
-            requestStatus: isMutual ? 'accepted' : 'pending',
-            requestedBy: isMutual ? null : req.userId,
-        });
-
-        chat = await Chat.findById(chat._id)
-            .populate('participants', USER_PUBLIC_FIELDS)
-            .populate('requestedBy', 'name username avatar')
-            .populate('lastMessage');
-
-        res.status(201).json({ chat: sanitizeChatForViewer(chat, req.userId), isNew: true });
+        if (chat.requestStatus === 'rejected') {
+            if (sameId(chat.requestedBy,req.userId)) {
+                return res.status(403).json({error:'This person declined your chat request.'});
+            }
+            chat = await Chat.findOneAndUpdate({_id:chat._id,requestStatus:'rejected'}, {
+                $set:{requestStatus:'pending',requestedBy:req.userId,deletedBy:[]},
+            },{new:true});
+            if (!chat) return res.status(409).json({error:'Request changed. Refresh your inbox.'});
+            isNew = true;
+        } else if (chat.deletedBy?.some(id=>sameId(id,req.userId))) {
+            await Chat.updateOne({_id:chat._id},{$pull:{deletedBy:req.userId}});
+            notifyInbox(req,[req.userId]);
+        }
+        if (isNew) notifyInbox(req,participants);
+        const result = await populateAndSanitizeChatById(chat._id,req.userId);
+        res.status(isNew ? 201 : 200).json({chat:result,isNew});
     } catch (error) {
-        res.status(500).json({ error: 'Server error' });
+        res.status(500).json({error:'Could not open this conversation'});
     }
 };
 
-// POST /api/chats/group - Create a group chat
 exports.createGroupChat = async (req, res) => {
     try {
         const { name } = req.body;
@@ -348,6 +327,8 @@ exports.createGroupChat = async (req, res) => {
 
         const populatedChat = await populateChatQuery(Chat.findById(chat._id));
 
+        const io = req.app.get('io');
+        allParticipants.forEach(id => io?.to('user:' + id).emit('chatsChanged'));
         res.status(201).json({ chat: sanitizeChatForViewer(populatedChat, req.userId) });
     } catch (error) {
         console.error('Create group error:', error);
@@ -409,6 +390,22 @@ exports.toggleArchiveChat = async (req, res) => {
     }
 };
 // DELETE /api/chats/:id - Delete chat for current user
+exports.clearChat = async (req,res,next) => {
+    try {
+        const chat = await Chat.findOne({_id:req.params.id,participants:req.userId});
+        if (!chat) return res.status(404).json({error:'Chat not found'});
+        const through = new Date();
+        // The same per-viewer visibility check covers search, pinned items, assets and replies.
+        await Message.updateMany({
+            chatId:chat._id, createdAt:{$lte:through}, deletedFor:{$ne:req.userId},
+        },{$addToSet:{deletedFor:req.userId}}, {timestamps:false});
+        await Chat.updateOne({_id:chat._id,lastMessage:chat.lastMessage},
+            {$set:{['unreadCount.'+req.userId]:0}}, {timestamps:false});
+        req.app.get('io')?.to('user:'+req.userId).emit('historyCleared',{chatId:String(chat._id)});
+        res.json({chatId:chat._id});
+    } catch(error) {next(error);}
+};
+
 exports.deleteChat = async (req, res) => {
     try {
         const chat = await Chat.findOne({
@@ -426,6 +423,7 @@ exports.deleteChat = async (req, res) => {
             { new: true }
         );
 
+        notifyInbox(req,[req.userId]);
         res.json({ message: 'Chat deleted' });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
@@ -531,7 +529,7 @@ exports.removeFromGroup = async (req, res) => {
         const io = req.app.get('io');
         await require('../services/planning').removeMember(chat, userId, io);
         if (io) {
-            require('../sockets/callHandler').removeMember(io, String(chat._id), String(userId));
+            await require('../sockets/callHandler').removeMember(io, String(chat._id), String(userId));
             io.to(`user:${userId}`).emit('chatsChanged');
         }
 
@@ -862,23 +860,25 @@ exports.respondToChatRequest = async (req, res) => {
             return res.status(403).json({ error: 'Cannot respond to your own request' });
         }
 
-        await require('../services/privacy').assertDirectAccess(chat);
-        chat.requestStatus = action === 'accept' ? 'accepted' : 'rejected';
-        await chat.save();
-
-        const io = req.app.get('io');
-        if (io) {
-            for (const id of chat.participants) {
-                io.to(`user:${id}`).emit('chatsChanged', {});
-                await require('../sockets').publishPresence(io, String(id), true);
-            }
+        if (!chat.requestedBy || await isBlocked(...chat.participants)) {
+            return res.status(403).json({error:'Direct messaging is unavailable'});
         }
-        const populatedChat = await Chat.findById(chat._id)
-            .populate('participants', USER_PUBLIC_FIELDS)
-            .populate('requestedBy', 'name username avatar')
-            .populate('lastMessage');
-
-        res.json({ chat: sanitizeChatForViewer(populatedChat, req.userId) });
+        const accepted = action === 'accept';
+        const changed = await Chat.findOneAndUpdate({
+            _id:chat.id, requestStatus:'pending', requestedBy:chat.requestedBy, participants:req.userId,
+        }, {$set:accepted ? {
+            requestStatus:'accepted', acceptedBy:req.userId, acceptedAt:new Date(), deletedBy:[],
+        } : {requestStatus:'rejected'}}, {new:true});
+        if (!changed) return res.status(409).json({error:'This request was already answered'});
+        notifyInbox(req,chat.participants);
+        const io = req.app.get('io');
+        if (accepted && io) {
+            io.to('user:'+chat.requestedBy).emit('requestAccepted',{
+                chatId:chat.id, name:req.user.name, username:req.user.username,
+            });
+            for (const id of chat.participants) await require('../sockets').publishPresence(io,String(id),true);
+        }
+        res.json({chat:await populateAndSanitizeChatById(chat.id,req.userId)});
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
     }

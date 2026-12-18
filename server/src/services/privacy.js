@@ -8,7 +8,14 @@ async function isBlocked(a, b) {
     ] }));
 }
 
+function requireAccepted(chat) {
+    if (!chat.isGroup && !chat.isSavedMessages && chat.requestStatus !== 'accepted') {
+        throw Object.assign(new Error('Wait for this chat request to be accepted'), {statusCode:403});
+    }
+}
+
 async function assertDirectAccess(chat) {
+    requireAccepted(chat);
     if (!chat.isGroup && chat.participants.length === 2 && await isBlocked(...chat.participants)) {
         throw Object.assign(new Error('Direct messaging is unavailable'), { statusCode: 403 });
     }
@@ -28,4 +35,4 @@ async function audience(id) {
     return ids.map(String);
 }
 
-module.exports = { isBlocked, assertDirectAccess, audience };
+module.exports = { requireAccepted, isBlocked, assertDirectAccess, audience };

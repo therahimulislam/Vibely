@@ -111,15 +111,7 @@ const emitToChatParticipants = (reqOrIo, chat, eventName, payload, senderId) => 
     });
 };
 
-const ensureDirectChatCanSend = (chat, actorId) => {
-    if (!chat.isGroup && chat.requestStatus === 'pending' && chat.requestedBy?.toString() !== actorId.toString()) {
-        throw Object.assign(new Error('Accept this chat request before replying'), { statusCode: 403 });
-    }
-
-    if (!chat.isGroup && chat.requestStatus === 'rejected') {
-        throw Object.assign(new Error('This chat request has been rejected'), { statusCode: 403 });
-    }
-};
+const { requireAccepted: ensureDirectChatCanSend } = require('../services/privacy');
 
 const getReplyMessage = async (chatId, replyTo) => {
     if (!replyTo) return null;
@@ -166,7 +158,8 @@ const ensureCanPinMessage = (chat, userId) => {
 
 const populateMessageInfo = (messageId) => Message.findById(messageId)
     .populate('senderId', MESSAGE_SENDER_FIELDS)
-    .populate('seenBy.userId', MESSAGE_SENDER_FIELDS);
+    .populate('seenBy.userId', MESSAGE_SENDER_FIELDS)
+    .populate('pinnedBy', MESSAGE_SENDER_FIELDS);
 
 // GET /api/messages/:chatId - Get messages with pagination
 exports.getMessages = async (req, res) => {
@@ -766,7 +759,7 @@ exports.getMessageInfo = async (req, res) => {
             ? readEntries
             : readEntries.filter((entry) => sameId(entry?.userId?._id || entry?.userId, req.userId));
         const pendingReaders = isSender
-            ? (chat.participants || []).filter((participant) =>
+            ? (chat.participants || []).filter(Boolean).filter((participant) =>
                 !sameId(participant?._id, populatedMessage.senderId?._id || populatedMessage.senderId)
                 && !readEntries.some((entry) => sameId(entry?.userId?._id || entry?.userId, participant?._id))
             )
@@ -782,6 +775,11 @@ exports.getMessageInfo = async (req, res) => {
                 isEdited: !!populatedMessage.isEdited,
                 editedAt: populatedMessage.editedAt,
                 status: populatedMessage.status,
+                pinnedBy: populatedMessage.pinnedBy,
+                pinnedAt: populatedMessage.pinnedAt,
+                sender: populatedMessage.senderId,
+                delivered: isSender ? populatedMessage.deliveredTo?.map(String) : [],
+                opened: isSender ? populatedMessage.viewOnce?.views : [],
                 canEdit: isSender && canEditMessage(populatedMessage),
                 editableUntil: isSender ? new Date(new Date(populatedMessage.createdAt).getTime() + EDIT_WINDOW_MS) : null,
                 readBy: visibleReadEntries.map((entry) => ({
@@ -818,6 +816,7 @@ exports.deleteMessage = async (req, res) => {
                 return res.status(403).json({ error: 'Can only delete your own messages for everyone' });
             }
             message.isDeleted = true;
+            if (message.type === 'sealed') message.set('privateEnvelope', undefined).markModified('privateEnvelope');
             message.text = '';
             message.fileUrl = '';
             message.fileName = '';
@@ -869,8 +868,8 @@ exports.openViewOnceMessage = async (req, res) => {
         const isSender = sameId(message.senderId, req.userId);
 
         await assertDirectAccess(chat);
-        const mediaUrl = require('../services/cloudinaryService').mediaGrant(message, message.viewOnce.durationSeconds + 15);
-        if (!isSender) {
+        if (isSender) return res.status(403).json({error:'The sender cannot reopen view-once media'});
+        {
             const claim = await Message.updateOne({
                 _id: message._id,
                 ...require('../services/messageDelivery').visible(req.userId),
@@ -886,6 +885,7 @@ exports.openViewOnceMessage = async (req, res) => {
             message: sanitizeMessageForViewer(populatedMessage, viewerId),
         }), null);
 
+        const mediaUrl = require('../services/cloudinaryService').mediaGrant(message, message.viewOnce.durationSeconds || 10);
         res.json({
             mediaUrl,
             type: message.type,
@@ -919,30 +919,14 @@ exports.addReaction = async (req, res) => {
         }
 
         await assertDirectAccess(chat);
-        const existingReaction = message.reactions.find(
-            (r) => r.userId.toString() === req.userId.toString()
-        );
-
-        if (existingReaction?.emoji === emoji) {
-            message.reactions = message.reactions.filter(
-                (r) => r.userId.toString() !== req.userId.toString()
-            );
-        } else {
-            message.reactions = message.reactions.filter(
-                (r) => r.userId.toString() !== req.userId.toString()
-            );
-            message.reactions.push({ userId: req.userId, emoji });
-        }
-
-        await message.save();
-
-        const populated = await Message.findById(message._id)
-            .populate('senderId', MESSAGE_SENDER_FIELDS)
-            .populate('reactions.userId', 'name');
-
-        res.json({ message: sanitizeMessageForViewer(populated, req.userId) });
+        await require('../services/reactions').toggleReaction(message._id,req.userId,emoji);
+        const populated = await populateMessage(message._id);
+        emitToChatParticipants(req,chat,'messageUpdated',viewerId=>({
+            message:sanitizeMessageForViewer(populated,viewerId),
+        }));
+        res.json({message:sanitizeMessageForViewer(populated,req.userId)});
     } catch (error) {
-        res.status(error.statusCode || 500).json({ error: 'Server error' });
+        res.status(error.statusCode || 500).json({error:error.statusCode ? error.message : 'Could not save reaction'});
     }
 };
 
@@ -997,6 +981,7 @@ exports.togglePinMessage = async (req, res) => {
         }
 
         const chat = await ensureChatParticipant(message.chatId, req.userId);
+        await assertDirectAccess(chat);
         ensureCanPinMessage(chat, req.userId);
 
         const nextPinnedState = !message.isPinned;
@@ -1039,6 +1024,7 @@ exports.forwardMessage = async (req, res) => {
         if (!sourceChat) {
             return res.status(403).json({ error: 'Access denied' });
         }
+        if (originalMessage.type === 'sealed') return res.status(400).json({error:'Encrypted messages cannot be forwarded.'});
         if (originalMessage.viewOnce?.enabled) {
             return res.status(400).json({ error: 'View-once media cannot be forwarded' });
         }

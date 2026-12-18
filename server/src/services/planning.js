@@ -33,7 +33,7 @@ function details(input) {
 async function source(chatId, uid, id) {
     if (!id) return null;
     check(validId(id) && await Message.exists({
-        ...available(chatId, uid), _id: id, expiresAt: null,
+        ...available(chatId, uid), _id: id, expiresAt: null, type: { $ne: 'sealed' },
     }), 'This message cannot be linked. Choose a permanent, visible message.', 410);
     return id.toLowerCase();
 }

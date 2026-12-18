@@ -58,10 +58,6 @@ async function commit({ io, chat, senderId, payload, clientMessageId, fingerprin
     const key = { senderId, chatId, clientMessageId };
     const saved = () => findCommitted(key, fingerprint);
 
-    if (!chat.isGroup && (chat.requestStatus === 'rejected' ||
-        (chat.requestStatus === 'pending' && String(chat.requestedBy) !== String(senderId)))) {
-        throw invalid('Chat request must be accepted', 403);
-    }
     await require('./privacy').assertDirectAccess(chat);
     const existing = await saved();
     if (existing) return existing;
@@ -88,6 +84,7 @@ async function commit({ io, chat, senderId, payload, clientMessageId, fingerprin
         if (!duplicate) throw error;
         return duplicate;
     }
+    await require('./push').enqueue(message).catch(() => console.error('Push enqueue failed'));
     const hydrated = await populate(message._id);
     for (const peer of chat.participants) {
         const mine = String(peer) === String(senderId);

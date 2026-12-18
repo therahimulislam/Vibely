@@ -27,6 +27,7 @@ router.patch('/:id/pin', chatController.togglePinChat);
 router.patch('/:id/archive', chatController.toggleArchiveChat);
 router.delete('/:id/members/:userId', chatController.removeFromGroup);
 router.delete('/:id/invite-links/:code', chatController.revokeInviteLink);
+router.delete('/:id/history', chatController.clearChat);
 router.delete('/:id', chatController.deleteChat);
 
 module.exports = router;

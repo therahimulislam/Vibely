@@ -1,5 +1,6 @@
 // Real-time chat event handlers
 
+const {toggleReaction} = require('../services/reactions');
 const Message = require('../models/Message');
 const Chat = require('../models/Chat');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
@@ -28,11 +29,6 @@ module.exports = (io, socket, onlineUsers) => {
         } catch { return null; }
     };
 
-    const getSocketIdsForUser = (userId) => {
-        const socketIds = onlineUsers.get(userId);
-        return socketIds ? [...socketIds] : [];
-    };
-
     const notifyChatParticipants = async (chatId, eventName, data, socketUserId) => {
         const chat = await getChatForUser(chatId);
         if (!chat) return;
@@ -41,9 +37,7 @@ module.exports = (io, socket, onlineUsers) => {
             const recipientId = participantId.toString();
             if (recipientId === socketUserId) return;
 
-            getSocketIdsForUser(recipientId).forEach((socketId) => {
-                io.to(socketId).emit(eventName, typeof data === 'function' ? data(recipientId) : data);
-            });
+            io.to('user:' + recipientId).emit(eventName, typeof data === 'function' ? data(recipientId) : data);
         });
     };
 
@@ -62,28 +56,21 @@ module.exports = (io, socket, onlineUsers) => {
         confirmDelivery(io, socket.userId, chatId, messageIds).catch(() => console.error('Delivery receipt failed'));
     });
 
-    socket.on('typing', ({ chatId }) => {
-        getChatForUser(chatId).then((chat) => {
-            if (!chat) return;
-            if (!chat.isGroup && chat.requestStatus === 'pending' && chat.requestedBy?.toString() !== socket.userId) {
-                return;
+    for (const [event, update] of [['typing', 'userTyping'], ['stopTyping', 'userStopTyping']]) {
+        socket.on(event, async ({ chatId }) => {
+            const canShare = await require('../models/User').exists({
+                _id: socket.userId, hideTyping: { $ne: true },
+            }).catch(() => null);
+            if (!canShare) return;
+            const chat = await getChatForUser(chatId);
+            if (!chat || (!chat.isGroup && chat.requestStatus !== 'accepted')) return;
+            for (const member of chat.participants) {
+                if (String(member) !== socket.userId) {
+                    io.to('user:' + member).emit(update, { chatId, userId: socket.userId });
+                }
             }
-            notifyChatParticipants(chatId, 'userTyping', {
-                chatId,
-                userId: socket.userId,
-            }, socket.userId);
         });
-    });
-
-    socket.on('stopTyping', ({ chatId }) => {
-        getChatForUser(chatId).then((chat) => {
-            if (!chat) return;
-            notifyChatParticipants(chatId, 'userStopTyping', {
-                chatId,
-                userId: socket.userId,
-            }, socket.userId);
-        });
-    });
+    }
 
     socket.on('messageReaction', async ({ messageId, emoji }) => {
         try {
@@ -93,21 +80,7 @@ module.exports = (io, socket, onlineUsers) => {
             const chat = await getChatForUser(message.chatId);
             if (!chat) return;
 
-            const existingIndex = message.reactions.findIndex(
-                (reaction) => reaction.userId.toString() === socket.userId && reaction.emoji === emoji
-            );
-
-            if (existingIndex > -1) {
-                message.reactions.splice(existingIndex, 1);
-            } else {
-                message.reactions = message.reactions.filter(
-                    (reaction) => reaction.userId.toString() !== socket.userId
-                );
-                message.reactions.push({ userId: socket.userId, emoji });
-            }
-
-            await message.save();
-
+            await toggleReaction(messageId,socket.userId,emoji);
             const populated = await populateMessage(messageId);
 
             io.to(`user:${socket.userId}`).emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
@@ -115,7 +88,7 @@ module.exports = (io, socket, onlineUsers) => {
                 message: sanitizeMessageForViewer(populated, viewerId),
             }), socket.userId);
         } catch (error) {
-            console.error('Reaction error:', error);
+            socket.emit('messageError',{error:error.statusCode ? error.message : 'Could not save reaction'});
         }
     });
 
@@ -133,6 +106,7 @@ module.exports = (io, socket, onlineUsers) => {
                 if (message.senderId.toString() !== socket.userId) return;
 
                 message.isDeleted = true;
+                if (message.type === 'sealed') message.set('privateEnvelope', undefined).markModified('privateEnvelope');
                 message.text = '';
                 message.fileUrl = '';
                 message.fileName = '';

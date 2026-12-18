@@ -120,6 +120,9 @@ const chatSchema = new mongoose.Schema(
             enum: ['pending', 'accepted', 'rejected'],
             default: 'accepted',
         },
+        directKey: { type: String, unique: true, sparse: true, select: false },
+        acceptedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        acceptedAt: Date,
         requestedBy: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'User',

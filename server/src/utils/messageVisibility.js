@@ -42,11 +42,16 @@ const sanitizeMessageForViewer = (message, userId, options = {}) => {
 
     if (typeof plain !== 'object') return plain;
     delete plain.intentHash;
+    delete plain.privateEnvelope;
     if (plain.starredBy) plain.starredBy = plain.starredBy.filter(id => sameId(id, userId));
     if (hidden(plain, userId)) {
         return { _id: plain._id, chatId: plain.chatId, senderId: plain.senderId, createdAt: plain.createdAt, isDeleted: true };
     }
     delete plain.deletedFor;
+    if (!sameId(plain.senderId?._id || plain.senderId,userId)) {
+        if (plain.seenBy) plain.seenBy=plain.seenBy.filter(entry=>sameId(entry.userId?._id||entry.userId,userId));
+        if (plain.deliveredTo) plain.deliveredTo=plain.deliveredTo.filter(id=>sameId(id,userId));
+    }
     if (plain.replyTo && typeof plain.replyTo === 'object') {
         plain.replyTo = sanitizeMessageForViewer(plain.replyTo, userId);
     }
