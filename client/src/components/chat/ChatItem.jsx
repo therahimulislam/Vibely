@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import useLongPress from '../../hooks/useLongPress';
 import ChatActions from './ChatActions';
 import { formatTime, formatMessagePreview } from '../../utils/formatters';
-import { Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
+import { Phone, PhoneMissed, Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
 
 
@@ -30,6 +30,7 @@ const MessageStatusIcon = ({ msg, isOwn }) => {
 
 export default function ChatItem({
     chat,
+    latestCall,
     displayUser,
     isActive,
     isOnline,
@@ -62,6 +63,9 @@ export default function ChatItem({
         } else onClick();
     };
     const lastMsg = chat.lastMessage;
+    const showCall = latestCall && chat.requestStatus !== 'pending' &&
+        (!lastMsg || Date.parse(latestCall.startedAt) > Date.parse(lastMsg.createdAt));
+    const CallIcon = latestCall?.result === 'missed' ? PhoneMissed : latestCall?.kind === 'video' ? Video : Phone;
     const requestedById = chat.requestedBy?._id || chat.requestedBy;
     const isIncomingRequest = chat.requestStatus === 'pending' && requestedById === displayUser._id;
     const emptyChatLabel = displayUser.isSavedMessages
@@ -80,6 +84,11 @@ export default function ChatItem({
     const getPreviewText = () => {
         if (isTyping) return null;
         if (hasDraft) return draftText;
+        if (showCall) {
+            const direction = latestCall.outgoing ? 'Outgoing' : 'Incoming';
+            const outcome = {missed:'Missed', declined:'Declined', unanswered:'Unanswered'}[latestCall.result];
+            return (outcome || direction) + (latestCall.kind === 'video' ? ' video call' : ' voice call');
+        }
         if (!lastMsg) return emptyChatLabel;
         if (lastMsg.isDeleted) return 'Message deleted';
         if (lastMsg.type === 'sealed') return 'Encrypted message';
@@ -136,12 +145,12 @@ export default function ChatItem({
                     </div>
                     {chat.plansEnabled ? <span className="w-20 shrink-0" /> :
                     <div className="flex items-center gap-1 flex-shrink-0">
-                        {isOwnLastMsg && <MessageStatusIcon msg={lastMsg} isOwn={true} />}
-                        {lastMsg && (
+                        {!showCall && isOwnLastMsg && <MessageStatusIcon msg={lastMsg} isOwn={true} />}
+                        {(showCall || lastMsg) && (
                             <span className={`text-[11px] tabular-nums ${
                                 unreadCount > 0 ? 'text-primary-300 font-semibold' : 'muted'
                             }`}>
-                                {formatTime(lastMsg.createdAt || chat.updatedAt)}
+                                {formatTime(showCall ? latestCall.startedAt : lastMsg.createdAt || chat.updatedAt)}
                             </span>
                         )}
                     </div>}
@@ -174,7 +183,9 @@ export default function ChatItem({
                             <span className="request-label">{isIncomingRequest ? 'Message request' : 'Request sent'}</span>
                         ) : (
                             <span className="flex items-center gap-1 truncate">
-                                {previewText && <MessageTypeIcon lastMsg={lastMsg} />}
+                                {showCall ? <CallIcon size={14} className="shrink-0" aria-hidden="true"
+                                    style={{color:latestCall.result === 'missed' ? 'var(--gold)' : 'var(--green)'}}/> :
+                                    previewText && <MessageTypeIcon lastMsg={lastMsg} />}
                                 <span className="truncate">{previewText}</span>
                             </span>
                         )}

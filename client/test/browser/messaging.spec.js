@@ -33,7 +33,7 @@ async function signIn(page, username, chat = /Weekend Club/) {
     await page.getByLabel('Password', { exact: true }).fill('local-fixture');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
     if (chat) await expect(page.getByRole('button', { name: chat })).toBeVisible();
-    await expect(page.getByText('@' + username, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Profile and settings for @' + username, exact: true })).toBeVisible();
 }
 
 test('resizing keeps the active group open, preserves its draft and supports dark mode', async ({ page }) => {
@@ -43,7 +43,9 @@ test('resizing keeps the active group open, preserves its draft and supports dar
     await expect(history).toContainText('spare camera');
     await expect(page.getByText('Welcome back!', { exact: true })).toHaveCount(0);
     await capture(page, 'weekend-club');
-    await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+    await page.getByTitle('Profile and settings').click();
+    await page.getByRole('switch', { name: 'Dark mode' }).click();
+    await page.getByLabel('Close profile').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(history).toBeVisible();
     await expect(page.getByRole('searchbox')).toBeHidden();
@@ -139,7 +141,8 @@ test('only an authorized incoming call rings and a blocked caller stays silent',
         const declined = event('callRejected');
         await page.getByRole('button', { name: 'Decline' }).click();
         await declined;
-        await page.getByRole('button', { name: /Ira Kapoor.*prints/ }).click();
+        await page.getByRole('button', { name: /Ira Kapoor.*Declined voice call/ }).click();
+        await expect(page.getByRole('log').locator('.thread-call')).toContainText('Incoming · Declined');
         await page.getByRole('button', { name: 'Conversation options' }).click();
         await page.getByRole('button', { name: 'Block', exact: true }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Block' }).click();
@@ -157,7 +160,7 @@ test('revocation signs out both open tabs without revoking the second device', a
     await signIn(page, 'tara');
     const otherTab = await page.context().newPage();
     await otherTab.goto('/');
-    await expect(otherTab.getByText('@tara', { exact: true })).toBeVisible();
+    await expect(otherTab.getByRole('button', { name: 'Profile and settings for @tara' })).toBeVisible();
     const tablet = await fixtureLogin(request, 'tara');
     const headers = { Authorization: 'Bearer ' + tablet.accessToken };
     const revoked = await request.delete(fixture + '/api/auth/sessions', { headers });
@@ -296,20 +299,50 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await page.getByLabel('Restore call').click();
         await page.getByLabel('End call', { exact: true }).click();
         await expect(peer.getByLabel('End call', { exact: true })).toHaveCount(0);
-        await page.getByLabel('Call history').click();
-        const calls = page.getByRole('dialog',{name:'Call history'});
+        const log = page.getByRole('log').locator('.thread-call');
+        await expect(log).toContainText(/Outgoing · .*sec/);
+        const callerRow = peer.locator('.chat-row').filter({hasText:'Riya Sen'});
+        const peerRow = page.locator('.chat-row').filter({hasText:'Kabir Bose'});
+        await expect(callerRow).toContainText('Incoming voice call');
+        await expect(peerRow).toContainText('Outgoing voice call');
+        await callerRow.click();
+        const incoming = peer.getByRole('log').locator('.thread-call');
+        await expect(incoming).toContainText(/Incoming · .*sec/);
+        await page.getByRole('button', {name: 'Calls', exact: true}).click();
+        const calls = page.getByRole('region',{name:'Call history'});
+        await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(calls).toContainText('Kabir Bose');
         await expect(calls).toContainText('sec');
         await calls.getByText('Missed',{exact:true}).click();
         await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
         await calls.getByText('All',{exact:true}).click();
+        await calls.getByLabel('Search calls').fill('xyz123');
+        await expect(calls.getByText('No matching calls')).toBeVisible();
+        await calls.getByLabel('Search calls').fill('');
+        await calls.getByText('All',{exact:true}).click();
         await capture(page,'recent-calls');
+        await log.getByTitle('Call again').click();
+        await expect(setup.getByText('Start audio call')).toBeEnabled();
+        await setup.getByLabel('Close',{exact:true}).click();
         await calls.getByLabel('Call Kabir Bose again').first().click();
         await expect(setup.getByText('Start audio call')).toBeEnabled();
         await setup.getByLabel('Close',{exact:true}).click();
         await calls.getByLabel('Remove call with Kabir Bose').first().click();
         await page.getByRole('button',{name:'Remove',exact:true}).click();
         await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
+        await expect(log).toHaveCount(0);
+        await expect(incoming).toHaveCount(1);
+        await page.getByRole('navigation',{name:'Filter chats'}).getByText('All',{exact:true}).click();
+        await expect(peerRow).toContainText('tickets');
+        await peer.reload();
+        await expect(callerRow).toContainText('Incoming voice call');
+        await callerRow.click();
+        await expect(incoming).toHaveCount(1);
+        const input = peer.getByRole('textbox', { name:'Message', exact:true });
+        await input.fill('Thanks for calling');
+        await input.press('Enter');
+        await expect(callerRow).toContainText('Thanks for calling');
+        await expect(incoming).toHaveCount(1);
     } finally {
         await context.close();
     }
@@ -403,6 +436,9 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await page.getByLabel('End call', { exact: true }).click();
         await expect.poll(() => stream.evaluate(s => s.getTracks().every(t => t.readyState === 'ended'))).toBe(true);
         await expect(peer.locator('video')).toHaveCount(0);
+        const entry = page.getByRole('log').locator('.thread-call');
+        await expect(entry).toContainText(/video call.*Outgoing · .*sec/i);
+        await expect(entry).toBeInViewport({ratio:1});
     } finally {
         await context.close();
     }
@@ -425,6 +461,9 @@ test('group members can join audio and a waiting invitation closes with the host
         await page.getByLabel('End call', { exact: true }).click();
         await expect(invited.getByLabel('Join', { exact: true })).toHaveCount(0);
         await expect(member.getByLabel('End call', { exact: true })).toHaveCount(0);
+        await expect(page.getByRole('log').locator('.thread-call')).toContainText(/Group voice call.*Outgoing · .*sec/);
+        await invited.getByRole('button', {name:/Weekend Club.*Missed voice call/}).click();
+        await expect(invited.getByRole('log').locator('.thread-call')).toContainText('Incoming · Missed');
     } finally {
         await second.close();
         await third.close();
@@ -636,8 +675,8 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
     const dialog = p => p.getByRole('dialog');
     const button = (p,name) => p.getByRole('button',{name,exact:true});
     const settings = async p => {
-        await button(p,'Inbox menu').click();
-        await button(p,'Privacy & recovery').click();
+        await p.getByTitle('Profile and settings').click();
+        await p.getByRole('button',{name:/Privacy & recovery/}).click();
     };
     const enroll = async p => {
         await settings(p);
@@ -658,6 +697,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         const backup = await readFile(await (await saved).path());
         expect(backup.toString()).not.toContain(password);
         await button(p,'Close privacy').click();
+        await button(p,'Close profile').click();
         return {fingerprint,backup};
     };
     const trust = async (p,fp) => {
@@ -811,16 +851,16 @@ test('profile settings save edits, preview themes and sign out into a fresh docu
     await expect(page.locator('dialog.safe-dialog code')).toHaveText(fingerprint);
 });
 
-test('inbox sign-out clears both tabs and reloads even if the logout endpoint fails', async ({page})=>{
+test('profile sign-out clears both tabs and reloads even if the logout endpoint fails', async ({page})=>{
     await signIn(page,'riya');
     const tab=await page.context().newPage();
     await tab.goto('/');
-    await expect(tab.getByText('@riya',{exact:true})).toBeVisible();
+    await expect(tab.getByRole('button',{name:'Profile and settings for @riya'})).toBeVisible();
     for (const p of [page,tab]) await p.evaluate(()=>{ window.oldDocument = true; });
     await page.route('**/auth/logout',route=>route.abort('failed'));
-    await page.getByRole('button',{name:'Inbox menu'}).click();
+    await page.getByTitle('Profile and settings').click();
     await page.getByRole('button',{name:'Sign out',exact:true}).click();
-    await page.getByRole('dialog').getByRole('button',{name:'Sign out',exact:true}).click();
+    await page.getByRole('dialog',{name:'Sign out of Vibely?'}).getByRole('button',{name:'Sign out',exact:true}).click();
     await expect(page.getByText(/Signed out on this browser/)).toBeVisible();
     for (const p of [page,tab]) {
         await expect(p.getByRole('heading',{name:'Welcome back'})).toBeVisible();
@@ -1185,4 +1225,145 @@ test('document previews stay local and support text, Office and paged PDFs on mo
     expect(uploads).toBe(0);
     await page.getByLabel('Send message').click();
     await expect(page.getByRole('log')).toContainText('Sunday itinerary.pdf');
+});
+
+test('the glass dock supports inline Calls and Status, dragging and keyboard navigation', async ({ page }) => {
+    await page.setViewportSize({ width: 753, height: 746 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await signIn(page, 'riya');
+    const nav = page.getByRole('navigation', { name: 'Filter chats' });
+    const rows = page.locator('.chat-row');
+    const calls = nav.getByRole('button',{name:'Calls'});
+    await expect(page.locator('.inbox-top').getByLabel('Call history')).toHaveCount(0);
+    await expect(nav.locator('button')).toHaveText(['All', /Unread/, 'Groups', 'Pinned', 'Calls', 'Status']);
+    const total = await rows.count();
+    await capture(page, 'inbox-navigation');
+    await nav.getByText('Groups').click();
+    await expect(rows.filter({hasText:'Weekend Club'})).toHaveCount(1);
+    await expect(rows.filter({hasText:'Tara Roy'})).toHaveCount(0);
+    await nav.getByText('Pinned').click();
+    await expect(page.locator('.chat-row').first()).toContainText('Weekend Club');
+    await calls.click();
+    await expect(page.getByRole('region', {name:'Call history'})).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(calls).toHaveAttribute('aria-pressed','true');
+    await calls.press('ArrowRight');
+    await expect(page.getByRole('button',{name:/Add a status/})).toBeVisible();
+    const drag = async (start, end) => {
+        const a = await nav.getByText(start,{exact:true}).boundingBox();
+        const b = await nav.getByText(end,{exact:true}).boundingBox();
+        await page.mouse.move(a.x+a.width/2, a.y+a.height/2);
+        await page.mouse.down();
+        await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:12});
+        await expect(nav.locator('[data-sliding]')).toHaveAttribute('data-sliding','true');
+        await page.mouse.up();
+        await expect(nav.getByText(end,{exact:true})).toHaveAttribute('aria-pressed','true');
+    };
+    await drag('Status','Pinned');
+    await expect(page.getByRole('region',{name:'Call history'})).toHaveCount(0);
+    await nav.getByText('Unread').click();
+    await expect(nav.getByText('Unread')).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByText('All', { exact: true }).click();
+    await expect(rows).toHaveCount(total);
+
+    for (const width of [320, 390, 768, 1366]) {
+        await page.setViewportSize({ width, height: 560 });
+        await rows.last().scrollIntoViewIfNeeded();
+        await expect(calls).toBeInViewport({ ratio: 1 });
+        const bounds = await nav.boundingBox();
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(560);
+        expect(bounds.y + bounds.height).toBeGreaterThan(535);
+        const compose = await page.getByLabel('New chat',{exact:true}).boundingBox();
+        expect(compose.y + compose.height).toBeLessThan(bounds.y);
+        expect(compose.x).toBeGreaterThan(bounds.x + bounds.width / 2);
+        expect(await nav.locator('button').evaluateAll(nodes=>nodes.every(b=>b.clientWidth>=44))).toBe(true);
+        expect(await nav.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await expect(page.getByTitle('Profile and settings')).toBeInViewport({ ratio: 1 });
+    }
+});
+
+test('the dock follows a touch drag on a narrow phone and accepts the next tap', async ({browser,baseURL,browserName})=>{
+    test.skip(browserName !== 'chromium', 'Touch drag uses Chrome input events');
+    const page = await browser.newPage({baseURL, viewport:{width:320,height:660}, hasTouch:true});
+    try {
+        await signIn(page, 'riya');
+        const nav = page.getByRole('navigation', {name:'Filter chats'});
+        const first = nav.getByText('All',{exact:true});
+        const calls = nav.getByText('Calls');
+        const a = await first.boundingBox(), b = await calls.boundingBox();
+        const finger = await page.context().newCDPSession(page);
+        const touch = (type,x) => finger.send('Input.dispatchTouchEvent',{
+            type, touchPoints:x == null ? [] : [{x, y:a.y + a.height/2}],
+        });
+        await touch('touchStart', a.x + a.width/2);
+        for (let i=1;i<=8;i++) await touch('touchMove', a.x + a.width/2 + i*(b.x-a.x)/8);
+        await expect(nav.locator('[data-sliding]')).toHaveAttribute('data-sliding','true');
+        await touch('touchEnd');
+        await expect(calls).toHaveAttribute('aria-pressed','true');
+        await expect(page.getByRole('region',{name:'Call history'})).toBeVisible();
+        await first.tap();
+        await expect(first).toHaveAttribute('aria-pressed','true');
+    } finally { await page.close(); }
+});
+
+test('New chat distinguishes saving a contact from starting a conversation', async ({ browser, baseURL }) => {
+    const page = await browser.newPage({ baseURL, viewport: {width: 709, height: 746}, hasTouch: true, colorScheme: 'dark' });
+    try {
+        await signIn(page, 'riya');
+        await page.getByLabel('New chat', {exact: true}).tap();
+        const panel = page.getByRole('region', { name: 'Start a conversation' });
+        const add = panel.getByRole('button', { name: 'Add contact Tara Roy' });
+        await expect(add).toBeVisible();
+        await expect(panel.getByRole('button', { name: 'Remove contact Mira Shah' })).toBeVisible();
+        await capture(page, 'new-chat');
+        await page.setViewportSize({ width: 320, height: 620 });
+        await expect(panel.getByRole('button', { name: 'Create group' })).toBeInViewport();
+        await panel.getByRole('button', { name: 'Join group' }).tap();
+        await expect(panel.getByLabel('Invite link or code')).toBeVisible();
+        await panel.getByLabel('Back to new chat').tap();
+        await add.tap();
+        const editor = page.getByRole('dialog', {name: 'Save contact'});
+        await editor.getByLabel('Contact name').fill('Tara at work');
+        await editor.getByRole('button', {name: 'Save', exact: true}).tap();
+        const saved = panel.getByRole('button', {name: 'Remove contact Tara at work'});
+        await expect(saved).toBeVisible();
+        await saved.tap();
+        const remove = page.getByRole('dialog', {name: 'Remove contact?'});
+        await remove.getByText('Cancel').tap();
+        await expect(saved).toBeVisible();
+        await saved.tap();
+        await remove.getByRole('button', { name: 'Remove',exact: true }).tap();
+        await expect(add).toBeVisible();
+        await panel.getByLabel('Find people').fill('@tara');
+        await expect(panel.getByRole('button', { name: 'Create group' })).toHaveCount(0);
+        await panel.locator('.v-person').filter({hasText: '@tara'}).tap();
+        await expect(page.locator('.thread-header')).toContainText('Tara Roy');
+    } finally { await page.close(); }
+});
+
+test('profile provides the inbox tools without a separate menu', async ({page}) => {
+    await page.setViewportSize({width:375,height:780});
+    await signIn(page,'riya');
+    await expect(page.getByLabel('Inbox menu')).toHaveCount(0);
+    const profile = page.getByRole('dialog',{name:'Profile and settings'});
+    const open = () => page.getByTitle('Profile and settings').click();
+    await open();
+    const presence = profile.getByRole('switch',{name:'Show online status'});
+    const initial = await presence.getAttribute('aria-checked');
+    await presence.click();
+    await expect(presence).not.toHaveAttribute('aria-checked',initial);
+    await expect(presence).toBeEnabled();
+    await presence.click();
+    await expect(presence).toHaveAttribute('aria-checked',initial);
+    await profile.getByText('Archived chats').click();
+    await expect(page.getByText('Archived',{exact:true})).toBeVisible();
+    for (const [tool, close] of [['Collections','Close collections'],['Reminders','Close reminders'],['Manage folders','Close folders']]) {
+        await open();
+        await profile.getByText(tool).click();
+        await expect(profile).toHaveCount(0);
+        await page.getByLabel(close,{exact:true}).click();
+    }
+    await open();
+    await profile.getByText('Saved messages').click();
+    await expect(page.locator('.thread-header')).toContainText('Saved Messages');
 });

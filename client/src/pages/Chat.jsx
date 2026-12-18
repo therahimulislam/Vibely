@@ -8,9 +8,7 @@ import useChatStore from '../store/useChatStore';
 import useStatusStore from '../store/useStatusStore';
 import Sidebar from '../components/layout/Sidebar';
 import MessageArea from '../components/chat/MessageArea';
-import UserProfile from '../components/user/UserProfile';
 import ChatDetailsDrawer from '../components/user/ChatDetailsDrawer';
-import StatusPage from '../components/status/StatusPage';
 import StatusComposerModal from '../components/status/StatusComposerModal';
 import StatusViewer from '../components/status/StatusViewer';
 import { PenLine } from 'lucide-react';
@@ -22,7 +20,7 @@ export default function Chat() {
     const privacy = usePrivacy(state=>state.view);
     const { fetchChats, activeChat } = useChatStore();
     const { user } = useAuthStore();
-    const { myStatuses, statuses, fetchStatuses, isLoading: isLoadingStatuses } = useStatusStore();
+    const { myStatuses, statuses, fetchStatuses } = useStatusStore();
     const [composeRequest, setComposeRequest] = useState(0);
     const [profileView, setProfileView] = useState(null);
     const [pendingInvite] = useState(() => sessionStorage.getItem('vibely:invite'));
@@ -30,7 +28,6 @@ export default function Chat() {
     const navigation = useNavigationType();
     const lastLocation = useRef(location.key);
     const readingHistory = useRef(false);
-    const [workspaceView, setWorkspaceView] = useState('chats');
     const [showStatusComposer, setShowStatusComposer] = useState(false);
     const [activeStatusUserId, setActiveStatusUserId] = useState(null);
     const [isOwnStatusGroup, setIsOwnStatusGroup] = useState(false);
@@ -76,16 +73,8 @@ export default function Chat() {
         if (inviteCode) navigate('/', { replace: true });
     }, [inviteCode, navigate]);
 
-    const showSidebar = !activeChat && workspaceView === 'chats';
-    useEffect(() => {
-        if (activeChat) setWorkspaceView('chats');
-    }, [activeChat?._id]);
-
+    const showSidebar = !activeChat;
     const handleBack = () => useChatStore.getState().setActiveChat(null);
-    const handleOpenStatusPage = (open = true) => {
-        if(open) fetchStatuses();
-        setWorkspaceView(open ? 'status' : 'chats');
-    };
     useEffect(()=>{
         if(activeStatusUserId && !activeStatusGroup) setActiveStatusUserId(null);
     },[activeStatusUserId,activeStatusGroup]);
@@ -93,10 +82,6 @@ export default function Chat() {
         setActiveStatusUserId(group?.user?._id || null);
         setIsOwnStatusGroup(isOwn);
     };
-    const handleStatusBack = () => {
-        setWorkspaceView('chats');
-    };
-
     return (
         <div className="h-[100dvh] flex overflow-hidden relative">
             <div className={`${showSidebar ? 'flex' : 'hidden'} md:flex inbox-shell w-full flex-shrink-0 min-w-0 min-h-0 z-20`}>
@@ -104,9 +89,11 @@ export default function Chat() {
                     <Sidebar
                         initialInvite={inviteCode || pendingInvite}
                         composeRequest={composeRequest}
-                        viewingStatus={workspaceView === 'status'}
+                        profileOpen={profileView?.mode === 'self'}
                         onProfileClick={() => setProfileView({ mode: 'self' })}
-                        onOpenStatusPage={handleOpenStatusPage}
+                        onCloseProfile={() => setProfileView(null)}
+                        onCreateStatus={() => setShowStatusComposer(true)}
+                        onOpenStatusGroup={handleOpenStatusGroup}
                     />
                 </ErrorBoundary>
             </div>
@@ -115,20 +102,7 @@ export default function Chat() {
 
             {/* Main Chat Area */}
             <div className={`${!showSidebar ? 'flex' : 'hidden'} md:flex flex-1 flex-col min-w-0 min-h-0 z-10`}>
-                {workspaceView === 'status' ? (
-                    <ErrorBoundary>
-                        <StatusPage
-                            user={user}
-                            myStatuses={myStatuses}
-                            statuses={statuses}
-                            isLoading={isLoadingStatuses}
-                            onCreate={() => setShowStatusComposer(true)}
-                            onOpenGroup={handleOpenStatusGroup}
-                            onRefresh={() => fetchStatuses()}
-                            onBack={handleStatusBack}
-                        />
-                    </ErrorBoundary>
-                ) : activeChat ? (
+                {activeChat ? (
                     <ErrorBoundary>
                         <MessageArea key={activeChat._id}
                             onBack={handleBack}
@@ -141,17 +115,13 @@ export default function Chat() {
                         <h1>Hi, {user?.name?.split(' ')[0]}.</h1>
                         <p className="muted mb-6">Pick a chat or say hello to someone new.</p>
                         <button className="btn-primary inline-flex gap-2 items-center" onClick={() => setComposeRequest(count => count + 1)}>
-                            <PenLine size={18} /> New chat
+                            <PenLine size={18} /> Start a conversation
                         </button>
                     </section>
                 )}
             </div>
 
             {privacy && <SecurityCenter view={privacy}/>}
-            {/* User Profile Drawer */}
-            {profileView?.mode === 'self' && (
-                <UserProfile onClose={() => setProfileView(null)} />
-            )}
 
             {profileView && profileView.mode !== 'self' && (
                 <ChatDetailsDrawer

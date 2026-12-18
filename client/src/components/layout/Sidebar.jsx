@@ -2,11 +2,12 @@
 // Left sidebar with header, search, chat list, and status shortcuts
 
 import { useState, useEffect } from 'react';
-import { Phone, ArrowLeft, ChevronRight, Camera } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, ChevronRight, Camera, Mail, Search, Plus, Folder, Archive, PenLine, X, Users, Check, Trash2 } from 'lucide-react';
 import CallHistory from '../call/CallHistory';
-import SignOutDialog from '../user/SignOutDialog';
-import usePrivacy from '../../store/usePrivacy';
-import { ShieldCheck, Search, Plus, Settings, MoreHorizontal, CircleDashed, Folder, EyeOff, Eye, Library, Archive, PenLine, LogOut, MessageCircle, X, Users, Check, Bookmark, Trash2, BellRing, Link2 } from 'lucide-react';
+import useCallHistory from '../../hooks/useCallHistory';
+import UserProfile from '../user/UserProfile';
+import StatusPage from '../status/StatusPage';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import People from './People';
@@ -17,7 +18,8 @@ import useReminderStore from '../../store/useReminderStore';
 import ChatList from '../chat/ChatList';
 import Brand from './Brand';
 import useOutbox from '../../store/useOutbox';
-import ThemeToggle from './ThemeToggle';
+import InboxNavigation from './InboxNavigation';
+import GroupShortcuts from './GroupShortcuts';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import AvatarFallback from '../ui/AvatarFallback';
@@ -25,10 +27,12 @@ import { getDisplayName } from '../../utils/userDisplay';
 
 export default function Sidebar({
     onProfileClick,
-    onOpenStatusPage,
+    profileOpen,
+    onCloseProfile,
+    onCreateStatus,
+    onOpenStatusGroup,
     composeRequest,
     initialInvite,
-    viewingStatus,
 }) {
     const { user, saveChatFolders } = useAuthStore();
     const {
@@ -46,10 +50,10 @@ export default function Sidebar({
         joinGroupViaInvite,
         error,
     } = useChatStore();
-    const freshStatus = useStatusStore(s=>s.statuses.some(group=>group.hasUnviewed));
+    const { statuses, myStatuses, fetchStatuses, isLoading: loadingStatuses } = useStatusStore();
+    const { calls: latestCalls } = useCallHistory({ latest:true });
+    const freshStatus = statuses.some(group => group.hasUnviewed);
     const { reminders, isLoadingReminders, fetchReminders, deleteReminder } = useReminderStore();
-    const [historyOpen,setHistoryOpen] = useState(false);
-    const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
     const [showNewChat, setShowNewChat] = useState(false);
     const [showNewGroup, setShowNewGroup] = useState(false);
     const [showJoinGroup, setShowJoinGroup] = useState(!!initialInvite);
@@ -78,31 +82,33 @@ export default function Sidebar({
     const safeReminders = Array.isArray(reminders) ? reminders : [];
     const chatFolders = Array.isArray(user?.preferences?.chatFolders) ? user.preferences.chatFolders : [];
     const connected = useOutbox(state => state.connected);
-    const [menu, setMenu] = useState(false);
+    const chatListVisible = chatFilter !== 'status' && chatFilter !== 'calls';
+    const creatingChat = showNewChat || showNewGroup || showJoinGroup;
     const requests = safeChats.filter(c=>c.requestStatus==='pending' && !c.archivedBy?.includes(user._id));
     const incoming = requests.filter(c=>(c.requestedBy?._id||c.requestedBy)!==user._id).length;
     useEffect(()=>{
         if(chatFilter==='requests' && !requests.length)setChatFilter('all');
     },[chatFilter,requests.length]);
     const unread = safeChats.filter(c => c.unreadCount?.[user?._id] && !c.archivedBy?.includes(user._id)).length;
+    const selectFilter = value => {
+        setChatFilter(value);
+        setShowFolderManager(false);
+        if (value === 'status') fetchStatuses();
+    };
+    const extraFilters = [
+        ...(requests.length ? [['requests', incoming ? 'Requests ' + incoming : 'Requests', Mail]] : []),
+        ...(chatFilter === 'archived' ? [['archived', 'Archived', Archive]] : []),
+        ...chatFolders.map(folder => ['folder:' + folder.folderId, folder.name, Folder]),
+    ];
     const openNew = () => {
         closeCreationPanels();
         setShowNewChat(true);
-        setUserSearchQuery(searchQuery);
+        setUserSearchQuery(chatListVisible ? searchQuery : '');
     };
     useEffect(() => {
         if (composeRequest) openNew();
     }, [composeRequest]);
-    const togglePresence = async () => {
-        try {
-            const { data } = await api.put('/users/privacy/presence', { hidePresence: !user.hidePresence });
-            useAuthStore.getState().updateUser(data);
-            toast.success(data.hidePresence ? 'Online status hidden' : 'Online status shared with accepted chats');
-        } catch {
-            toast.error('Could not change online status');
-        }
-    };
-    const folderColorOptions = ['#086954', '#12b981', '#f97316', '#06b6d4', '#ec4899', '#eab308'];
+    const folderColorOptions = { Teal:'#086954', Mint:'#12b981', Orange:'#f97316', Cyan:'#06b6d4', Pink:'#ec4899', Gold:'#eab308' };
     const activeFolder = chatFolders.find((folder) => folder.folderId === activeFolderId) || null;
     const extractInviteCode = (value = '') =>
         `${value}`.trim().replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
@@ -210,7 +216,6 @@ export default function Sidebar({
 
     const finishCreation = () => {
         setSearchQuery('');
-        onOpenStatusPage(false);
         setChatFilter('all');
         closeCreationPanels();
     };
@@ -299,14 +304,24 @@ export default function Sidebar({
         }
     };
 
-    const handleOpenCollections = async () => {
-        setShowCollections(true);
-        fetchBookmarkCollections().catch(() => { });
-    };
-
-    const handleOpenReminders = async () => {
-        setShowReminders(true);
-        fetchReminders().catch(() => { });
+    const openInboxTool = action => {
+        onCloseProfile();
+        setSearchQuery('');
+        selectFilter(action === 'archived' ? 'archived' : 'all');
+        if (action === 'saved') {
+            openSavedMessages().catch(() => toast.error('Couldn’t open saved messages.'));
+            return;
+        }
+        if (matchMedia('(max-width: 767px)').matches && useChatStore.getState().activeChat) setActiveChat(null);
+        if (action === 'collections') {
+            setShowCollections(true);
+            fetchBookmarkCollections().catch(() => {});
+        } else if (action === 'reminders') {
+            setShowReminders(true);
+            fetchReminders().catch(() => {});
+        } else if (action === 'folders') {
+            setShowFolderManager(true);
+        }
     };
 
     const handleOpenBookmarkedChat = async (message) => {
@@ -434,39 +449,18 @@ export default function Sidebar({
     return (
         <>
         <aside className="inbox relative w-full h-full min-w-0 flex flex-col overflow-hidden"
-            onKeyDown={e => { if (e.key === 'Escape' && !e.target.closest('dialog') && !creating) { if(avatarCrop){setAvatarCrop(null);return;} setMenu(false); closeCreationPanels(); setShowFolderManager(false); } }}>
-            <header className="inbox-top flex items-center gap-1">
+            onKeyDown={e => { if (e.key === 'Escape' && !e.target.closest('dialog') && !creating) { if(avatarCrop){setAvatarCrop(null);return;} closeCreationPanels(); setShowFolderManager(false); setShowCollections(false); setShowReminders(false); } }}>
+            <header className="inbox-top flex items-center gap-1" inert={creatingChat ? '' : undefined}>
                 <Brand />
-                <button className="icon-button ml-auto" title="Call history" aria-label="Call history" onClick={()=>setHistoryOpen(true)}><Phone size={18}/></button>
-                <button className="icon-button" title={viewingStatus ? 'Back to chats' : 'Status updates'}
-                    data-unread-status={freshStatus} aria-pressed={viewingStatus} onClick={() => onOpenStatusPage(!viewingStatus)}>
-                    {viewingStatus ? <MessageCircle size={20} /> : <CircleDashed size={21} />}
+                {!connected && <p className="inbox-reconnect" role="status">Reconnecting…</p>}
+                <button className="inbox-account" title="Profile and settings" onClick={onProfileClick}
+                    aria-label={'Profile and settings for @' + user.username}>
+                    <span>{user.avatar ? <img src={user.avatar} alt=""/> : <AvatarFallback name={user.name}/>}</span>
+                    {!user.hidePresence && <i data-online={connected}/>}
                 </button>
-                <button className="icon-button" aria-label="Inbox menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-                    <MoreHorizontal size={22} />
-                </button>
-                <button className="new-chat" aria-label="New chat" title="New chat" onClick={openNew}><PenLine size={18} /></button>
-                {menu && <>
-                    <div className="fixed inset-0 z-20" onClick={() => setMenu(false)} />
-                    <div className="pop-menu glass-card absolute right-4 top-16 p-1 z-30 w-64">
-                        {[
-                            [Bookmark, 'Saved messages', openSavedMessages],
-                            [Library, 'Collections', handleOpenCollections],
-                            [BellRing, 'Reminders', handleOpenReminders],
-                            [Archive, 'Archived chats', () => setChatFilter('archived')],
-                            [Folder, 'Manage folders', () => setShowFolderManager(true)],
-                            [ShieldCheck, 'Privacy & recovery', () => usePrivacy.getState().open({tab:'privacy'})],
-                            [user?.hidePresence ? Eye : EyeOff, user?.hidePresence ? 'Show online status' : 'Hide online status', togglePresence],
-                            [LogOut, 'Sign out', () => setShowLogoutConfirm(true)],
-                        ].map(([Icon, label, action]) => (
-                            <button key={label} onClick={() => { setMenu(false); action(); }}>
-                                <Icon size={17} /> {label}
-                            </button>
-                        ))}
-                    </div>
-                </>}
             </header>
-            <div className="inbox-tools">
+            {chatListVisible && (
+            <div className="inbox-tools" inert={creatingChat ? '' : undefined}>
                 <label className="inbox-search flex items-center gap-3">
                     <Search size={18} />
                     <input type="search" onKeyDown={e => {
@@ -477,21 +471,25 @@ export default function Sidebar({
                     }} className="min-w-0 flex-1" aria-label="Search chats and people" value={searchQuery}
                         maxLength={80} placeholder="Search chats and people" onChange={e => setSearchQuery(e.target.value)} />
                 </label>
-                <nav className="filters flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Filter chats">
-                    {[
-                        ['all', 'All'],
-                        ...(requests.length ? [['requests',incoming?'Requests '+incoming:'Requests']] : []),
-                        ['unread', 'Unread' + (unread ? ' ' + unread : '')],
-                        ['groups', 'Groups'], ['pinned', 'Pinned'],
-                        ...(chatFilter === 'archived' ? [['archived', 'Archived']] : []),
-                        ...chatFolders.map(f => ['folder:' + f.folderId, f.name]),
-                    ].map(([value, label]) => (
-                        <button key={value} aria-pressed={value === chatFilter}
-                            onClick={() => { setChatFilter(value); onOpenStatusPage(false); }}>{label}</button>
-                    ))}
-                </nav>
+                {extraFilters.length > 0 && (
+                    <nav className="inbox-scopes no-scrollbar" aria-label="Requests and folders">
+                        {extraFilters.map(([value, label, Icon]) => (
+                            <button key={value} aria-pressed={value === chatFilter}
+                                onClick={() => selectFilter(value === chatFilter ? 'all' : value)}>
+                                <Icon size={15}/>{label}
+                            </button>
+                        ))}
+                    </nav>
+                )}
             </div>
-            <div className="min-h-0 overflow-y-auto flex-1">
+            )}
+            <div className="inbox-results min-h-0 overflow-y-auto flex-1" key={chatFilter}
+                inert={creatingChat ? '' : undefined}>
+                {chatFilter === 'calls' ? <CallHistory/> : chatFilter === 'status' ?
+                    <StatusPage user={user} myStatuses={myStatuses} statuses={statuses} isLoading={loadingStatuses}
+                        onCreate={onCreateStatus} onOpenGroup={onOpenStatusGroup} onRefresh={fetchStatuses}
+                        onBack={() => selectFilter('all')}/> : <>
+
                 {showFolderManager && (
                     <div className="glass-card rounded-[24px] p-4 animate-slide-up">
                         <div className="flex items-center justify-between gap-3 mb-3">
@@ -508,20 +506,21 @@ export default function Sidebar({
                         </div>
 
                         <div className="rounded-2xl border border-white/8 bg-white/5 p-3 mb-3">
-                            <label className="text-xs opacity-50 block mb-1">New folder</label>
-                            <div className="flex flex-col sm:flex-row gap-2">
+                            <label htmlFor="new-folder" className="text-xs opacity-50 block mb-1">New folder</label>
+                            <div className="flex flex-col gap-2">
                                 <input
                                     type="text"
-                                    value={newFolderName}
+                                    id="new-folder" value={newFolderName}
                                     onChange={(event) => setNewFolderName(event.target.value)}
                                     placeholder="Priority, Work, Family..."
                                     className="input-glass py-2 text-sm"
                                 />
-                                <div className="flex items-center gap-2">
-                                    {folderColorOptions.map((color) => (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {Object.entries(folderColorOptions).map(([name, color]) => (
                                         <button
                                             key={color}
                                             type="button"
+                                            aria-label={name} aria-pressed={newFolderColor === color}
                                             onClick={() => setNewFolderColor(color)}
                                             className={`w-8 h-8 rounded-full border-2 transition-transform ${newFolderColor === color ? 'scale-110 border-white/70' : 'border-transparent'}`}
                                             style={{ backgroundColor: color }}
@@ -557,10 +556,10 @@ export default function Sidebar({
 
                                 {activeFolder && (
                                     <div className="rounded-2xl border border-white/8 bg-white/5 p-3 space-y-3">
-                                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                                        <div className="grid grid-cols-1 gap-2">
                                             <input
                                                 type="text"
-                                                value={folderDraftName}
+                                                aria-label="Folder name" value={folderDraftName}
                                                 onChange={(event) => setFolderDraftName(event.target.value)}
                                                 placeholder="Folder name"
                                                 className="input-glass py-2 text-sm"
@@ -574,10 +573,11 @@ export default function Sidebar({
                                         </div>
                                         <div className="flex items-center justify-between gap-3">
                                             <div className="flex items-center gap-2 flex-wrap">
-                                                {folderColorOptions.map((color) => (
+                                                {Object.entries(folderColorOptions).map(([name, color]) => (
                                                     <button
                                                         key={color}
                                                         type="button"
+                                                        aria-label={name} aria-pressed={folderDraftColor === color}
                                                         onClick={() => setFolderDraftColor(color)}
                                                         className={`w-7 h-7 rounded-full border-2 transition-transform ${folderDraftColor === color ? 'scale-110 border-white/70' : 'border-transparent'}`}
                                                         style={{ backgroundColor: color }}
@@ -631,25 +631,22 @@ export default function Sidebar({
                     </div>
                 )}
 
-                <ChatList filterMode={chatFilter} showSavedMessages={false} onSelect={() => {setSearchQuery('');onOpenStatusPage(false);}} />
+                <ChatList latestCalls={latestCalls} filterMode={chatFilter} showSavedMessages={false} onSelect={() => setSearchQuery('')} />
                 {searchQuery.trim() && !showNewChat && !showNewGroup &&
                     <People inbox query={searchQuery} busy={creating} choose={handleStartChat}/>}
+                </>}
             </div>
-            <footer className="inbox-footer flex items-center gap-1">
-                <button onClick={onProfileClick} className="flex items-center gap-3 text-left min-w-0 flex-1">
-                    <div className="rounded-full overflow-hidden w-10 h-10 shrink-0">
-                        {user?.avatar ? <img src={user.avatar} alt="" className="object-cover w-full h-full" /> : <AvatarFallback name={user?.name} />}
-                    </div>
-                    <div className="min-w-0">
-                        <p className="text-sm font-semibold truncate">{user?.name}</p>
-                        <p className="text-xs muted truncate">{!connected ? 'Reconnecting…' : user?.hidePresence ? 'Online status hidden' : '@' + user?.username}</p>
-                    </div>
-                </button>
-                <ThemeToggle />
-                <button className="icon-button" title="Profile and settings" onClick={onProfileClick}><Settings size={19} /></button>
-            </footer>
+            {!creatingChat && (
+                <div className="inbox-dock">
+                    {chatFilter !== 'status' && !showFolderManager &&
+                        <button className="new-chat" aria-label="New chat" title="New chat" onClick={openNew}>
+                            <PenLine size={23} strokeWidth={2.1}/>
+                        </button>}
+                    <InboxNavigation active={chatFilter} unread={unread} freshStatus={freshStatus} onFilter={selectFilter}/>
+                </div>
+            )}
 
-            {(showNewChat || showNewGroup || showJoinGroup) && (
+            {creatingChat && (
                 <section className="creation-panel spring-in" aria-label="Start a conversation">
                     <header className="people-head">
                         {!showNewChat && <button className="icon-button" aria-label="Back to new chat" disabled={creating} onClick={openNew}><ArrowLeft size={18}/></button>}
@@ -673,10 +670,6 @@ export default function Sidebar({
                             {invitePreview?.alreadyJoined?'Open Group':invitePreview?.pendingRequest?'Check Request':'Join Group'}<ChevronRight size={17}/>
                         </button>
                     </div>:<>
-                        {showNewChat && <div className="people-actions">
-                            <button onClick={()=>{setShowNewChat(false);setShowNewGroup(true);}}><Users size={21}/>Create Group</button>
-                            <button onClick={()=>{setShowNewChat(false);setShowJoinGroup(true);}}><Link2 size={21}/>Join Group</button>
-                        </div>}
                         {showNewGroup && <div className="people-form">
                             <div className="group-title">
                                 <label className="group-icon">
@@ -693,9 +686,9 @@ export default function Sidebar({
                                     <span>{getDisplayName(person,user)}</span><X size={14}/></button>)}
                             </div>:<p>Choose at least two people to get started.</p>}
                         </div>}
-                        <div className="v-search"><Search size={17}/>
-                            <input autoFocus={showNewChat} type="search" aria-label="Find people" maxLength={80} value={userSearchQuery}
-                                onChange={e=>setUserSearchQuery(e.target.value)} placeholder="Search by name or username..."
+                        <div className="v-search"><Search size={18}/>
+                            <input autoFocus={showNewChat && matchMedia('(pointer:fine)').matches} type="search" aria-label="Find people" maxLength={80} value={userSearchQuery}
+                                onChange={e=>setUserSearchQuery(e.target.value)} placeholder="Name or @username"
                                 onKeyDown={e=>{
                                     if(e.nativeEvent.isComposing)return;
                                     const first=e.currentTarget.closest('section').querySelector('.v-person');
@@ -703,6 +696,11 @@ export default function Sidebar({
                                     if(e.key==='ArrowDown' && first){e.preventDefault();first.focus();}
                                 }}/>
                         </div>
+                        {showNewChat && !userSearchQuery.trim() && (
+                            <GroupShortcuts
+                                create={() => { setShowNewChat(false); setShowNewGroup(true); }}
+                                join={() => { setShowNewChat(false); setShowJoinGroup(true); }}/>
+                        )}
                         <People query={userSearchQuery} selected={showNewGroup?selectedUsers:undefined} busy={creating}
                             choose={showNewGroup?toggleUserSelection:handleStartChat}/>
                         {showNewGroup && <footer><button className="v-primary" disabled={creating || !groupName.trim() || selectedUsers.length<2}
@@ -723,7 +721,7 @@ export default function Sidebar({
                                 <h3 className="text-base font-semibold">Bookmark Collections</h3>
                                 <p className="text-xs opacity-45 mt-1">Browse saved references, idea boards, and important messages across your chats.</p>
                             </div>
-                            <button onClick={() => setShowCollections(false)} className="p-2 rounded-xl hover:bg-white/5">
+                            <button aria-label="Close collections" onClick={() => setShowCollections(false)} className="p-2 rounded-xl hover:bg-white/5">
                                 <X className="w-4 h-4 opacity-60" />
                             </button>
                         </div>
@@ -807,7 +805,7 @@ export default function Sidebar({
                                 <h3 className="text-base font-semibold">Reminders</h3>
                                 <p className="text-xs opacity-45 mt-1">Timed nudges for messages you want to revisit later.</p>
                             </div>
-                            <button onClick={() => setShowReminders(false)} className="p-2 rounded-xl hover:bg-white/5">
+                            <button aria-label="Close reminders" onClick={() => setShowReminders(false)} className="p-2 rounded-xl hover:bg-white/5">
                                 <X className="w-4 h-4 opacity-60" />
                             </button>
                         </div>
@@ -867,8 +865,9 @@ export default function Sidebar({
         </aside>
 
             {requestTo && <RequestPreview person={requestTo} send={sendRequest} busy={creating} close={()=>setRequestTo(null)}/>}
-            {historyOpen && <CallHistory onClose={()=>setHistoryOpen(false)}/>}
-            <SignOutDialog open={showLogoutConfirm} onClose={() => setShowLogoutConfirm(false)} />
+            {profileOpen && createPortal(
+                <UserProfile onClose={onCloseProfile} onInboxAction={openInboxTool}/>, document.body
+            )}
         </>
     );
 }

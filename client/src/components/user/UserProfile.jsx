@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-    MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
+    Archive, BellRing, Bookmark, Eye, Folder, Library, MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
     MonitorSmartphone, Moon, Pencil, ShieldCheck, Smartphone, Monitor, X,
 } from 'lucide-react';
 import api from '../../api/axios';
@@ -128,7 +128,15 @@ function Appearance({ selected, choose, busy }) {
     </>;
 }
 
-export default function UserProfile({ onClose }) {
+const inboxTools = [
+    ['saved', 'Saved messages', Bookmark],
+    ['collections', 'Collections', Library],
+    ['reminders', 'Reminders', BellRing],
+    ['archived', 'Archived chats', Archive],
+    ['folders', 'Manage folders', Folder],
+];
+
+export default function UserProfile({ onClose, onInboxAction }) {
     const { user, updateUser } = useAuthStore();
     const keyMode = usePrivacy(state=>state.mode);
     const dialog = useRef(null);
@@ -192,6 +200,11 @@ export default function UserProfile({ onClose }) {
             if (err.code !== 'ERR_CANCELED') setError(err.response?.data?.error || 'Couldn’t save changes. Check your connection and try again.');
         } finally { setBusy(false); }
     };
+    const togglePresence = () => run(async () => {
+        const {data} = await api.put('/users/privacy/presence', {hidePresence: !user.hidePresence});
+        updateUser(data);
+        setMessage(data.hidePresence ? 'Online status hidden' : 'Online status shared with accepted chats');
+    });
     const save = changes => run(async () => {
         const {data} = await api.put('/users/profile',changes,{timeout:15000});
         // Keep local drafts and preferences that may have changed during this request.
@@ -270,6 +283,24 @@ export default function UserProfile({ onClose }) {
                         <span className="account-label"><b>Active devices</b><small>{sessionLabel}</small></span>
                         <ChevronRight size={18}/>
                     </button>
+                    <button className="account-row" role="switch" aria-checked={!user.hidePresence}
+                        aria-label="Show online status" disabled={busy} onClick={togglePresence}>
+                        <span className="account-symbol lilac"><Eye size={19}/></span>
+                        <span className="account-label"><b>Show online status</b>
+                            <small>{user.hidePresence ? 'Hidden from everyone' : 'Visible to accepted chats'}</small>
+                        </span>
+                        <span className="account-toggle"/>
+                    </button>
+                </section>
+                <h3>Inbox</h3>
+                <section className="account-card account-inbox">
+                    {inboxTools.map(([key, label, Icon]) => (
+                        <button key={key} className="account-row" onClick={() => onInboxAction(key)}>
+                            <span className="account-symbol"><Icon size={18}/></span>
+                            <span className="account-label"><b>{label}</b></span>
+                            <ChevronRight size={17}/>
+                        </button>
+                    ))}
                 </section>
                 <Appearance selected={pendingTheme || currentTheme} choose={choose} busy={busy}/>
                 <button className="account-exit" onClick={()=>setLogout(true)}><LogOut size={17}/>Sign out</button>

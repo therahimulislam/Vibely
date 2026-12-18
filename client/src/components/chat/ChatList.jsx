@@ -6,10 +6,18 @@ import useAuthStore from '../../store/useAuthStore';
 import { useState } from 'react';
 import { InboxCatchUp } from '../plans/Planning';
 import ChatItem from './ChatItem';
-import { MessageCircle, Sparkles } from 'lucide-react';
+import { Archive, Folder, MessageCircle, MessageSquareDot, Pin, Sparkles, Users } from 'lucide-react';
 import { getDisplayName } from '../../utils/userDisplay';
 
-export default function ChatList({ filterMode = 'all', showSavedMessages = true, onSelect }) {
+const emptyViews = {
+    all: [MessageCircle, 'No conversations yet', 'Use New chat to find a friend.'],
+    unread: [MessageSquareDot, 'All caught up', 'New unread chats will appear here.'],
+    groups: [Users, 'No group chats yet', 'Create or join a group from New chat.'],
+    pinned: [Pin, 'No pinned chats', 'Hold or double-click a chat and choose Pin chat.'],
+    archived: [Archive, 'No archived chats yet', 'Chats you archive will appear here.'],
+};
+
+export default function ChatList({ latestCalls = [], filterMode = 'all', showSavedMessages = true, onSelect }) {
     const { chats, activeChat, setActiveChat, searchQuery, isLoadingChats, onlineUsers, typingUsers } = useChatStore();
     const [catchUpId, setCatchUpId] = useState(null);
     const { user } = useAuthStore();
@@ -90,9 +98,12 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
     });
 
     // Sort: newest first inside each section
-    const sortedChats = [...filteredChats].sort((a, b) => {
-        return new Date(b.updatedAt) - new Date(a.updatedAt);
-    });
+    const lastCall = new Map();
+    for (const call of latestCalls) {
+        if (!lastCall.has(call.chatId)) lastCall.set(call.chatId, call);
+    }
+    const lastActivity = chat => Math.max(Date.parse(chat.updatedAt), Date.parse(lastCall.get(chat._id)?.startedAt) || 0);
+    const sortedChats = [...filteredChats].sort((a,b) => lastActivity(b) - lastActivity(a));
     const pinnedChats = sortedChats.filter((chat) => chat.pinnedBy?.includes(user._id));
     const recentChats = sortedChats.filter((chat) => !chat.pinnedBy?.includes(user._id));
 
@@ -106,19 +117,14 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
 
     if (sortedChats.length === 0) {
         if (searchQuery.trim()) return null;
+        const [Icon, title, detail] = activeFolder
+            ? [Folder, 'No chats in ' + activeFolder.name + ' yet', 'Assign chats to this folder from the folder manager.']
+            : emptyViews[filterMode] || emptyViews.all;
         return (
-            <div className="flex flex-col items-center justify-center py-16 px-4">
-                <MessageCircle className="w-12 h-12 opacity-20 mb-3" />
-                <p className="text-sm muted text-center">
-                    {activeFolder
-                        ? `No chats in ${activeFolder.name} yet`
-                            : filterMode === 'archived'
-                                ? 'No archived chats yet'
-                                : 'No conversations yet'}
-                </p>
-                <p className="text-xs muted text-center mt-1">
-                    {activeFolder ? 'Assign chats to this folder from the folder manager.' : 'Use New chat to find a friend.'}
-                </p>
+            <div className="v-empty inbox-empty" role="status">
+                <Icon size={26}/>
+                <b>{title}</b>
+                <span>{detail}</span>
             </div>
         );
     }
@@ -165,6 +171,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
             <div className="relative" key={chat._id}>
                 <ChatItem
                     chat={chat}
+                    latestCall={lastCall.get(chat._id)}
                     displayUser={displayUser}
                     isActive={activeChat?._id === chat._id}
                     isOnline={isOnline}
