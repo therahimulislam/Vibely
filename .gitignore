@@ -8,3 +8,7 @@ build/
 
 /test-results/
 /playwright-report/
+
+# Local encrypted key and database backups
+*.vibely
+*.vibelydb

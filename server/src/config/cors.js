@@ -56,5 +56,5 @@ const corsOrigin = (origin, callback) => {
 
 module.exports = {
     allowedOrigins: configuredOrigins,
-    corsOrigin,
+    corsOrigin, isAllowedOrigin,
 };

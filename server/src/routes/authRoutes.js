@@ -15,6 +15,7 @@ const emailInput = [
     (req, res, next) => validationResult(req).isEmpty() ? next() : res.status(400).json({ error: 'Invalid email' }),
 ];
 const accountLimit = max => rateLimit({
+    ...require('../services/infrastructure').limiterStore('account-'+max),
     windowMs: 10 * 60 * 1000, max,
     keyGenerator: req => req.body.email,
     message: { error: 'Too many code attempts. Try again later.' },

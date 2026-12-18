@@ -7,11 +7,12 @@ const http = require('http');
 const { Server } = require('socket.io');
 const app = require('./app');
 const connectDB = require('./config/db');
-const { connectRedis } = require('./config/redis');
+const { configureCluster, validateDeployment } = require('./services/infrastructure');
+const { startPush } = require('./services/push');
 const { configureCloudinary } = require('./config/cloudinary');
 const { initializeSocket } = require('./sockets');
 const { initCronJobs } = require('./services/cronService');
-const { corsOrigin, allowedOrigins } = require('./config/cors');
+const { corsOrigin, allowedOrigins, isAllowedOrigin } = require('./config/cors');
 
 const PORT = process.env.PORT || 5000;
 
@@ -25,7 +26,9 @@ const io = new Server(server, {
         methods: ['GET', 'POST'],
         credentials: true,
     },
-    pingTimeout: 60000,
+    allowRequest: (req, done) => done(null, isAllowedOrigin(req.headers.origin)),
+    maxHttpBufferSize: 256 * 1024,
+    pingTimeout: 20000,
     pingInterval: 25000,
 });
 app.set('io', io);
@@ -33,18 +36,33 @@ app.set('io', io);
 // Startup sequence
 const startServer = async () => {
     try {
+        validateDeployment();
         // Connect to MongoDB
         await connectDB();
 
-        // Connect to Redis (non-blocking, app works without it)
-        connectRedis();
+        await configureCluster(io);
+        await require('./models/Call').init();
 
         // Configure Cloudinary
         configureCloudinary();
 
         // Initialize Socket.io handlers
         initializeSocket(io);
-        initCronJobs(io);
+        if (process.env.RUN_WORKERS !== '0') {
+            initCronJobs(io);
+            startPush();
+        }
+        app.set('ready', true);
+        const stop = async () => {
+            if (io.closing) return;
+            io.closing = true;
+            app.set('ready',false);
+            await io.close();
+            await require('mongoose').disconnect();
+            process.exit(0);
+        };
+        process.once('SIGTERM',stop);
+        process.once('SIGINT',stop);
 
         // Start server
         server.listen(PORT, () => {

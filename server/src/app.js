@@ -50,14 +50,31 @@ if (process.env.NODE_ENV === 'development') {
     app.use(morgan('dev'));
 }
 
-// ─── Rate Limiting ──────────────────────────────────
-app.use('/api', apiLimiter, (req, res, next) => {
+app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();
 });
 
+// ─── Health Check ───────────────────────────────────
+app.get('/api/ready', async (req, res) => {
+    try {
+        if (app.get('ready') === false) throw Error();
+        const connection = require('mongoose').connection;
+        if (connection.readyState !== 1) throw Error();
+        await connection.db.command({ping:1},{maxTimeMS:1500});
+        res.json({ready:true});
+    } catch { res.status(503).json({ready:false}); }
+});
+app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Probes must still work when the shared rate-limit store is unavailable.
+app.use('/api', apiLimiter);
+
 // ─── API Routes ─────────────────────────────────────
 app.use('/api/auth', authRoutes);
+app.use('/api/security', require('./routes/securityRoutes'));
 app.use('/api/users', userRoutes);
 app.use('/api/chats', chatRoutes);
 app.use('/api/planning', require('./routes/planningRoutes'));
@@ -73,11 +90,6 @@ app.get('/', (req, res) => {
     });
 });
 
-// ─── Health Check ───────────────────────────────────
-app.get('/api/health', (req, res) => {
-    res.json({ status: 'ok', timestamp: new Date().toISOString() });
-});
-
 // ─── 404 Handler ────────────────────────────────────
 app.use((req, res) => {
     res.status(404).json({ error: 'Route not found' });
@@ -85,7 +97,8 @@ app.use((req, res) => {
 
 // ─── Error Handler ──────────────────────────────────
 app.use((err, req, res, next) => {
-    console.error('Server error:', err);
+    if (process.env.NODE_ENV === 'production') console.error('Request failed', err.name, err.statusCode || 500);
+    else console.error('Server error:', err);
     if (err.name === 'MulterError') {
         return res.status(400).json({ error: err.message });
     }

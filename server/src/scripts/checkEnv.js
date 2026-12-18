@@ -55,4 +55,5 @@ if (process.env.NODE_ENV === 'production' && !process.env.CLIENT_URL && !process
     console.warn('Warning: CLIENT_URL is not set in production. Browser login requests from your frontend will usually fail due to CORS.');
 }
 
+require('../services/infrastructure').validateDeployment();
 console.log('Environment preflight passed.');
