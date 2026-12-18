@@ -428,3 +428,30 @@ test('thread calls are paged by owner and chat, and clearing a chat keeps person
     assert.deepEqual((await request(path,alice)).calls.map(c=>c._id),[fresh.id]);
     assert.deepEqual((await summaries()).map(c=>c._id),[fresh.id]);
 });
+test('scheduled media keeps its original upload mode and caption through delivery', async () => {
+    const { dispatchDueScheduledMessages } = require('../src/services/cronService');
+    const thread = await Chat.create({ participants:[alice.user._id,bob.user._id] });
+    for (const [mime, name, mode, expected] of [
+        ['image/png','photo.png','auto','image'], ['video/mp4','video.mp4','auto','video'],
+        ['video/mp4','original.mp4','document','document'], ['audio/mpeg','song.mp3','document','document'],
+    ]) {
+        const body = new FormData();
+        body.append('chatId',thread.id);
+        body.append('text','Scheduled '+name);
+        body.append('scheduledFor',new Date(Date.now()+3600000).toISOString());
+        body.append('type',mode);
+        body.append('media',new Blob([name],{type:mime}),name);
+        const response = await fetch(app.url+'/api/messages/scheduled',{method:'POST',body,
+            headers:{Authorization:'Bearer '+alice.accessToken}});
+        assert.equal(response.status,201);
+        const { scheduledMessage } = await response.json();
+        assert.equal(scheduledMessage.type,expected);
+        assert.equal(scheduledMessage.mediaResourceType,mode==='document'?'raw':expected);
+        await mongoose.models.ScheduledMessage.updateOne({_id:scheduledMessage._id},{$set:{scheduledFor:new Date(0)}});
+        await dispatchDueScheduledMessages(app.io);
+        const row = await Message.findOne({chatId:thread.id,fileName:name});
+        assert.equal(row.type,expected);
+        assert.equal(row.text,'Scheduled '+name);
+        assert.ok(row.protectedMedia);
+    }
+});

@@ -370,6 +370,19 @@ function voiceMetadata(body, type) {
     } catch { /* Metadata is optional for older recorders. */ }
 }
 
+// Direct and scheduled delivery must agree on mode even when a document has a media MIME type.
+async function storeAttachment(file, type) {
+    if (!file) return { type };
+    const resource = type === 'document' ? 'raw' : type === 'audio' ? 'video' : 'auto';
+    const uploaded = await uploadFile(file.path, 'vibely/messages', resource, file.mimetype);
+    return {
+        type, fileUrl: uploaded.url, protectedMedia: true, mediaFormat: uploaded.format,
+        fileName: file.originalname, fileSize: uploaded.bytes || file.size,
+        publicId: uploaded.publicId,
+        mediaResourceType: uploaded.resourceType || getMediaResourceType(type),
+    };
+}
+
 // POST /api/messages/send - Send a message
 exports.sendMessage = async (req, res) => {
     try {
@@ -407,19 +420,11 @@ exports.sendMessage = async (req, res) => {
         const replyMessage = await getReplyMessage(chatId, replyTo);
         await ensureChatCanCreateMessage(chat, req.userId, { messageType: incomingMessageType });
 
-        const resource = incomingMessageType === 'document' ? 'raw' : incomingMessageType === 'audio' ? 'video' : 'auto';
-        const uploaded = await uploadFile(req.file.path, 'vibely/messages', resource, req.file.mimetype);
-        const fileData = {
-            type: incomingMessageType, voice,
-            fileUrl: uploaded.url, protectedMedia: true, mediaFormat: uploaded.format,
-            fileName: req.file.originalname, fileSize: uploaded.bytes || req.file.size,
-            publicId: uploaded.publicId,
-            mediaResourceType: uploaded.resourceType || getMediaResourceType(incomingMessageType),
-        };
+        const fileData = await storeAttachment(req.file, incomingMessageType);
         const payload = {
             text: normalizedText,
             replyTo: replyMessage?._id || null,
-            ...fileData,
+            ...fileData, voice,
             viewOnce: viewOnce.config,
         };
         const message = await commit({
@@ -427,8 +432,8 @@ exports.sendMessage = async (req, res) => {
             clientMessageId, fingerprint: intent,
         });
         // A concurrent retry can finish a second provider upload before the unique insert.
-        if (message.publicId && message.publicId !== uploaded.publicId) {
-            await deleteImage(uploaded.publicId, fileData.mediaResourceType, true);
+        if (message.publicId && message.publicId !== fileData.publicId) {
+            await deleteImage(fileData.publicId, fileData.mediaResourceType, true);
         }
         res.status(201).json({ message });
     } catch (error) {
@@ -456,6 +461,9 @@ exports.scheduleMessage = async (req, res) => {
             return res.status(400).json({ error: 'Scheduled time must be in the future' });
         }
 
+        if (normalizedText.length > 16000 || (req.file && !req.file.size)) {
+            return res.status(400).json({error:'Invalid attachment or message'});
+        }
         if (!normalizedText && !req.file) {
             return res.status(400).json({ error: 'Message must have text or media' });
         }
@@ -465,45 +473,12 @@ exports.scheduleMessage = async (req, res) => {
             skipSlowMode: true,
         });
 
-        let fileData = {
-            fileUrl: '',
-            fileName: '',
-            fileSize: 0,
-            publicId: '',
-            mediaResourceType: '',
-            type: 'text',
-        };
-
-        if (req.file) {
-            const isDocumentMode = req.body.type === 'document';
-            const isAudioMode = req.body.type === 'audio' || req.file.mimetype.startsWith('audio/');
-            const resourceType = isDocumentMode ? 'raw' : isAudioMode ? 'video' : 'auto';
-
-            const result = await uploadFile(req.file.path, 'vibely/messages', resourceType, req.file.mimetype);
-
-            fileData = {
-                fileUrl: result.url, protectedMedia: true, mediaFormat: result.format,
-                fileName: req.file.originalname,
-                fileSize: result.bytes || req.file.size,
-                publicId: result.publicId,
-                mediaResourceType: result.resourceType || getMediaResourceType(isAudioMode ? 'audio' : isDocumentMode ? 'document' : 'image'),
-                type: 'document',
-            };
-
-            if (isAudioMode) {
-                fileData.type = 'audio';
-            } else if (!isDocumentMode && (result.resourceType === 'image' || req.file.mimetype.startsWith('image/'))) {
-                fileData.type = 'image';
-            } else if (!isDocumentMode && (result.resourceType === 'video' || req.file.mimetype.startsWith('video/'))) {
-                fileData.type = 'video';
-            }
-        }
-
-        const viewOnce = parseViewOncePayload(req.body, fileData.type);
+        const viewOnce = parseViewOncePayload(req.body, incomingMessageType);
         if (viewOnce.requested && !viewOnce.config.enabled) {
             return res.status(400).json({ error: 'View-once is only available for photos and videos' });
         }
 
+        const fileData = await storeAttachment(req.file, incomingMessageType);
         const scheduledMessage = await ScheduledMessage.create({
             chatId,
             senderId: req.userId,
