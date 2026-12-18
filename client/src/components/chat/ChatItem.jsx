@@ -105,6 +105,7 @@ export default function ChatItem({
                         {isArchived && <Archive className="w-3 h-3 opacity-35 flex-shrink-0" />}
                         {isPinned && <Pin className="w-3 h-3 text-primary-300/70 flex-shrink-0" />}
                     </div>
+                    {chat.plansEnabled ? <span className="w-20 shrink-0" /> :
                     <div className="flex items-center gap-1 flex-shrink-0">
                         {isOwnLastMsg && <MessageStatusIcon msg={lastMsg} isOwn={true} />}
                         {lastMsg && (
@@ -114,7 +115,7 @@ export default function ChatItem({
                                 {formatTime(lastMsg.createdAt || chat.updatedAt)}
                             </span>
                         )}
-                    </div>
+                    </div>}
                 </div>
 
                 {/* Bottom row: preview + unread */}

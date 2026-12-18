@@ -210,3 +210,41 @@ test('search highlights literal symbols and uses the local calendar day', async 
     assert.equal(new Date(dateBoundary('2026-12-18')).getHours(), 0);
     assert.equal(new Date(dateBoundary('2026-12-18', true)).getHours(), 23);
 });
+
+test('plan times preserve half-hour offsets and handle skipped or repeated wall times', async () => {
+    const { instants, wallTime } = await vite.ssrLoadModule('/src/utils/plans.js');
+    const instant = '2027-01-03T02:30:00.000Z';
+    assert.equal(wallTime(instant, 'Asia/Kolkata'), '2027-01-03T08:00');
+    assert.deepEqual(instants('2027-01-03T08:00', 'Asia/Kolkata'), [instant]);
+    assert.deepEqual(instants('2026-03-08T02:30', 'America/New_York'), []);
+    assert.deepEqual(instants('2026-11-01T01:30', 'America/New_York'), [
+        '2026-11-01T05:30:00.000Z', '2026-11-01T06:30:00.000Z',
+    ]);
+});
+
+test('only current RSVPs count, even after several changes', async () => {
+    const { attendance } = await vite.ssrLoadModule('/src/utils/plans.js');
+    const plan = { version: 3, responses: {
+        a: {version:1, choice:'going'}, b: {version:3, choice:'maybe'}, c: {version:3, choice:'going'},
+    }};
+    const result = attendance(plan, 'a');
+    assert.deepEqual(result.groups, {going:['c'], maybe:['b'], no:[], pending:['a']});
+    assert.equal(result.reconfirm, true);
+    assert.equal(result.choice, null);
+    assert.equal(attendance(plan, 'b').choice, 'maybe');
+    assert.equal(attendance(plan, 'd').reconfirm, false);
+});
+
+test('reconfirmation compares with the version each attendee answered', async () => {
+    const { previousDetails } = await vite.ssrLoadModule('/src/utils/plans.js');
+    const plan = {id:'walk', version:3, responses:{a:{version:1}, b:{version:2}, c:{version:3}}};
+    const events = [
+        {id:'walk',version:3,previous:{version:3,location:'Roof'}},
+        {id:'walk',version:3,previous:{version:2,location:'Cafe'}},
+        {id:'walk',version:2,previous:{version:1,location:'Gate 2'}},
+    ];
+    assert.equal(previousDetails(plan,'a',events).location,'Gate 2');
+    assert.equal(previousDetails(plan,'b',events).location,'Cafe');
+    assert.equal(previousDetails(plan,'c',events),null);
+    assert.equal(previousDetails(plan,'a',[]),null);
+});

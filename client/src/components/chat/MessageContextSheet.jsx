@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react';
 import {
-    Bookmark, Check, Clock3, Edit3, EyeOff, Forward, Info, Pin,
+    CalendarDays, ListChecks, Bookmark, Check, Clock3, Edit3, EyeOff, Forward, Info, Pin,
     Reply, SmilePlus, Star, Trash2, X,
 } from 'lucide-react';
 import { EMOJI_LIST } from '../../utils/constants';
@@ -22,6 +22,9 @@ export default function MessageContextSheet({
     onForward,
     onPin,
     onBookmark,
+    onPlan,
+    onEditPlan,
+    onDecision,
     onRemind,
     onInfo,
     canEdit,
@@ -40,6 +43,9 @@ export default function MessageContextSheet({
 
     const menuItems = [
         { icon: <Reply className="w-5 h-5" />, label: 'Reply', fn: action(onReply) },
+        ...(onPlan ? [{ icon: <CalendarDays size={20} />, label: 'Make a plan', fn: action(onPlan) }] : []),
+        ...(onEditPlan ? [{ icon: <CalendarDays size={20} />, label: 'Update plan', fn: action(onEditPlan) }] : []),
+        ...(onDecision ? [{ icon: <ListChecks size={20} />, label: 'Record decision', fn: action(onDecision) }] : []),
         { icon: <Star className={`w-5 h-5 ${isStarred ? 'fill-amber-300 text-amber-300' : ''}`} />, label: isStarred ? 'Unstar' : 'Star', fn: action(onStar) },
         ...(!message?.viewOnce?.enabled ? [
             { icon: <Forward className="w-5 h-5" />, label: 'Forward', fn: action(onForward) },
@@ -69,7 +75,7 @@ export default function MessageContextSheet({
             {/* Sheet */}
             <div
                 className="relative w-full sm:max-w-sm mx-auto glass-panel border border-white/10 rounded-t-[32px] sm:rounded-[28px] pb-safe animate-sheet-up shadow-[0_-8px_48px_rgba(0,0,0,0.5)]"
-                style={{ background: 'rgba(14,17,32,0.96)', maxHeight: '88dvh', overflowY: 'auto' }}
+                style={{ background: 'var(--pane)', color: 'var(--ink)', maxHeight: '88dvh', overflowY: 'auto' }}
                 onClick={e => e.stopPropagation()}
             >
                 {/* Drag handle */}

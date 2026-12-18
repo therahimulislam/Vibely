@@ -65,16 +65,36 @@ if (require.main === module) {
                 [[1,'Morning everyone! Who’s up for a photo walk this Sunday?'],[2,'I’m in. Shall we try Lodhi Garden?'],
                 [0,'That sounds lovely. Is it still 7?'],[1,'Let’s meet at 8 instead. That way everyone can make it.'],
                 [0,'Perfect, see you at Gate 3 🌿'],[2,'@Riya can you bring your spare camera? I’ll bring the film.']];
+            const messageIds = [];
             for (const [index,text] of lines) {
                 const row = await Message.create({ senderId: users[index]._id, chatId: chat._id, text });
                 chat.lastMessage = row._id;
+                messageIds.push(row.id);
             }
             if (i === 1 || !i) chat.unreadCount.set(String(users[0]._id), 1);
             if (!i) {
+                chat.plansEnabled = true;
                 chat.pinnedBy = [users[0]._id];
                 chat.inviteLinks.push({ code: 'weekend-demo', createdBy: users[0]._id });
             }
             await chat.save();
+            if (!i) {
+                const { planning, dispatchReminders } = require('../src/services/planning');
+                const act = (who, body) => planning(chat.id, users[who], body);
+                const sunday = new Date();
+                sunday.setUTCDate(sunday.getUTCDate() + 7 - sunday.getUTCDay());
+                sunday.setUTCHours(1, 30, 0, 0);
+                if (sunday.getTime() < Date.now() + 3600000) sunday.setUTCDate(sunday.getUTCDate() + 7);
+                const details = { title: 'Sunday photo walk', location: 'Gate 3, Lodhi Garden', timeZone: 'Asia/Kolkata' };
+                const { plan } = await act(1, { action: 'create', ...details, startsAt: sunday.toISOString(), sourceId: messageIds[0] });
+                const vote = { action: 'rsvp', id: plan.id, choice: 'going', version: 1 };
+                await act(0, vote);
+                await act(0, { action: 'review', through: 1 });
+                await act(1, { action: 'edit', ...details, id: plan.id, revision: 1, sourceId: messageIds[3], startsAt: new Date(+sunday + 3600000).toISOString() });
+                await act(2, { action: 'decide', title: 'Meet at Gate 3 and walk to the lake together.', sourceId: messageIds[4] });
+                for (const who of [1, 2, 3, 4]) await act(who, { ...vote, version: 2, choice: who === 3 ? 'maybe' : 'going' });
+                setInterval(() => dispatchReminders(fixture.io).catch(console.error), 30000).unref();
+            }
         }
         console.log('Fictional accounts ready at', fixture.url);
         process.on('SIGINT', async () => { await fixture.stop(); process.exit(0); });

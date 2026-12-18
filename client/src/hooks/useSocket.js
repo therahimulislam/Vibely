@@ -267,6 +267,12 @@ const bindSocketListeners = () => {
         useStatusStore.getState().applySeenUpdate(payload);
     });
 
+    const planAlert = text => ({chatId}) => {
+        if (isMuted(getNotificationSettings(chatId))) return;
+        toast(text, { duration: 6000, id: 'plan-' + chatId });
+    };
+    socketInstance.on('planReminder', planAlert('A group plan is coming up.'));
+    socketInstance.on('followedPlanChanged', planAlert('A plan you follow has changed. Check Catch up for details.'));
     socketInstance.on('reminderDue', ({ reminder }) => {
         useReminderStore.getState().upsertReminder(reminder);
         const senderName = reminder?.messageId?.senderId?.name || 'message';

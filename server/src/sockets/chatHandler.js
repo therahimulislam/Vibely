@@ -145,6 +145,7 @@ module.exports = (io, socket, onlineUsers) => {
                 message.pinnedBy = null;
                 await message.save();
 
+                if (chat.isGroup) await require('../services/planning').unlinkSource(chat._id, message._id);
                 io.to(`user:${socket.userId}`).emit('messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' });
                 await notifyChatParticipants(activeChatId, 'messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' }, socket.userId);
                 return;
@@ -155,6 +156,7 @@ module.exports = (io, socket, onlineUsers) => {
                 await message.save();
             }
 
+            if (chat.isGroup) await require('../services/planning').unlinkSource(chat._id, message._id, socket.userId);
             io.to(`user:${socket.userId}`).emit('messageDeleted', { messageId, chatId: activeChatId, type: 'me' });
         } catch (error) {
             console.error('Delete error:', error);

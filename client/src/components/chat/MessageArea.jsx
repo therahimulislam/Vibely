@@ -1,8 +1,11 @@
 // client/src/components/chat/MessageArea.jsx
 // Main chat message area with header, messages, and input
 
-import { useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react';
-import { ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, Check, X as CloseIcon, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
+import { Fragment, useEffect, useRef, useCallback, useState, useLayoutEffect } from 'react';
+import usePlanning from '../plans/usePlanning';
+import PlanCard, { PlanStrip } from '../plans/PlanCard';
+import { PlanningPanel } from '../plans/Planning';
+import { CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, Check, X as CloseIcon, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import useStatusStore from '../../store/useStatusStore';
@@ -36,6 +39,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     } = useChatStore();
     const { user, removeContact } = useAuthStore();
     const { fetchStatuses } = useStatusStore();
+    const planning = usePlanning(activeChat);
+    const plan = planning.board?.plan;
     const connected = useOutbox(state => state.connected);
     const [safetyAction, setSafetyAction] = useState(null);
     const [callSetup, setCallSetup] = useState(null);
@@ -239,6 +244,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
     // Keep the conversation stable when older messages load, but still follow live sending near the bottom.
     useLayoutEffect(() => {
+        if (plan && shouldStickToBottomRef.current) scrollToBottom('auto');
+    }, [plan?.id, scrollToBottom]);
+
+    useLayoutEffect(() => {
         const container = messagesContainerRef.current;
         if (!container || !activeChat?._id) return;
 
@@ -366,6 +375,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
     }, [requestOlderMessages]);
 
     // Group messages by date
+    const anchor = plan && messages.findLast(message => Date.parse(message.createdAt) <= Date.parse(plan.createdAt));
     const groupedMessages = messages.reduce((groups, msg) => {
         const date = new Date(msg.createdAt).toDateString();
         if (!groups[date]) groups[date] = [];
@@ -449,6 +459,9 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 <button className="md:hidden" onClick={() => { setShowSearch(!showSearch); setShowMenu(false); }}>
                                     <Search size={16} /> Search
                                 </button>
+                                {isCurrentUserGroupAdmin && <button onClick={() => { setShowMenu(false); planning.open('settings'); }}>
+                                    <CalendarDays size={16} /> {activeChat.plansEnabled ? 'Planning settings' : 'Enable planning'}
+                                </button>}
                                 {direct && [blocked ? 'Unblock' : 'Block', 'Report'].map(action => (
                                     <button key={action} onClick={() => { setShowMenu(false); setSafetyAction(action); }}>
                                         <Shield size={16} /> {action}
@@ -562,6 +575,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 </button>
             )}
 
+            {activeChat.plansEnabled && <PlanStrip model={planning} />}
+            <PlanningPanel model={planning} />
             {showSearch && <ConversationSearch chat={activeChat} title={chatInfo.name} contextId={contextId}
                 close={closeSearch} jump={jumpToMessage} />}
             {callSetup && !callBusy && !blocked && <CallSetup type={callSetup} name={chatInfo.name}
@@ -628,6 +643,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     </div>
                 )}
 
+                {plan && !anchor && !hasMoreMessages && <PlanCard model={planning} inline />}
                 {Object.entries(groupedMessages).map(([date, msgs]) => (
                     <div key={date}>
                         {/* Date divider */}
@@ -642,31 +658,35 @@ export default function MessageArea({ onBack, onProfileClick }) {
                         </div>
 
                         {msgs.map((message, index) => (
-                            <div
-                                key={message._id}
-                                ref={(node) => {
-                                    if (node) {
-                                        messageRefs.current[message._id] = node;
-                                    } else delete messageRefs.current[message._id];
-                                }}
-                                className={highlightedMessageId === message._id ? 'jump-highlight' : ''}
-                            >
-                                <MessageBubble
-                                    message={message}
-                                    jumpToMessage={jumpToMessage}
-                                    isOwn={
-                                        (message.senderId?._id || message.senderId) === user._id
-                                    }
-                                    otherUser={otherUser}
-                                    isGroup={chatInfo.isGroup}
-                                    showAvatar={
-                                        index === 0 || (new Date(message.createdAt) - new Date(msgs[index - 1]?.createdAt) > 300000) ||
-                                        (msgs[index - 1]?.senderId?._id || msgs[index - 1]?.senderId) !==
-                                        (message.senderId?._id || message.senderId)
-                                    }
-                                    onOpenUserProfile={openSender}
-                                />
-                            </div>
+                            <Fragment key={message._id}>
+                                <div
+                                    ref={(node) => {
+                                        if (node) {
+                                            messageRefs.current[message._id] = node;
+                                        } else delete messageRefs.current[message._id];
+                                    }}
+                                    className={highlightedMessageId === message._id ? 'jump-highlight' : ''}
+                                >
+                                    <MessageBubble
+                                        message={message}
+                                        jumpToMessage={jumpToMessage}
+                                        isOwn={
+                                            (message.senderId?._id || message.senderId) === user._id
+                                        }
+                                        otherUser={otherUser}
+                                        isGroup={chatInfo.isGroup}
+                                        showAvatar={
+                                            index === 0 || (new Date(message.createdAt) - new Date(msgs[index - 1]?.createdAt) > 300000) ||
+                                            (msgs[index - 1]?.senderId?._id || msgs[index - 1]?.senderId) !==
+                                            (message.senderId?._id || message.senderId)
+                                        }
+                                        onOpenUserProfile={openSender}
+                                        onPlanAction={activeChat.plansEnabled ? planning.open : null}
+                                        planActionType={!plan ? 'create' : plan.canEdit ? 'edit' : null}
+                                    />
+                                </div>
+                                {anchor?._id === message._id && plan && <PlanCard model={planning} inline />}
+                            </Fragment>
                         ))}
                     </div>
                 ))}

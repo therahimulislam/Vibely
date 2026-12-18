@@ -60,6 +60,7 @@ app.use('/api', apiLimiter, (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/chats', chatRoutes);
+app.use('/api/planning', require('./routes/planningRoutes'));
 app.use('/api/messages', messageRoutes);
 app.use('/api/status', statusRoutes);
 app.use('/api/bookmarks', bookmarkRoutes);

@@ -441,3 +441,172 @@ test('drag and paste preview one file without sending or clearing a draft', asyn
     await expect(composer).toHaveValue('Keep this caption');
     await expect(history).not.toContainText('notes.txt');
 });
+
+test('group planning keeps review private and reconfirms changes across two devices', async ({ page, browser, baseURL }) => {
+    const mobile = await browser.newContext({ baseURL, viewport: {width:390, height:844} });
+    const peer = await mobile.newPage();
+    const btn = (scope, name) => scope.getByRole('button', {name, exact:true});
+    await page.setViewportSize({ width: 1366, height: 950 });
+    const recap = page.getByRole('dialog');
+    const sheet = peer.getByRole('dialog');
+    const seen = [];
+    page.on('request', req => { if (req.url().endsWith('/messages/seen')) seen.push(req); });
+    try {
+        await signIn(page, 'riya');
+        await btn(page, 'Catch up').click();
+        await expect(recap.getByText('Confirm again')).toBeVisible();
+        await expect(recap.locator('.plan-card del')).toContainText('7:00 AM');
+        await expect(recap.getByText(/spare camera/)).toBeVisible();
+        await expect(recap.getByText('Time changed', {exact:false})).toBeVisible();
+        await capture(page, 'catch-up');
+        await btn(recap,'View message').click();
+        await expect(recap.locator('article[aria-current=true]')).toContainText('spare camera');
+        await btn(recap,'Back').click();
+        await btn(recap,'Mark changes reviewed').click();
+        await expect(recap.getByText('Changes reviewed')).toBeVisible();
+        await btn(recap, 'Going').click();
+        await expect(recap.getByText('Confirm again')).toHaveCount(0);
+        await btn(recap,'Plan').click();
+        await expect(btn(recap,'Going')).toHaveAttribute('aria-pressed','true');
+        await recap.getByRole('switch', {name:'Follow this plan'}).click();
+        await expect(recap.getByRole('switch')).toHaveAttribute('aria-checked','true');
+        await recap.getByLabel('Remind me').selectOption('30');
+        await expect(recap.getByLabel('Remind me')).toHaveValue('30');
+        expect(seen).toHaveLength(0);
+
+        await signIn(peer, 'mira');
+        await peer.getByRole('button', {name:/Weekend Club/}).click();
+        await btn(peer,'Group plan').click();
+        await expect(sheet.getByText('Going · 4', {exact:true})).toBeVisible();
+        await capture(peer, 'group-plan');
+        await btn(sheet, 'Edit plan').click();
+        await sheet.getByLabel('Meeting point').fill('Lodhi Garden, Gate 4');
+        await btn(sheet, 'Save changes').click();
+        await expect(recap.getByText('Confirm again')).toBeVisible();
+        await expect(recap.locator('.plan-card del')).toHaveText('Gate 3, Lodhi Garden');
+        await expect(recap.getByText('Going · 0', {exact:true})).toBeVisible();
+        await expect(page.getByText(/A plan you follow has changed/)).toBeVisible();
+        await expect(recap.getByLabel('Remind me')).toHaveValue('0');
+        await btn(recap,'Maybe').click();
+        await expect(sheet.getByText('Maybe · 1', {exact:true})).toBeVisible();
+        await btn(recap, 'Decisions').click();
+        await btn(recap,'Reopen').click();
+        await btn(recap,'Resolve').click();
+        await recap.getByRole('textbox').fill('Meet at Gate 4');
+        await btn(recap,'Save decision').click();
+        await btn(recap,'History').click();
+        await expect(recap.getByText('Reopened')).toBeVisible();
+        await expect(recap.getByText('Meet at Gate 4')).toBeVisible();
+        await btn(recap,'Close planning').click();
+        await btn(sheet,'Complete plan').click();
+        await btn(sheet,'Mark complete').click();
+        await expect(btn(sheet,'Make a plan')).toBeVisible();
+        await btn(sheet,'Close planning').click();
+        await peer.getByRole('log').getByText(/Morning everyone/).click({button:'right'});
+        await btn(peer,'Make a plan').click();
+        await expect(sheet.getByLabel('Plan name')).toHaveValue('');
+        await sheet.getByLabel('Plan name').fill('Photo exhibition');
+        await btn(sheet,'Post plan').click();
+        await expect(sheet.getByText('Photo exhibition')).toBeVisible();
+        await btn(sheet,'Source').click();
+        await expect(sheet.locator('article[aria-current=true]')).toContainText('Morning everyone');
+        await btn(sheet,'Back').click();
+        await btn(sheet,'Cancel plan').click();
+        await btn(sheet,'Yes, cancel plan').click();
+        await expect(btn(sheet,'Make a plan')).toBeVisible();
+    } finally { await mobile.close(); }
+});
+
+test('group admin can opt out and restore planning without changing the conversation', async ({ page }) => {
+    await signIn(page, 'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    const button = name => page.getByRole('button', {name, exact:true});
+    await button('Conversation options').click();
+    await button('Planning settings').click();
+    await button('Turn off planning').click();
+    await expect(button('Group plan')).toHaveCount(0);
+    await button('Conversation options').click();
+    await button('Enable planning').click();
+    await button('Enable group planning').click();
+    await expect(page.getByRole('heading',{ name:'Group plan' })).toBeVisible();
+    await button('Close planning').click();
+    await expect(button('Group plan')).toBeVisible();
+});
+
+test('a poll choice needs confirmation, offline RSVPs stay unsent and muted plan updates stay quiet', async ({ page, request }) => {
+    const host = await fixtureLogin(request, 'mira');
+    const member = await fixtureLogin(request, 'riya');
+    const headers = {Authorization:'Bearer ' + host.accessToken};
+    const post = async (path, data) => {
+        const response = await request.post(fixture + '/api/' + path, { headers, data });
+        expect(response.ok()).toBeTruthy();
+        return response.json();
+    };
+    const {chats} = await (await request.get(fixture + '/api/chats',{headers})).json();
+    const participants = chats.find(chat => chat.groupName === 'Weekend Club').participants
+        .filter(person => ['riya','ayaan'].includes(person.username)).map(person => person._id);
+    const {chat} = await post('chats/group', {name:'Art walk',participants});
+    const endpoint = 'planning/' + chat._id;
+    await post(endpoint,{action:'enable'});
+    const details = { title:'Museum tour', startsAt:new Date(Date.now()+86400000).toISOString(), timeZone:'UTC' };
+    const {plan} = await post(endpoint, {action:'create', ...details});
+    await post('messages/poll',{chatId:chat._id, question:'Which exhibition?', options:['Watercolours', 'Photography']});
+    expect((await request.put(fixture + '/api/users/chat-notifications', {
+        headers:{Authorization:'Bearer ' + member.accessToken},
+        data:{chatId:chat._id, mutedUntil:details.startsAt},
+    })).ok()).toBeTruthy();
+
+    await signIn(page,'riya');
+    await page.setViewportSize({width:320, height:680});
+    await page.getByRole('button', {name:/Art walk/}).click();
+    await page.getByRole('log').getByText('Which exhibition?').click({button:'right'});
+    await page.getByRole('button', {name:'Record decision'}).click();
+    const sheet = page.getByRole('dialog');
+    const button = name => sheet.getByRole('button', {name, exact:true});
+    await expect(sheet.getByRole('textbox')).toHaveValue('');
+    await button('Watercolours').click();
+    await expect(sheet.getByRole('textbox')).toHaveValue('Watercolours');
+    await button('Record decision').click();
+    await expect(sheet.getByRole('heading',{name:'Watercolours'})).toBeVisible();
+    await button('Plan').click();
+    await sheet.getByRole('switch').click();
+    await expect(sheet.getByRole('switch')).toHaveAttribute('aria-checked','true');
+    await page.context().setOffline(true);
+    await button('Going').click();
+    await expect(sheet.getByRole('alert')).toContainText('offline');
+    await page.context().setOffline(false);
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true);
+    await button('Maybe').click();
+    await expect(button('Maybe')).toHaveAttribute('aria-pressed', 'true');
+    const updated = await post(endpoint, {...details,action:'edit',id:plan.id,revision:1,location:'South entrance'});
+    expect(updated.plan.responses[member.user._id].choice).toBe('maybe');
+    await expect(sheet.getByText('Confirm again')).toBeVisible();
+    await expect(sheet.getByText('South entrance')).toBeVisible();
+    await expect(page.getByText(/A plan you follow has changed/)).toHaveCount(0);
+    expect(await sheet.evaluate(el => el.querySelector('.plan-scroll').scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test('organizers must review a newer plan before replacing it from the message menu', async ({page, request}) => {
+    const host = await fixtureLogin(request,'mira');
+    const headers = {Authorization:'Bearer ' + host.accessToken};
+    const {chats} = await (await request.get(fixture + '/api/chats',{headers})).json();
+    const group = chats.find(chat => chat.groupName === 'Weekend Club');
+    const endpoint = fixture + '/api/planning/' + group._id;
+    const {plan: current} = await (await request.get(endpoint,{headers})).json();
+    const data = {action:'create',title:'Evening walk',startsAt:new Date(Date.now()+86400000).toISOString(),timeZone:'UTC'};
+    const plan = current || (await (await request.post(endpoint,{headers,data})).json()).plan;
+    await signIn(page,'mira');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    await expect(page.getByRole('log').getByLabel('Active plan')).toBeVisible();
+    await page.getByTitle('Planning actions').first().press('Enter');
+    await page.getByRole('button',{name:'Update plan',exact:true}).click();
+    const sheet = page.getByRole('dialog');
+    await sheet.getByLabel('Plan name').fill('Unsaved idea');
+    const edit = {...data, action:'edit', title:'Late walk by the lake', id:plan.id, revision:plan.revision};
+    expect((await request.post(endpoint,{headers,data:edit})).ok()).toBeTruthy();
+    await expect(sheet.getByRole('alert')).toContainText('Late walk by the lake');
+    await expect(sheet.getByLabel('Plan name')).toHaveValue('Unsaved idea');
+    await expect(sheet.getByRole('button',{name:'Save changes'})).toBeDisabled();
+    await sheet.getByRole('button',{name:'Review latest version'}).click();
+    await expect(sheet.getByText('Late walk by the lake')).toBeVisible();
+});

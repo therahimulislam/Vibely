@@ -3,7 +3,7 @@
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-    Bookmark, Check, CheckCheck, Clock3, Download, Edit3, EyeOff,
+    CalendarDays, Bookmark, Check, CheckCheck, Clock3, Download, Edit3, EyeOff,
     FileText, Forward, Info, Reply, SmilePlus, Star, Trash2, X, Pin
 } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
@@ -80,7 +80,7 @@ function ReactionList({ reactions, onReact }) {
 
 export default memo(MessageBubble);
 
-function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile }) {
+function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile, onPlanAction, planActionType }) {
     const formatDateTimeLocal = (d) => {
         const p = (v) => `${v}`.padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -119,7 +119,13 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const bookmarkCollections = useChatStore(state => showBookmarkModal ? state.bookmarkCollections : null);
     const isLoadingBookmarkCollections = useChatStore(state => showBookmarkModal && state.isLoadingBookmarkCollections);
     const createReminder = useReminderStore(state => state.createReminder);
-    const longPressHandlers = useLongPress(() => setShowContextSheet(true), 480, () => setReplyingTo(message));
+    const [selection, setSelection] = useState('');
+    const showActions = () => {
+        const text = window.getSelection()?.toString().trim();
+        setSelection(text && message.text?.includes(text) ? text : '');
+        setShowContextSheet(true);
+    };
+    const longPressHandlers = useLongPress(showActions, 480, () => setReplyingTo(message));
     const bookmarkColorOptions = ['#7c6dff', '#10b981', '#f97316', '#06b6d4', '#ec4899'];
 
     const sender = message.senderId || {};
@@ -129,6 +135,8 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
     const isStarred = (message.starredBy || []).some(e => sameId(e?._id || e, userId));
     const isPinnedMessage = !!message.isPinned;
     const isViewOnceMedia = !!message.viewOnce?.enabled && ['image', 'video'].includes(message.type);
+    const planAction = onPlanAction && !message.viewOnce?.enabled && !message.expiresAt && /^[a-f0-9]{24}$/i.test(message._id)
+        ? tab => onPlanAction(tab, {source: {id:message._id, selected:selection, poll:message.type === 'poll' ? message.poll : null}}) : null;
     const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, userId));
     const viewOnceLabel = message.type === 'video' ? 'View once video' : 'View once photo';
     const canEditMessage = canEditOwnMessage(message, isOwn);
@@ -249,7 +257,7 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                     onContextMenu={e => {
                         if (e.target.closest('input, audio, video, a, textarea')) return;
                         e.preventDefault();
-                        setShowContextSheet(true);
+                        showActions();
                     }}
                 >
 
@@ -272,6 +280,7 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                                     onClick={() => togglePinMessage(message._id)}
                                 />
                             )}
+                            {planAction && <ActionBtn icon={<CalendarDays size={14} />} title="Planning actions" onClick={showActions} />}
                             <ActionBtn icon={<Bookmark className="w-3.5 h-3.5" />} title="Bookmark" onClick={() => setShowBookmarkModal(true)} />
                             <ActionBtn icon={<Clock3 className="w-3.5 h-3.5" />} title="Remind me" onClick={() => setShowReminderModal(true)} />
                             {isOwn && <ActionBtn icon={<Info className="w-3.5 h-3.5" />} title="Info" onClick={handleOpenInfo} />}
@@ -609,6 +618,9 @@ function MessageBubble({ message, isOwn, otherUser, isGroup, showAvatar, jumpToM
                     isStarred={isStarred}
                     isPinned={isPinnedMessage}
                     onClose={() => setShowContextSheet(false)}
+                    onPlan={planAction && planActionType === 'create' ? () => planAction('create') : null}
+                    onEditPlan={planAction && planActionType === 'edit' ? () => planAction('edit') : null}
+                    onDecision={planAction ? () => planAction('decide') : null}
                     onReact={handleReaction}
                     onReply={() => setReplyingTo(message)}
                     onStar={() => toggleStarMessage(message._id)}

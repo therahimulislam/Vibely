@@ -125,6 +125,9 @@ const chatSchema = new mongoose.Schema(
             ref: 'User',
             default: null,
         },
+        plansEnabled: { type: Boolean, default: false },
+        // Only the planning service reads the private per-member state.
+        planning: { type: mongoose.Schema.Types.Mixed, select: false },
         groupSettings: {
             adminOnlyMessages: {
                 type: Boolean,
@@ -174,5 +177,6 @@ const chatSchema = new mongoose.Schema(
 // Index for fast participant lookups
 chatSchema.index({ participants: 1 });
 chatSchema.index({ updatedAt: -1 });
+chatSchema.index({ 'planning.reminders.at': 1 }, { sparse: true });
 
 module.exports = mongoose.model('Chat', chatSchema);

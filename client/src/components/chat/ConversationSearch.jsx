@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Image, FileText, Mic, Link2, BarChart3, SlidersHorizontal, X } from 'lucide-react';
+import { getSocket } from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import { dateBoundary, splitMatch } from '../../utils/conversation';
 import api from '../../api/axios';
@@ -32,16 +33,38 @@ function Result({ row, query = '' }) {
     </>;
 }
 
-function Context({ chatId, id }) {
+export function Context({ chatId, id }) {
     const [rows, setRows] = useState(null);
     const target = useRef(null);
+    const [reload, setReload] = useState(0);
+    useEffect(() => {
+        const socket = getSocket();
+        const update = ({chatId: group, message}) => {
+            if ((group || message?.chatId) === chatId) setReload(count => count + 1);
+        };
+        socket?.on('messageDeleted', update);
+        socket?.on('messageUpdated', update);
+        return () => {
+            socket?.off('messageDeleted', update);
+            socket?.off('messageUpdated', update);
+        };
+    }, [chatId]);
+    useEffect(() => {
+        const expiries = rows?.map(row => Date.parse(row.expiresAt)).filter(Number.isFinite);
+        if (!expiries?.length) return;
+        const timer = setTimeout(() => {
+            setRows(null);
+            setReload(count => count + 1);
+        }, Math.min(2147483647, Math.max(50, Math.min(...expiries) - Date.now() + 50)));
+        return () => clearTimeout(timer);
+    }, [rows]);
     useEffect(() => {
         const controller = new AbortController();
         api.get('/messages/' + chatId + '/context/' + id, { signal: controller.signal })
             .then(({ data }) => setRows(data.messages))
             .catch(() => { if (!controller.signal.aborted) setRows([]); });
         return () => controller.abort();
-    }, [chatId, id]);
+    }, [chatId, id, reload]);
     useEffect(() => { target.current?.scrollIntoView({ block: 'center' }); }, [rows]);
     if (!rows?.length) return <p role="status">{rows ? 'This message is unavailable.' : 'Loading conversation…'}</p>;
     return <div className="search-hits context-view">

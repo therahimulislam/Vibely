@@ -3,12 +3,15 @@
 
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
+import { useState } from 'react';
+import { InboxCatchUp } from '../plans/Planning';
 import ChatItem from './ChatItem';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, Sparkles } from 'lucide-react';
 import { getDisplayName } from '../../utils/userDisplay';
 
 export default function ChatList({ filterMode = 'all', showSavedMessages = true, onSelect }) {
     const { chats, activeChat, setActiveChat, searchQuery, isLoadingChats, onlineUsers, typingUsers } = useChatStore();
+    const [catchUpId, setCatchUpId] = useState(null);
     const { user } = useAuthStore();
     const chatFolders = Array.isArray(user?.preferences?.chatFolders) ? user.preferences.chatFolders : [];
     const chatDrafts = Array.isArray(user?.preferences?.chatDrafts) ? user.preferences.chatDrafts : [];
@@ -31,6 +34,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
 
     // Filter chats based on search
     const safeChats = Array.isArray(chats) ? chats : [];
+    const recap = safeChats.find(chat => chat._id === catchUpId && chat.plansEnabled);
     const filteredBySearch = searchQuery
         ? safeChats.filter((chat) => {
             const normalizedQuery = searchQuery.toLowerCase();
@@ -158,21 +162,24 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
         const draftText = getDraftTextForChat(chat._id);
 
         return (
-            <ChatItem
-                key={chat._id}
-                chat={chat}
-                displayUser={displayUser}
-                isActive={activeChat?._id === chat._id}
-                isOnline={isOnline}
-                isTyping={!!isTyping}
-                unreadCount={unread}
-                isPinned={isPinned}
-                folderLabel={chatFolder?.name || ''}
-                folderColor={chatFolder?.color || ''}
-                draftText={draftText}
-                currentUserId={user?._id}
-                onClick={() => { onSelect?.(); if (activeChat?._id !== chat._id) setActiveChat(chat); }}
-            />
+            <div className="relative" key={chat._id}>
+                <ChatItem
+                    chat={chat}
+                    displayUser={displayUser}
+                    isActive={activeChat?._id === chat._id}
+                    isOnline={isOnline}
+                    isTyping={!!isTyping}
+                    unreadCount={unread}
+                    isPinned={isPinned}
+                    folderLabel={chatFolder?.name || ''}
+                    folderColor={chatFolder?.color || ''}
+                    draftText={draftText}
+                    currentUserId={user?._id}
+                    onClick={() => { onSelect?.(); if (activeChat?._id !== chat._id) setActiveChat(chat); }}
+                />
+                {chat.plansEnabled && <button className="catch-shortcut" aria-label="Catch up" aria-description={chat.groupName} title="Review changes without opening chat"
+                    onClick={() => setCatchUpId(chat._id)}><Sparkles size={13} /> Catch up</button>}
+            </div>
         );
     };
 
@@ -188,6 +195,7 @@ export default function ChatList({ filterMode = 'all', showSavedMessages = true,
         }}>
             {pinnedChats.map(renderChat)}
             {recentChats.map(renderChat)}
+            {recap && <InboxCatchUp key={recap._id} chat={recap} dismiss={() => setCatchUpId(null)} />}
         </div>
     );
 }

@@ -812,7 +812,7 @@ exports.deleteMessage = async (req, res) => {
         }
         ensureMessageNotExpired(message);
 
-        await ensureChatParticipant(message.chatId, req.userId);
+        const chat = await ensureChatParticipant(message.chatId, req.userId);
         if (type === 'everyone') {
             if (message.senderId.toString() !== req.userId.toString()) {
                 return res.status(403).json({ error: 'Can only delete your own messages for everyone' });
@@ -838,6 +838,15 @@ exports.deleteMessage = async (req, res) => {
             }
         }
 
+        if (chat.isGroup) {
+            const everyone = type === 'everyone';
+            await require('../services/planning').unlinkSource(chat._id, message._id, everyone ? null : req.userId);
+            for (const uid of everyone ? chat.participants : [req.userId]) {
+                req.app.get('io')?.to('user:' + uid).emit('messageDeleted', {
+                    chatId: String(chat._id), messageId: String(message._id), type: everyone ? 'everyone' : 'me',
+                });
+            }
+        }
         res.json({ success: true, messageId: message._id, type: type || 'me' });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });

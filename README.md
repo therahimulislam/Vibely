@@ -2,6 +2,10 @@
 
 Vibely is a web messenger for direct and group conversations, voice and video calls, and 24-hour updates. People can find each other by username, approve chat requests and keep track of messages across conversations.
 
+## Phase 2 · Group planning
+
+[Try Smart Catch Up and group plans](docs/PHASE-2.md). Open **Catch up** next to Weekend Club in the demo inbox to review a new time, reconfirm an RSVP and find a question addressed to you. Members can record decisions from messages and polls. Group admins can enable the pilot under **Conversation options**. Use non-sensitive data with consenting groups.
+
 ## Phase 1 · Everyday messaging
 
 [Try the new flows and view screenshots](docs/PHASE-1.md). Type `@` in a group, swipe a message right to reply, or press Ctrl/⌘ + F to find a message in context. Voice notes have recording controls, a waveform and adjustable playback. Attachments support previews and retry. Calls start with a private device check.
@@ -23,6 +27,7 @@ The roadmap and concept describe proposals. The inventory below describes featur
 ## Highlights
 
 - Real-time 1:1 and group messaging with Socket.IO
+- Opt-in group plans, versioned RSVPs, personal reminders, Smart Catch Up and decision history
 - Retryable text outbox, device delivery acknowledgements and visible-chat read receipts
 - Direct-chat blocking, limited online visibility, reporting and a restricted review queue
 - Username-based people search and privacy-focused profiles
@@ -208,7 +213,7 @@ npm run verify
 
 Verification checks environment settings, parses the backend, runs the client and API/socket suites and builds the production frontend. Integration tests use a temporary MongoDB replica set on loopback. An initial MongoDB binary download may be required.
 
-Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. The [Phase 1 verification notes](docs/PHASE-1.md#verification) cover current tests and remaining staging checks.
+Run `npm test` to check behavior without a configured deployment. For the browser suite, stop the demo to free ports 5179 and 5180. Run `npx playwright install chromium` followed by `npm run test:browser`, or use an installed copy of Chrome with `PLAYWRIGHT_CHANNEL=chrome npm run test:browser`. See the [messaging checks](docs/PHASE-1.md#verification) and [group pilot checks](docs/PHASE-2.md#verification-and-remaining-work).
 
 ## API Health Check
 

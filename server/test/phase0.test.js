@@ -207,6 +207,138 @@ test('concurrent draft writes preserve both chats, including literal dollar pref
     assert.equal((await write(chat._id,'')).chatDrafts.length,1);
 });
 
+async function planningGroup(enabled = true) {
+    const group = await Chat.create({ isGroup: true, participants: [alice.user._id, bob.user._id],
+        groupOwner: alice.user._id, groupName: 'Hiking', plansEnabled: enabled });
+    const call = (person, body, expected) => request('planning/' + group._id, person.accessToken, body,
+        body ? 'POST' : 'GET', expected);
+    const create = { action: 'create', title: 'Sunrise', location: 'Gate 2', timeZone: 'Asia/Kolkata',
+        startsAt: new Date(Date.now() + 7200000).toISOString() };
+    return { group, call, create };
+}
+
+test('group opt-in, concurrent responses and versioned plan changes', async () => {
+    const { group, call, create } = await planningGroup(false);
+    await request('planning/' + chat._id, alice.accessToken, {action:'enable'}, 'POST', 404);
+    await call(bob, { action: 'enable' }, 403);
+    await call(alice, create, 403);
+    await call(alice, {action:'enable'});
+    const { plan } = await call(alice, create);
+    await call(bob, create, 409);
+    const {id, revision, version} = plan;
+    const edit = { ...create, action:'edit', id, revision, location:'Gate 2!' };
+    await call(bob, edit, 403);
+    const vote = {action:'rsvp', choice:'going', id, version};
+    await Promise.all([call(alice, vote), call(bob, vote)]);
+    const quiet = await call(alice, edit);
+    assert.equal(quiet.plan.version, version);
+    assert.equal(quiet.events[0].quiet, true);
+    assert.equal(Object.keys(quiet.plan.responses).length, 2);
+    await call(alice, edit, 409);
+    await call(bob, { action:'reminder', minutes:30, id, version });
+    assert.equal((await call(alice)).reminder, 0);
+    const moved = await call(alice, {...edit, revision:2, location:'Gate 3'});
+    assert.equal(moved.plan.version, 2);
+    assert.equal(moved.events[0].previous.location, 'Gate 2!');
+    assert.equal(moved.events[0].previous.version, 1);
+    assert.equal(moved.events[0].version, 2);
+    assert.equal(moved.plan.responses[bob.user._id].version, 1);
+    assert.equal((await call(bob)).reminder, 0);
+    await call(bob, vote, 409);
+    await call(bob, {...vote,version:2,choice:'maybe'});
+    assert.equal((await call(alice)).plan.responses[bob.user._id].choice, 'maybe');
+    assert.equal((await Chat.findById(group._id).lean()).planning, undefined);
+    await call(alice, { action:'cancel', id, revision:3 });
+    assert.equal((await call(bob)).plan, null);
+});
+
+test('catch up separates review, decisions, message visibility and directed questions', async () => {
+    const {group, call, create} = await planningGroup();
+    const make = (text, extra) => Message.create({chatId:group._id, senderId:alice.user._id, text, ...extra});
+    const q = await make('Hey @bobby, coming?');
+    await make('@bobbytwo, joining?');
+    await make('Everyone ready?');
+    const hidden = await make('@bobby private?', {deletedFor:[bob.user._id]});
+    const once = await make('secret', { viewOnce:{enabled:true} });
+    for (const sourceId of [hidden.id, once.id, chat.id]) await call(bob, {...create, sourceId}, 410);
+    const { decisions } = await call(alice, {action:'decide', title:'Bring film', sourceId:q.id});
+    const {id, revision} = decisions[0];
+    const recap = await call(bob);
+    assert.deepEqual(recap.questions.map(row => row._id), [q.id]);
+    assert.equal(recap.events[0].sourceId, q.id);
+    await call(bob, {action:'reopen', id, revision}, 403);
+    await call(alice, {action:'reopen', id, revision});
+    await call(alice, {action:'revise', id, revision, title:'New'}, 409);
+    const changed = await call(alice, {action:'revise', id, revision:2, title:'Bring two rolls'});
+    assert.equal(changed.events[0].previous.title, 'Bring film');
+    await call(bob, {action:'review', through:recap.seq});
+    assert.equal((await call(bob)).reviewed, 1);
+    assert.equal((await call(alice)).reviewed, 0);
+    assert.equal((await Message.findById(q.id)).status,'sent');
+    await make('Yes', {senderId:bob.user._id, replyTo:q._id});
+    assert.equal((await call(bob)).questions.length, 0);
+    await Message.updateOne({_id:q.id}, {$set:{isDeleted:true}});
+    assert.equal((await call(bob)).decisions[0].sourceId, null);
+});
+
+test('reminders are private, claimed once, cancelled on closure and inaccessible after removal', async () => {
+    const { dispatchReminders } = require('../src/services/planning');
+    const { group, call, create } = await planningGroup();
+    const { plan } = await call(bob, create);
+    const reminder = {action:'reminder', minutes:30, id:plan.id, version:plan.version};
+    await call(bob, reminder);
+    const due = new Date(Date.parse(plan.startsAt) - 60000);
+    const events = [];
+    const server = { to: room => ({ emit: (name, payload) => events.push({room,name,payload}) }) };
+    await Promise.all([dispatchReminders(server,due),dispatchReminders(server,due)]);
+    assert.deepEqual(events, [{room:'user:'+bob.user._id,name:'planReminder',payload:{chatId:group.id}}]);
+    await call(bob, reminder);
+    await request('chats/'+group.id+'/members/'+bob.user._id,alice.accessToken,undefined,'DELETE');
+    await call(bob, undefined, 404);
+    await call(bob, reminder, 404);
+    await call(alice, reminder);
+    await call(alice, {action:'complete', id:plan.id, revision:plan.revision});
+    await dispatchReminders(server,due);
+    assert.equal(events.length, 1);
+    assert.equal((await call(alice)).events[0].kind,'completed');
+});
+
+test('linked plans recheck sources and private follows alert only on significant edits', async () => {
+    const { group, call, create } = await planningGroup();
+    const source = await Message.create({chatId:group._id, senderId:alice.user._id, text:'Meet outside?'});
+    const expiring = await Message.create({chatId:group._id, senderId:alice.user._id, text:'Not for linking',
+        expiresAt: new Date(Date.now()+30000)});
+    await call(alice, {...create,sourceId:expiring.id}, 410);
+    const { plan } = await call(alice, {...create,sourceId:source.id});
+    const reminder = {action:'reminder', minutes:30, id:plan.id, version:plan.version};
+    await call(bob, reminder);
+    await call(alice, reminder);
+    await request('messages/'+source.id+'?type=me', bob.accessToken, undefined, 'DELETE');
+    const hidden = await call(bob);
+    assert.equal(hidden.reminder, 0);
+    assert.equal(hidden.plan.canRemind, false);
+    assert.equal(hidden.plan.sourceId, null);
+    assert.equal((await call(alice)).reminder, 30);
+    await call(bob, reminder, 410);
+    await request('messages/'+source.id+'?type=everyone', alice.accessToken, undefined, 'DELETE');
+    assert.equal((await Chat.findById(group.id).select('+planning')).planning.reminders.length, 0);
+    await call(bob, {action:'follow', id:plan.id, enabled:true});
+    assert.equal((await call(alice)).following, false);
+    const alerts = [];
+    const server = {to:room=>({emit:(event, payload) => {
+        if (event === 'followedPlanChanged') alerts.push([room,payload]);
+    }})};
+    const { planning } = require('../src/services/planning');
+    const edit = {...create, action:'edit', id:plan.id, revision:1, title:'Sunrise!'};
+    await planning(group.id, alice.user, edit, server);
+    assert.equal(alerts.length, 0);
+    await planning(group.id, alice.user, {...edit, revision:2, startsAt:new Date(Date.now()+3600000).toISOString()},server);
+    assert.deepEqual(alerts, [['user:'+bob.user._id, {chatId:group.id}]]);
+    await call(bob, {action:'follow', id:plan.id, enabled:false});
+    await planning(group.id, alice.user, {...edit, action:'cancel', revision:3}, server);
+    assert.equal(alerts.length, 1);
+});
+
 test('expired reset codes cannot change the password', async () => {
     const email = 'alice@example.com';
     await request('auth/forgot-password', null, {email});

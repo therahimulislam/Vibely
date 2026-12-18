@@ -147,6 +147,7 @@ const initCronJobs = (io) => {
         try {
             await dispatchDueScheduledMessages(io);
             await dispatchDueReminders(io);
+            await require('./planning').dispatchReminders(io);
         } catch (error) {
             console.error('❌ Scheduled delivery/reminder cron error:', error);
         }

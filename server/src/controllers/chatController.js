@@ -529,6 +529,7 @@ exports.removeFromGroup = async (req, res) => {
         syncGroupRoleState(chat);
         await chat.save();
         const io = req.app.get('io');
+        await require('../services/planning').removeMember(chat, userId, io);
         if (io) {
             require('../sockets/callHandler').removeMember(io, String(chat._id), String(userId));
             io.to(`user:${userId}`).emit('chatsChanged');

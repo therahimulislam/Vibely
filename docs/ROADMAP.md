@@ -22,6 +22,8 @@ These are published capabilities across platforms and rollouts. Availability var
 
 ## First experience to build
 
+The [Phase 2 local pilot](PHASE-2.md) implements the group planning flow with fictional accounts. The original concept below remains available for comparison. The pilot study and wider rollout are pending.
+
 Open [preview.html](preview.html) locally. In **Weekend Club**, try **Catch up**, follow an update back to the conversation, and confirm the new time. Switch conversations or try the narrow layout. All people, messages and actions are examples. Reloading clears changes.
 
 ### A plan that stays current
@@ -105,7 +107,7 @@ Keep familiar conversation patterns and give Vibely a recognizable personality t
 
 ## Pilot scorecard
 
-These are proposed thresholds. No pilot has run yet. Run the concept study with fictional messages before investing in a backend. Compare against the current Vibely flow with pins, polls and reminders. Counterbalance the order and change the examples between trials.
+These are proposed thresholds. No pilot has run yet. Run the concept study with fictional messages before enabling planning beyond consenting groups. Compare against the current Vibely flow with pins, polls and reminders. Counterbalance the order and change the examples between trials.
 
 | Question | Proposed experiment | Continue if |
 | --- | --- | --- |
