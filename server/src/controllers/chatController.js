@@ -400,6 +400,9 @@ exports.clearChat = async (req,res,next) => {
         await Message.updateMany({
             chatId:chat._id, createdAt:{$lte:through}, deletedFor:{$ne:req.userId},
         },{$addToSet:{deletedFor:req.userId}}, {timestamps:false});
+        await Message.updateMany({
+            chatId:chat._id, senderId:req.userId, createdAt:{$lte:through}, liveUntil:{$gt:through},
+        },{$unset:{locationPoint:1}}, {timestamps:false});
         await CallHistory.updateMany({
             owner:req.userId, chatId:chat._id, startedAt:{$lte:through}, hiddenInChat:{$ne:true},
         },{$set:{hiddenInChat:true}});

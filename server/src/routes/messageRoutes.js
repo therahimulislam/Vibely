@@ -7,7 +7,14 @@ const messageController = require('../controllers/messageController');
 const { authenticate } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 
+const location = require('../controllers/locationController');
+
 router.use(authenticate);
+
+router.post('/location', location.share);
+router.get('/:id/location', location.read);
+router.patch('/:id/location', location.update);
+router.delete('/:id/location', location.stop);
 
 router.post('/scheduled', upload.single('media'), messageController.scheduleMessage);
 router.get('/scheduled/:chatId', messageController.getScheduledMessages);

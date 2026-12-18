@@ -285,6 +285,8 @@ test('encrypted database snapshot restores to empty storage, excluding live sess
     const file=path.join(tmp,'test.vibelydb');
     const key=randomBytes(32);
     await Message.create({chatId:chat.id,senderId:bob.user._id,text:'archive evidence'});
+    const share = await Message.create({chatId:chat.id,senderId:bob.user._id,type:'location',
+        liveUntil:new Date(Date.now()+600000),locationPoint:{latitude:10,longitude:20}});
     await Message.create({chatId:chat.id,senderId:bob.user._id,text:'expired',expiresAt:new Date(0)});
     try {
         await backup(db,file,key);
@@ -299,6 +301,7 @@ test('encrypted database snapshot restores to empty storage, excluding live sess
         await restore(target,file,key);
         assert.equal(await target.collection('messages').countDocuments({text:'expired'}),0);
         assert.equal(await target.collection('messages').countDocuments({text:'archive evidence'}),1);
+        assert.equal((await target.collection('messages').findOne({_id:share._id})).locationPoint,undefined);
         const user=await target.collection('users').findOne({username:'alice'});
         assert.deepEqual(user.sessions,[]);
         assert.equal(user.email,'alice@example.com');
@@ -365,6 +368,7 @@ test('new direct chats require recipient approval across every send path, includ
     await request(path,alice,'PATCH',{action:'accept'},403);
     for(const account of [alice,peer]){
         await request('messages/send',account,'POST',{chatId,text:'test'},403);
+        await request('messages/location',account,'POST',{chatId,latitude:1,longitude:2,accuracy:3,minutes:0},403);
         await request('messages/scheduled',account,'POST',{chatId,text:'test',scheduledFor:new Date(Date.now()+60000)},403);
     }
     const upload=new FormData();
@@ -427,6 +431,67 @@ test('thread calls are paged by owner and chat, and clearing a chat keeps person
     const fresh = await History.create(record(alice.user._id,group.id));
     assert.deepEqual((await request(path,alice)).calls.map(c=>c._id),[fresh.id]);
     assert.deepEqual((await summaries()).map(c=>c._id),[fresh.id]);
+});
+test('location access, fixed pins, live updates and revocation stay inside the original chat', async () => {
+    const group = await Chat.create({isGroup:true,groupName:'Walk',groupOwner:alice.user._id,
+        participants:[alice.user._id,bob.user._id]});
+    const point = { latitude:28.5945, longitude:77.22, accuracy:12 };
+    const send = (minutes,extra={},status=201) => request('messages/location',alice,'POST',
+        {chatId:group.id,...point, minutes, ...extra},status);
+    await send(11,{},400);
+    await send(10,{latitude:100},400);
+    await send(0,{longitude:null},400);
+    const fixed = (await send(0)).message;
+    const path = id => 'messages/'+id+'/location';
+    assert.equal(fixed.locationPoint,undefined);
+    assert.equal((await request(path(fixed._id),bob)).latitude,point.latitude);
+    await request(path(fixed._id),alice,'PATCH',point,400);
+    await request('messages/'+fixed._id+'/forward',bob,'POST',{chatId:chat.id},400);
+    const {message} = await send(10);
+    const location = path(message._id);
+    assert.equal(message.locationPoint,undefined);
+    assert.equal(message.type,'location');
+    assert.ok(Math.abs(Date.parse(message.liveUntil)-Date.now()-600000)<5000);
+    await request(location,bob,'PATCH',point,403);
+    await request(location,bob,'DELETE',null,404);
+    await request(location,alice,'PATCH',{...point,longitude:-73.529});
+    const current=await request(location,bob);
+    assert.equal(current.longitude,-73.529);
+    assert.equal(current.audience,undefined);
+    const history=await request('messages/'+group.id,bob);
+    assert.equal(JSON.stringify(history).includes('latitude'),false);
+    await Chat.updateOne({_id:group.id},{$pull:{participants:bob.user._id}});
+    await request(location,bob,'GET',null,403);
+    await Chat.updateOne({_id:group.id},{$push:{participants:bob.user._id}});
+    await request(location,alice,'DELETE');
+    assert.deepEqual(await request(location,bob),{ended:true});
+    await request(location,alice,'PATCH',point,410);
+    assert.equal((await Message.findById(message._id).select('+locationPoint')).locationPoint,undefined);
+
+    // Joining the group after a point was shared must not expose that point.
+    const newcomer = await User.create({name:'Walker',username:'walker',email:'walker@example.com',
+        password:'test-pass',isVerified:true});
+    const joined = await login('walker');
+    await Chat.updateOne({_id:group.id},{$push:{participants:newcomer._id}});
+    await request(path(fixed._id),joined,'GET',null,403);
+    await Chat.updateOne({_id:group.id},{$set:{'groupSettings.adminOnlyMessages':true}});
+    await request('messages/location',bob,'POST',{...point,chatId:group.id,minutes:10},403);
+
+    for (const minutes of [30,60,480,720]) {
+        const live = (await send(minutes)).message;
+        assert.ok(Math.abs(Date.parse(live.liveUntil)-Date.now()-minutes*60000)<5000);
+        await Message.updateOne({_id:live._id},{$set:{liveUntil:new Date(0)}});
+        assert.deepEqual(await request(path(live._id),bob),{ended:true});
+        await request(path(live._id),alice,'PATCH',point,410);
+    }
+    const expired = (await send(1440)).message;
+    await Message.updateOne({_id:expired._id},{$set:{'locationPoint.validUntil':new Date(0)}});
+    assert.deepEqual(await request(path(expired._id),bob),{ended:true});
+    await request(path(expired._id),alice,'PATCH',point,410);
+    await request('chats/'+group.id+'/history',bob,'DELETE');
+    await request(path(fixed._id),bob,'GET',null,404);
+    await request('messages/'+fixed._id+'?type=everyone',alice,'DELETE');
+    assert.equal((await Message.findById(fixed._id).select('+locationPoint')).locationPoint,undefined);
 });
 test('scheduled media keeps its original upload mode and caption through delivery', async () => {
     const { dispatchDueScheduledMessages } = require('../src/services/cronService');

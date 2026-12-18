@@ -137,6 +137,9 @@ const dispatchDueScheduledMessages = async (io) => {
 const initCronJobs = (io) => {
     cron.schedule('* * * * *', async () => {
         try {
+            // Keep the conversation event after a live point expires, never its coordinates.
+            await Message.updateMany({ 'locationPoint.validUntil': { $lte: new Date() } },
+                { $unset: { locationPoint: 1 } }, { timestamps: false });
             await dispatchDueScheduledMessages(io);
             await dispatchDueReminders(io);
             await require('./planning').dispatchReminders(io);

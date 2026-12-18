@@ -43,6 +43,7 @@ const sanitizeMessageForViewer = (message, userId, options = {}) => {
     if (typeof plain !== 'object') return plain;
     delete plain.intentHash;
     delete plain.privateEnvelope;
+    delete plain.locationPoint;
     if (plain.starredBy) plain.starredBy = plain.starredBy.filter(id => sameId(id, userId));
     if (hidden(plain, userId)) {
         return { _id: plain._id, chatId: plain.chatId, senderId: plain.senderId, createdAt: plain.createdAt, isDeleted: true };

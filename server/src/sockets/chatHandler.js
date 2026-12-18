@@ -106,6 +106,7 @@ module.exports = (io, socket, onlineUsers) => {
                 if (message.senderId.toString() !== socket.userId) return;
 
                 message.isDeleted = true;
+                if (message.type === 'location') message.set('locationPoint', undefined).markModified('locationPoint');
                 if (message.type === 'sealed') message.set('privateEnvelope', undefined).markModified('privateEnvelope');
                 message.text = '';
                 message.fileUrl = '';

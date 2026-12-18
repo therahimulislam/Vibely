@@ -67,8 +67,17 @@ const messageSchema = new mongoose.Schema(
         },
         type: {
             type: String,
-            enum: ['text', 'image', 'video', 'audio', 'document', 'poll', 'sealed'],
+            enum: ['text', 'image', 'video', 'audio', 'document', 'poll', 'sealed', 'location'],
             default: 'text',
+        },
+        // The point is read only through the membership-checked location endpoint.
+        liveUntil: Date,
+        locationPoint: {
+            select: false,
+            type: new mongoose.Schema({
+                latitude: Number, longitude: Number, accuracy: Number, sampledAt: Date,
+                audience: [mongoose.Schema.Types.ObjectId], validUntil: Date,
+            }, { _id: false }),
         },
         fileUrl: {
             type: String,
@@ -212,5 +221,6 @@ messageSchema.index({ chatId: 1, createdAt: -1 });
 messageSchema.index({ chatId: 1, isPinned: 1, pinnedAt: -1 });
 messageSchema.index({ expiresAt: 1 });
 messageSchema.index({ senderId: 1 });
+messageSchema.index({ 'locationPoint.validUntil': 1 }, { sparse: true });
 
 module.exports = mongoose.model('Message', messageSchema);

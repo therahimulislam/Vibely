@@ -791,6 +791,7 @@ exports.deleteMessage = async (req, res) => {
                 return res.status(403).json({ error: 'Can only delete your own messages for everyone' });
             }
             message.isDeleted = true;
+            if (message.type === 'location') message.set('locationPoint', undefined).markModified('locationPoint');
             if (message.type === 'sealed') message.set('privateEnvelope', undefined).markModified('privateEnvelope');
             message.text = '';
             message.fileUrl = '';
@@ -999,6 +1000,7 @@ exports.forwardMessage = async (req, res) => {
         if (!sourceChat) {
             return res.status(403).json({ error: 'Access denied' });
         }
+        if (originalMessage.type === 'location') return res.status(400).json({error:'Locations cannot be forwarded.'});
         if (originalMessage.type === 'sealed') return res.status(400).json({error:'Encrypted messages cannot be forwarded.'});
         if (originalMessage.viewOnce?.enabled) {
             return res.status(400).json({ error: 'View-once media cannot be forwarded' });

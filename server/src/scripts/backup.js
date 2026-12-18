@@ -36,6 +36,8 @@ async function backup(db,path,key) {
             if (collection==='users') options.projection = exclusions;
             const query = ephemeral.has(collection) ? {$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]} : {};
             for await (const row of db.collection(collection).find(query,options)) {
+                // Live tracking is transient and must never resume from a snapshot.
+                if (collection === 'messages' && row.liveUntil) delete row.locationPoint;
                 const bytes = BSON.serialize({collection,row});
                 await writeAll(output,cipher.update(bytes));
                 count++;
