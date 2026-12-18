@@ -6,7 +6,7 @@
 
 Run `npm run demo` from the repository root. Open [Vibely](http://127.0.0.1:5180) in two separate browser profiles. Sign in as `riya@example.com` and `mira@example.com` with the demo password `local-fixture`. Restarting the demo replaces the database.
 
-1. In both profiles, open the inbox menu and choose **Privacy & recovery**. You can hide online status, typing and notification previews or silence incoming calls. Relay and push controls show when the server lacks a provider.
+1. In both profiles, select your avatar and choose **Privacy & recovery** in **Profile and settings**. You can hide online status, typing and notification previews or silence incoming calls. Relay and push controls show when the server lacks a provider.
 2. On first sign-in the browser creates the key automatically. Open **Encryption & recovery → Back up key** and choose a unique backup passphrase of at least 14 characters. Select **Download key backup** and keep the encrypted `.vibely` file separate from the passphrase. The file holds the private key without chat history. If setup is interrupted, select **Retry key setup** to reuse the saved key.
 3. In an accepted chat, open **Conversation options → Encrypted message**. Compare every character of each fingerprint with its owner's key screen in person or over a separate trusted channel. Stop on a mismatch. Confirm each match, then select **Trust verified keys**.
 4. Send up to 16,000 characters and one optional file up to 1 MiB. The composer also works in groups with up to 12 members when everyone has a key and group permissions allow attachments. Closing it discards the unsent draft.
@@ -21,11 +21,11 @@ Run `npm run demo` from the repository root. Open [Vibely](http://127.0.0.1:5180
 
 [See the messaging and call history guide](EXPERIENCE.md) for device location, proxy setup, history deletion, status privacy and recent chat caching.
 
-Open **Profile and settings** using the gear next to your avatar. Edit your profile and public links, crop a photo, or review active sessions. A theme selection saves to your account immediately. Dark mode is local to the browser.
+Select your avatar at the top right of the inbox to open **Profile and settings**. Edit your profile and public links, crop a photo, or review active sessions. A theme selection saves to your account immediately. Dark mode is local to the browser.
 
-![Profile overview with a lake illustration and chat theme previews](screens/profile-settings.png)
+![Profile overview with a lake illustration, online visibility and inbox settings](screens/profile-settings.png)
 
-[View the mobile layout in dark mode](screens/profile-mobile.png). Sign out from the profile or inbox menu. Both clear the session across tabs and load a fresh login page. If Vibely cannot reach the server, the login screen warns that server sign-out is unconfirmed. Review **Active devices** when online.
+[View the inbox shortcuts and theme previews on mobile](screens/profile-mobile.png). Selecting **Sign out** in your profile clears the session across tabs and loads a fresh login page. If Vibely cannot reach the server, the login screen warns that server sign-out is unconfirmed. Review **Active devices** when online.
 
 ## Automatic key storage
 
@@ -95,7 +95,7 @@ node server/src/scripts/backup.js restore /private/path/snapshot.vibelydb
 4. Verify record counts, permissions, references and sample messages. Review deletions, scheduled sends, reminders and moderation changes since the snapshot. Require fresh logins. Reconcile separately backed-up media with the provider before switching traffic. Never promote a partial restore. On failure, retain the source, investigate and restart with a new empty target.
 5. Agree on recovery time and acceptable data loss. Schedule backups and recurring drills accordingly. Record elapsed time, archive age and the rollback target before a cutover.
 
-The archive includes accounts, chats, messages, bookmarks, reports, reminders, scheduled messages, call history and statuses. It excludes sessions, one-time codes, live calls, push subscriptions and jobs, transient adapter data, provider media bytes and browser private keys. Treat it as sensitive even when encrypted.
+The archive includes accounts, chats, messages, bookmarks, reports, reminders, scheduled messages, call history and statuses. It excludes live location points, sessions, one-time codes, live calls, push subscriptions and jobs, transient adapter data, provider media bytes and browser private keys. Treat it as sensitive even when encrypted.
 
 ## Verification and release gates
 

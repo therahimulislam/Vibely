@@ -21,7 +21,7 @@ The preview binds the API to loopback port 5179 and Vite to 5180. It starts an e
 | Surface | Decision |
 | --- | --- |
 | Sign-in, signup and recovery | A single form, labeled credentials and a shared illustration. The landscape takes a side panel on desktop and a shallow strip on phones. |
-| Inbox | Put conversations first. Keep compose, status, search and the common filters in reach. Move saved messages, reminders, collections, archive, folders, online visibility and sign-out into the inbox menu. |
+| Inbox | Put conversations first. Keep compose, status, search and the common filters in reach. Move saved messages, reminders, collections, archive, folders, online visibility and sign-out into Profile and settings. |
 | Conversation | Use warm paper, white incoming bubbles, evergreen outgoing bubbles and distinct initials. Show sender names in groups. Place timestamps beside short texts where they fit. |
 | Composer | Keep emoji, attachments, voice and send visible. Put scheduling, GIF links, files and polls under the paperclip. Show a pending text, its state and available actions directly above the composer. |
 | Narrow screens | Below 768 CSS pixels, keep one pane visible. Preserve an open conversation across resizing. Honor reduced motion, keep focus visible and use native dialogs for block, report and sign-out. |
