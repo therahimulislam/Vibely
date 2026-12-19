@@ -2535,7 +2535,7 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         for (const history of [senderHistory,peerHistory]) {
             await expect(history).not.toContainText('shared-shot.png');
             await expect(history.locator('.msg-file-row')).toHaveCount(0);
-            await expect(history.locator('.encrypted-meta')).toHaveCount(1); // Only the text note
+            await expect(history).not.toContainText('End-to-end encrypted');
             await expect(history.locator('.msg-media-card + .bubble-time')).toBeVisible();
         }
         await capture(peer,'encrypted-attachments');

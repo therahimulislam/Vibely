@@ -209,8 +209,7 @@ function InlineMessage({ message, isOwn }) {
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
     return <>
         {content.file && <Attachment file={content.file} isOwn={isOwn} messageId={_id} />}
-        {content.text && <p dir="auto" className="msg-encrypted-caption text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
-        {!content.file && <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>}
+        {content.text && <p dir="auto" className={`${content.file ? 'msg-encrypted-caption' : 'msg-inline-text'} text-[15px] leading-[1.48] whitespace-pre-wrap break-words`}>{content.text}</p>}
     </>;
 }
 

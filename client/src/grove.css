@@ -444,10 +444,12 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 }
 .bubble-sent, .bubble-received { display: flex; flex-direction: column; width: fit-content; max-width: 100%; }
 .bubble-time { margin-left: auto; align-self: flex-end; }
-.text-bubble { flex-direction: row; flex-wrap: wrap; align-items: end; column-gap: 12px; padding: 10px 14px; }
-.text-bubble > :not(p, .bubble-time, .encrypted-meta, .msg-decrypt-skeleton) { width: 100%; }
-.text-bubble > p { overflow-wrap: anywhere; min-width: 0; }
-.text-bubble .encrypted-meta { font-size: 11px; margin-top: 2px; }
+.text-bubble, :is(.bubble-sent, .bubble-received):has(> .msg-inline-text) {
+  flex-direction: row; flex-wrap: wrap; align-items: end; column-gap: 12px; padding: 10px 14px;
+}
+:is(.text-bubble, .bubble-sent:has(> .msg-inline-text), .bubble-received:has(> .msg-inline-text))
+  > :not(p, .bubble-time, .msg-decrypt-skeleton) { width: 100%; }
+.text-bubble > p, .msg-inline-text { overflow-wrap: anywhere; min-width: 0; }
 .text-bubble .bubble-time { margin-left: auto; }
 .auth-form form.space-y-4 > label + div.relative { margin-top: 7px; }
 @media (hover: none) {

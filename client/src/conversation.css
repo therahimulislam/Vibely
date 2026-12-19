@@ -27,9 +27,9 @@
   justify-content: space-between;
   column-gap: 8px;
 }
-.bubble-media > :not(.encrypted-meta, .bubble-time),
-.bubble-sent:has(.msg-media-card) > :not(.encrypted-meta, .bubble-time),
-.bubble-received:has(.msg-media-card) > :not(.encrypted-meta, .bubble-time) {
+.bubble-media > :not(.bubble-time),
+.bubble-sent:has(.msg-media-card) > :not(.bubble-time),
+.bubble-received:has(.msg-media-card) > :not(.bubble-time) {
   width: 100%;
   min-width: 0;
 }
