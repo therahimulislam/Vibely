@@ -697,7 +697,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
     };
     const enroll = async p => {
         await settings(p);
-        await expect(dialog(p).getByText('End-to-end encrypted',{exact:true})).toBeVisible();
+        await expect(p.getByRole('dialog',{name:'Privacy & recovery'}).getByText('End-to-end encrypted',{exact:true})).toBeVisible();
         await expect(dialog(p).getByRole('switch',{name:'Hide notification previews'})).toHaveAttribute('aria-checked','true');
         if (p === page) {
             await dialog(p).getByRole('switch',{name:'Hide typing'}).click();
@@ -2067,4 +2067,211 @@ test('managed TURN carries one-to-one video and audio on both devices', async ({
         await peer.getByLabel('End call',{exact:true}).click();
         await expect(page.getByLabel('End call',{exact:true})).toHaveCount(0);
     } finally { await tablet.close(); }
+});
+
+test('startup shows app skeleton, hides decrypting copy, and previews sent photos and documents with download', async ({ page, browser, baseURL }) => {
+    // 1. Slow session restore shows the frontend skeleton instead of "Loading Vibely...".
+    let releaseAuth;
+    const authGate = new Promise(resolve => { releaseAuth = resolve; });
+    await page.addInitScript(() => {
+        if (!sessionStorage.getItem('skeleton-test-done')) {
+            sessionStorage.setItem('skeleton-test-done', '1');
+            localStorage.setItem('accessToken', 'pending-token');
+            localStorage.setItem('refreshToken', 'pending-refresh');
+        }
+    });
+    await page.route('**/api/auth/me', async route => {
+        await authGate;
+        await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Expired' }) });
+    }, { times: 1 });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.app-skeleton')).toBeVisible();
+    await expect(page.getByText('Loading Vibely...', { exact: true })).toHaveCount(0);
+    releaseAuth();
+    await expect(page.getByRole('heading', { name: /A little closer/ })).toBeVisible();
+    await page.unroute('**/api/auth/me');
+
+    const other = await browser.newContext({ baseURL });
+    try {
+        const peer = await other.newPage();
+        // Prepare a real 2-page PDF to verify sent PDF inline preview, paging, zoom, and download.
+        const pdfPage = await other.newPage();
+        await pdfPage.setContent(`
+            <article style="padding:40px;font-family:sans-serif"><h1>Trail Plan</h1><p>Meet at Gate 3 at 8 AM.</p></article>
+            <article style="break-before:page;padding:40px;font-family:sans-serif"><h1>Page Two</h1><p>Bring tea and camera gear.</p></article>
+        `);
+        const pdfBuffer = await pdfPage.pdf();
+        await pdfPage.close();
+
+        await signIn(page, 'cleo', /Nico Dale/);
+        await signIn(peer, 'nico', /Cleo Rose/);
+        await expect.poll(() => page.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await expect.poll(() => peer.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await page.getByRole('button', { name: /Nico Dale/ }).first().click();
+        await peer.getByRole('button', { name: /Cleo Rose/ }).first().click();
+
+        // 2. Sending encrypted text displays immediately without "Decrypting…".
+        const note = 'Instant note ' + randomUUID();
+        const composer = page.getByPlaceholder('Write a message...');
+        await composer.fill(note);
+        await composer.press('Enter');
+        await expect(page.getByRole('log').getByText(note, { exact: true })).toBeVisible();
+        await expect(page.getByText(/Decrypting/)).toHaveCount(0);
+        await expect(peer.getByRole('log').getByText(note, { exact: true })).toBeVisible();
+        await expect(peer.getByText(/Decrypting/)).toHaveCount(0);
+
+        // 3. Sending an encrypted photo (even with image/jpg alias) opens in the lightbox viewer with zoom and download.
+        const imgBuffer = await readFile('docs/screens/sign-in.png');
+        const imgChooser = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button', { name: 'Gallery' }).click();
+        await (await imgChooser).setFiles({ name: 'shared-shot.png', mimeType: 'image/png', buffer: imgBuffer });
+        await page.getByLabel('Send message').click();
+        const senderHistory = page.getByRole('log');
+        const peerHistory = peer.getByRole('log');
+        await expect(senderHistory.getByLabel('Open photo')).toBeVisible();
+        await senderHistory.getByLabel('Open photo').click();
+        await expect.poll(() => page.getByAltText('Full size').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+        const photoDownload = page.waitForEvent('download');
+        await page.getByLabel('Download photo').click();
+        expect((await photoDownload).suggestedFilename()).toBe('shared-shot.png');
+        await page.keyboard.press('Escape');
+        await expect(peerHistory.getByLabel('Open photo')).toBeVisible();
+        await peerHistory.getByLabel('Open photo').click();
+        await expect.poll(() => peer.getByAltText('Full size').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+        await peer.keyboard.press('Escape');
+
+        // 4. Sending encrypted TXT and PDF documents shows inline preview, modal viewer, and download on both sides.
+        const docContent = 'Weekend packing list: tent, camera, kettle.';
+        const docChooser = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button', { name: 'Document', exact: true }).click();
+        await (await docChooser).setFiles({ name: 'packing.txt', mimeType: 'text/plain', buffer: Buffer.from(docContent) });
+        await page.getByLabel('Send message').click();
+        await expect(senderHistory.getByText('packing.txt', { exact: true })).toBeVisible();
+        await expect(senderHistory).toContainText('Weekend packing list');
+        await expect(peerHistory.getByText('packing.txt', { exact: true })).toBeVisible();
+        await expect(peerHistory).toContainText('Weekend packing list');
+
+        await peerHistory.getByLabel('Preview packing.txt').click();
+        const txtDialog = peer.getByRole('dialog', { name: 'Document preview' });
+        await expect(txtDialog).toContainText(docContent);
+        const txtDownload = peer.waitForEvent('download');
+        await txtDialog.getByLabel('Download document').click();
+        expect((await txtDownload).suggestedFilename()).toBe('packing.txt');
+        await peer.keyboard.press('Escape');
+
+        const pdfChooser = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button', { name: 'Document', exact: true }).click();
+        await (await pdfChooser).setFiles({ name: 'trail-plan.pdf', mimeType: 'application/pdf', buffer: pdfBuffer });
+        await page.getByLabel('Send message').click();
+        await expect(senderHistory.getByText('trail-plan.pdf', { exact: true })).toBeVisible();
+        await expect(peerHistory.getByText('trail-plan.pdf', { exact: true })).toBeVisible();
+        await expect(peerHistory.getByLabel('Preview trail-plan.pdf')).toBeVisible();
+        await peerHistory.getByLabel('Preview trail-plan.pdf').click();
+        const pdfDialog = peer.getByRole('dialog', { name: 'Document preview' });
+        await expect(pdfDialog).toContainText('1 / 2');
+        await pdfDialog.getByLabel('Next page').click();
+        await expect(pdfDialog).toContainText('2 / 2');
+        const pdfDownload = peer.waitForEvent('download');
+        await pdfDialog.getByLabel('Download document').click();
+        expect((await pdfDownload).suggestedFilename()).toBe('trail-plan.pdf');
+        await peer.keyboard.press('Escape');
+    } finally {
+        await other.close();
+    }
+});
+
+test('offline call rings when callee comes online with ringtone, and second browser encrypts seamlessly', async ({ page, browser, baseURL }) => {
+    test.setTimeout(60000);
+    const secondBrowser = await browser.newContext({ baseURL });
+    const calleeContext = await browser.newContext({ baseURL });
+    try {
+        const second = await secondBrowser.newPage();
+        const callee = await calleeContext.newPage();
+
+        // 1. Zoe signs in on Browser 1 and checks calm Settings copy (no backup nag), then connects with Alex.
+        await signIn(page, 'zoe', null);
+        await expect.poll(() => page.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await page.getByTitle('Profile and settings').click();
+        const profile = page.getByRole('dialog', { name: 'Profile and settings' });
+        await expect(profile).toContainText('End-to-end encrypted');
+        await expect(profile).not.toContainText('Back up this browser’s key');
+        await page.getByLabel('Close profile').click();
+
+        // Create and accept a direct chat between Zoe and Alex before disconnecting Alex.
+        await signIn(callee, 'alex', null);
+        await expect.poll(() => callee.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await page.evaluate(async () => {
+            const api = (await import('/src/api/axios.js')).default;
+            const { data } = await api.get('/users?search=alex');
+            const alex = data.users.find(u => u.username === 'alex');
+            await api.post('/chats/create', { participantId: alex._id });
+        });
+        await callee.evaluate(async () => {
+            const api = (await import('/src/api/axios.js')).default;
+            const { data } = await api.get('/chats');
+            const pending = data.chats.find(c => c.requestStatus === 'pending');
+            if (pending) await api.patch('/chats/' + pending._id + '/request', { action: 'accept' });
+        });
+        // Take Alex offline by closing the page before Zoe calls.
+        await callee.close();
+        await page.reload();
+        await expect(page.getByRole('button', { name: /Alex Soto/ }).first()).toBeVisible();
+
+        // 2. Zoe calls Alex while Alex is OFFLINE; caller sees "Calling…" (no immediate "Call unavailable").
+        await page.getByRole('button', { name: /Alex Soto/ }).first().click();
+        await page.getByTitle('Audio call', { exact: true }).click();
+        const setup = page.getByRole('dialog', { name: 'Before you call' });
+        await expect(setup.getByText('Start audio call')).toBeEnabled();
+        await setup.getByText('Start audio call').click();
+        await expect(page.getByRole('dialog', { name: 'Active call' })).toContainText('Calling…');
+        await expect(page.getByText('Call unavailable')).toHaveCount(0);
+
+        // 3. Alex comes back online within the ring window -> incoming call rings live with ringtone controls,
+        //    and Zoe's screen transitions from "Calling…" to "Ringing…".
+        const calleeBack = await calleeContext.newPage();
+        await calleeBack.addInitScript(() => {
+            window.__ringtonePlays = [];
+            const OriginalAudio = window.Audio;
+            window.Audio = class extends OriginalAudio {
+                constructor(src) {
+                    super(src);
+                    window.__ringtonePlays.push({ src: src || '', loop: false, audio: this });
+                }
+                play() {
+                    const entry = window.__ringtonePlays.find(item => item.audio === this);
+                    if (entry) entry.loop = this.loop;
+                    return super.play().catch(() => {});
+                }
+            };
+        });
+        await calleeBack.goto('/');
+        await expect(calleeBack.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 10000 });
+        await expect(calleeBack.getByRole('button', { name: 'Silence ringtone' })).toBeVisible();
+        await expect.poll(() => calleeBack.evaluate(() => window.__ringtonePlays.some(item => item.src.startsWith('blob:') && item.loop))).toBe(true);
+        await expect(page.getByRole('dialog', { name: 'Active call' })).toContainText('Ringing…', { timeout: 10000 });
+        await calleeBack.getByRole('button', { name: 'Silence ringtone' }).click();
+        await expect(calleeBack.getByRole('button', { name: 'Unmute ringtone' })).toBeVisible();
+        await calleeBack.getByRole('button', { name: 'Decline', exact: true }).click();
+        await expect(page.getByRole('dialog', { name: 'Active call' })).toHaveCount(0);
+
+        // 4. Zoe signs in on a fresh second browser (empty IndexedDB) and sends a message with NO key error.
+        await signIn(second, 'zoe', /Alex Soto/);
+        await expect.poll(() => second.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('restore');
+        await second.getByRole('button', { name: /Alex Soto/ }).first().click();
+        const multiMsg = 'From second browser ' + randomUUID();
+        const composer = second.getByPlaceholder('Write a message...');
+        await composer.fill(multiMsg);
+        await composer.press('Enter');
+        await expect(second.getByText(/Open Privacy & recovery/)).toHaveCount(0);
+        await expect(second.getByRole('log').getByText(multiMsg, { exact: true })).toBeVisible({ timeout: 10000 });
+        await calleeBack.getByRole('button', { name: /Zoe Lane/ }).first().click();
+        await expect(calleeBack.getByRole('log').getByText(multiMsg, { exact: true })).toBeVisible({ timeout: 10000 });
+        await expect(page.getByRole('log').getByText(multiMsg, { exact: true })).toBeVisible({ timeout: 10000 });
+    } finally {
+        await secondBrowser.close();
+        await calleeContext.close();
+    }
 });

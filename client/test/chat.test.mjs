@@ -338,3 +338,69 @@ test('the service worker ignores untrusted notification text and links',async()=
     await ready;
     assert.equal(opened,'/');
 });
+
+test('the service worker shows an incoming call alert for call pushes', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { runInNewContext } = await import('node:vm');
+    const worker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+    const handlers = {}, notifications = [];
+    const self = {
+        addEventListener: (event, handler) => { handlers[event] = handler; },
+        registration: { showNotification: (title, options) => notifications.push({ title, ...options }) },
+        clients: { matchAll: async () => [], openWindow: async () => {} },
+    };
+    runInNewContext(worker, { self });
+    let ready;
+    handlers.push({
+        data: { json: () => ({ kind: 'call', silent: false, caller: 'should-be-ignored' }) },
+        waitUntil: promise => { ready = promise; },
+    });
+    await ready;
+    assert.equal(notifications[0].body, 'Incoming call.');
+    assert.equal(notifications[0].silent, false);
+    assert.equal(notifications[0].tag, 'vibely-call');
+});
+
+test('attachment MIME resolution handles aliases, missing MIME and unsafe types', async () => {
+    const { resolveAttachmentMime } = await vite.ssrLoadModule('/src/utils/media.js');
+    assert.deepEqual(
+        { mime: resolveAttachmentMime({ mime: 'image/jpg', name: 'a.jpg' }).mime, kind: resolveAttachmentMime({ mime: 'image/jpg', name: 'a.jpg' }).kind },
+        { mime: 'image/jpeg', kind: 'image' }
+    );
+    assert.equal(resolveAttachmentMime({ mime: 'IMAGE/PNG; charset=binary', name: 'shot.PNG' }).mime, 'image/png');
+    assert.equal(resolveAttachmentMime({ mime: '', name: 'photo.webp' }).kind, 'image');
+    assert.equal(resolveAttachmentMime({ mime: 'application/octet-stream', name: 'clip.mov' }).kind, 'video');
+    assert.equal(resolveAttachmentMime({ mime: '', name: 'report.pdf' }).isPdf, true);
+    assert.equal(resolveAttachmentMime({ mime: '', name: 'data.csv' }).isText, true);
+    assert.equal(resolveAttachmentMime({ mime: '', name: 'deck.pptx' }).previewableDoc, true);
+    const svg = resolveAttachmentMime({ mime: 'image/svg+xml', name: 'icon.svg' });
+    assert.equal(svg.kind, 'document');
+    assert.equal(svg.mime, 'application/octet-stream');
+    const html = resolveAttachmentMime({ mime: 'text/html', name: 'evil.html' });
+    assert.equal(html.kind, 'document');
+    assert.equal(html.mime, 'application/octet-stream');
+});
+
+test('sent inline messages are promoted once from memory and cleared on delete or logout', async () => {
+    const privateChat = await vite.ssrLoadModule('/src/utils/privateChat.js');
+    const msg = { _id: 'm1', chatId: 'A', senderId: 'me', clientMessageId: 'cid-1', inlineEncrypted: true };
+    privateChat.stageSentContent('A', 'cid-1', { text: 'hello world' });
+    // Other users cannot claim the staged plaintext.
+    assert.equal(privateChat.peekChat({ ...msg, senderId: 'peer' }), null);
+    // Sender gets instant content and promotes it into the message cache.
+    assert.equal(privateChat.peekChat(msg).text, 'hello world');
+    assert.equal(privateChat.peekChat(msg).text, 'hello world');
+    // View-once messages never read from or promote staged plaintext.
+    assert.equal(privateChat.peekChat({ ...msg, viewOnce: { enabled: true } }), null);
+    // Deleting the message or clearing chat evicts it immediately.
+    privateChat.evictDecryptedMessage('m1');
+    assert.equal(privateChat.peekChat(msg), null);
+    privateChat.primeChat({ ...msg, _id: 'm2' }, { text: 'second' });
+    assert.equal(privateChat.peekChat({ ...msg, _id: 'm2' }).text, 'second');
+    privateChat.evictDecryptedChat('A');
+    assert.equal(privateChat.peekChat({ ...msg, _id: 'm2' }), null);
+    // Switching accounts clears all staged and cached entries.
+    privateChat.stageSentContent('A', 'cid-3', { text: 'secret' });
+    auth.setState({ user: { _id: 'other' }, isAuthenticated: true });
+    assert.equal(privateChat.peekChat({ ...msg, _id: 'm3', senderId: 'other', clientMessageId: 'cid-3' }), null);
+});
