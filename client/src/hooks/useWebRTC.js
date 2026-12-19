@@ -1,6 +1,7 @@
 import { hdVideo } from '../utils/cameraStudio';
 import { createCallMedia } from '../utils/callMedia';
 import { groupMedia, prepareGroupMedia } from '../utils/groupMedia';
+import { getSharedAudioContext, stopRingtone } from '../utils/audio';
 import { useCallback, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { getSocket } from './useSocket';
@@ -188,6 +189,18 @@ const closeConnection = (userId, preserveParticipant = false) => {
     }
 };
 
+const handlePeerLost = (userId, pc, isGroup = false) => {
+    if (peerConnections.get(userId) !== pc) return;
+    closeConnection(userId);
+    if (!isGroup) {
+        getSocket()?.emit('endCall', { callId: useCallStore.getState().callId, recipientId: userId });
+        toast.error(iceConfig?.iceServers.some(s => String(s.urls).includes('turn'))
+            ? 'Connection lost. Try calling again.'
+            : 'Direct connection failed. This network may need a TURN relay.');
+        resetCall();
+    }
+};
+
 const cleanupAllConnections = () => {
     [...peerConnections.keys()].forEach((userId) => closeConnection(userId, true));
     peerConnections = new Map();
@@ -224,14 +237,35 @@ const useWebRTC = () => {
     const { user } = useAuthStore();
 
 
-    const getMedia = useCallback(async (mode = 'user', requestedType = 'video') => navigator.mediaDevices.getUserMedia({
-        video: requestedType === 'video' ? { ...hdVideo, facingMode: mode } : false,
-        audio: {
+    const getMedia = useCallback(async (mode = 'user', requestedType = 'video') => {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            throw Error('Camera and microphone need a secure HTTPS connection.');
+        }
+        const audio = {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
-        },
-    }), []);
+        };
+        try {
+            return await navigator.mediaDevices.getUserMedia({
+                video: requestedType === 'video' ? { ...hdVideo, facingMode: mode } : false,
+                audio,
+            });
+        } catch (err) {
+            if (['OverconstrainedError', 'ConstraintNotSatisfiedError'].includes(err?.name)) {
+                return navigator.mediaDevices.getUserMedia({
+                    video: requestedType === 'video' ? { facingMode: mode } : false,
+                    audio: true,
+                }).catch(fallbackErr => {
+                    if (requestedType === 'video' && ['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError'].includes(fallbackErr?.name)) {
+                        return navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                    }
+                    throw fallbackErr;
+                });
+            }
+            throw err;
+        }
+    }, []);
 
     const ensureLocalStream = useCallback(async (requestedType = 'video') => {
         const initial = useCallStore.getState();
@@ -297,15 +331,7 @@ const useWebRTC = () => {
         };
 
         // Bound initial connection attempts even if ICE stays in "checking".
-        const lost = () => {
-            if (peerConnections.get(userId) !== pc) return;
-            closeConnection(userId);
-            if (!isGroup) {
-                getSocket()?.emit('endCall', { callId: useCallStore.getState().callId, recipientId: userId });
-                toast.error(iceConfig?.iceServers.some(s=>String(s.urls).includes('turn')) ? 'Connection lost. Try calling again.' : 'Direct connection failed. This network may need a TURN relay.');
-                resetCall();
-            }
-        };
+        const lost = () => handlePeerLost(userId, pc, isGroup);
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === 'connecting') {
                 clearTimeout(graceTimers.get(pc));
@@ -658,45 +684,115 @@ const useWebRTC = () => {
         const state = useCallStore.getState();
 
         if (!state.isReceivingCall || state.answering) return;
+        // Stop ringtone and acquire media synchronously inside the user gesture
+        // so mobile Safari/Chrome do not expire audio/capture permissions.
+        stopRingtone();
+        getSharedAudioContext();
         bindSocketListeners();
         useCallStore.setState({ answering: true });
+
+        const matchesIncoming = () => {
+            const now = useCallStore.getState();
+            return now.isReceivingCall && now.callId === state.callId && now.chatId === state.chatId;
+        };
+        const releaseAnswering = () => {
+            if (matchesIncoming()) useCallStore.setState({ answering: false });
+        };
+
+        const existing = state.localStream;
+        const canReuse = existing && (state.callType === 'audio' || existing.getVideoTracks?.().length > 0);
+        let ownedStream = null;
+        let canceled = false;
+        const streamPromise = canReuse
+            ? Promise.resolve(existing)
+            : getMedia('user', state.callType).then(stream => {
+                if (canceled) {
+                    stopTracks(stream);
+                    return null;
+                }
+                ownedStream = stream;
+                return stream;
+            });
+
+        const cleanupStream = () => {
+            canceled = true;
+            if (ownedStream) {
+                stopTracks(ownedStream);
+                if (useCallStore.getState().localStream === ownedStream) {
+                    useCallStore.setState({ localStream: null });
+                }
+                ownedStream = null;
+            } else if (!canReuse) {
+                streamPromise.then(stream => {
+                    if (stream && useCallStore.getState().localStream === stream) {
+                        useCallStore.setState({ localStream: null });
+                    }
+                    stopTracks(stream);
+                }).catch(() => {});
+            }
+        };
+
         try {
-            const config = await fetchIce();
-            const active = useCallStore.getState();
-            if (!active.isReceivingCall || active.callId !== state.callId || active.chatId !== state.chatId) return;
+            const [config] = await Promise.all([
+                fetchIce(),
+                streamPromise.catch(err => { throw err; }),
+            ]);
+            if (!matchesIncoming()) {
+                cleanupStream();
+                return;
+            }
+            const stream = await streamPromise;
+            if (!stream || !matchesIncoming()) {
+                cleanupStream();
+                return;
+            }
+            if (!canReuse) {
+                stopTracks(existing);
+                useCallStore.getState().setLocalStream(stream);
+            }
+
             iceConfig = config;
             renewIce();
             if (state.callMode === 'group') {
                 if (config.groupServer) {
                     await prepareGroupMedia();
-                    const latest = useCallStore.getState();
-                    if (!latest.isReceivingCall || latest.chatId !== state.chatId) return;
+                    if (!matchesIncoming()) {
+                        cleanupStream();
+                        return;
+                    }
                 }
-                await ensureLocalStream(state.callType);
-                useCallStore.setState({ isCalling: true, isReceivingCall: false, isInCall: true });
+                useCallStore.setState({ isCalling: true, isReceivingCall: false, isInCall: true, answering: false });
                 getSocket()?.emit('joinGroupCall', { chatId: state.chatId });
                 return;
             }
 
-            if (!!config.directServer !== state.managed) throw Error('Calling settings changed. Please call again.');
+            if (!!config.directServer !== state.managed) {
+                throw Error('Calling settings changed. Please call again.');
+            }
             if (config.directServer) {
                 await prepareGroupMedia();
-                if (useCallStore.getState().callId!==state.callId) return;
-                await ensureLocalStream(state.callType);
-                if (useCallStore.getState().callId!==state.callId) return;
-                useCallStore.getState().upsertRemoteParticipant(buildParticipant(state.callerId,state.callerInfo));
-                useCallStore.setState({isCalling:true,isReceivingCall:false,securing:true});
-                getSocket()?.emit('answerCall',{callId:state.callId,managed:true});
+                if (!matchesIncoming()) {
+                    cleanupStream();
+                    return;
+                }
+                useCallStore.getState().upsertRemoteParticipant(buildParticipant(state.callerId, state.callerInfo));
+                useCallStore.setState({ isCalling: true, isReceivingCall: false, securing: true, answering: false });
+                getSocket()?.emit('answerCall', { callId: state.callId, managed: true });
                 return;
             }
-            const stream = await ensureLocalStream(state.callType);
-            const pc = createPeerConnection(state.callerId,{answering:true});
+
+            const pc = createPeerConnection(state.callerId, { answering: true });
             await applyRemoteDescription(pc, state.offer);
 
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
 
-            if (peerConnections.get(state.callerId) !== pc) return;
+            if (peerConnections.get(state.callerId) !== pc || !matchesIncoming()) {
+                closeConnection(state.callerId);
+                cleanupStream();
+                releaseAnswering();
+                return;
+            }
             getSocket()?.emit('answerCall', {
                 callId: state.callId,
                 callerId: state.callerId,
@@ -707,18 +803,29 @@ const useWebRTC = () => {
             useCallStore.setState({ localStream: stream, isReceivingCall: false, isCalling: true, answering: false });
             if (pc.connectionState === 'connecting') {
                 clearTimeout(graceTimers.get(pc));
-                graceTimers.set(pc,setTimeout(lost,30000));
-            } else if (pc.connectionState === 'connected') useCallStore.getState().callConnected();
+                graceTimers.set(pc, setTimeout(() => handlePeerLost(state.callerId, pc, false), 30000));
+            } else if (pc.connectionState === 'connected') {
+                useCallStore.getState().callConnected();
+            }
         } catch (error) {
-            const now = useCallStore.getState();
-            if (!now.isReceivingCall || now.callId !== state.callId || now.chatId !== state.chatId) return;
+            cleanupStream();
+            if (!matchesIncoming()) return;
             if (state.callMode === 'direct') closeConnection(state.callerId);
-            stopTracks(useCallStore.getState().localStream);
-            useCallStore.setState({ answering: false, localStream: null });
-            toast.error(error.response?.data?.error || (iceConfig?.directServer || (state.callMode==='group' && iceConfig?.groupServer) ?
-                error.message : 'Check your connection and device permissions, then try accepting again.'));
+            useCallStore.setState({ answering: false });
+            const msg = error?.name === 'NotAllowedError'
+                ? 'Allow microphone or camera access in browser settings, then tap Accept again.'
+                : error?.name === 'NotFoundError'
+                ? 'No microphone or camera found on this device.'
+                : error?.name === 'NotReadableError'
+                ? 'Your microphone or camera is busy in another app.'
+                : error?.response?.data?.error || (iceConfig?.directServer || (state.callMode === 'group' && iceConfig?.groupServer)
+                    ? error.message
+                    : error?.message && /HTTPS|Calling settings/i.test(error.message)
+                        ? error.message
+                        : 'Check your connection and device permissions, then try accepting again.');
+            toast.error(msg);
         }
-    }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
+    }, [bindSocketListeners, createPeerConnection, getMedia]);
 
     const rejectCall = useCallback(() => {
         const state = useCallStore.getState();

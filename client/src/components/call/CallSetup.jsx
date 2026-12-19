@@ -39,10 +39,28 @@ export default function CallSetup({ type, target, name, person, onClose }) {
         setError('');
         const setup = async () => {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({
-                    audio: { echoCancellation: true, noiseSuppression: true, deviceId: mic ? { exact: mic } : undefined },
-                    video: video ? { ...hdVideo, deviceId: camera ? { exact: camera } : undefined, facingMode: 'user' } : false,
-                });
+                if (!navigator.mediaDevices?.getUserMedia) {
+                    throw Error('Camera and microphone need a secure HTTPS connection.');
+                }
+                const audioBase = { echoCancellation: true, noiseSuppression: true };
+                let stream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: { ...audioBase, deviceId: mic ? { exact: mic } : undefined },
+                        video: video ? { ...hdVideo, deviceId: camera ? { exact: camera } : undefined, facingMode: 'user' } : false,
+                    });
+                } catch (constraintErr) {
+                    if (!['OverconstrainedError', 'ConstraintNotSatisfiedError'].includes(constraintErr?.name)) throw constraintErr;
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: true,
+                        video: video ? { facingMode: 'user' } : false,
+                    }).catch(fallbackErr => {
+                        if (video && ['OverconstrainedError', 'ConstraintNotSatisfiedError', 'NotFoundError'].includes(fallbackErr?.name)) {
+                            return navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+                        }
+                        throw fallbackErr;
+                    });
+                }
                 if (closed) return stop(stream);
                 local.current = stream;
                 if (preview.current) {
