@@ -285,13 +285,13 @@ html:not(.dark) .otp-input {
 
 /* ─── Message Image ──────────────────────────────── */
 .message-image {
-  @apply rounded-[16px] overflow-hidden cursor-pointer;
-  max-width: 290px;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  @apply rounded-[14px] overflow-hidden cursor-pointer;
+  max-width: 100%;
+  transition: filter 0.18s ease, box-shadow 0.2s ease;
 }
 .message-image:hover {
-  transform: scale(1.02);
-  box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+  filter: brightness(0.96);
+  box-shadow: 0 6px 20px rgba(0,0,0,0.16);
 }
 
 /* ─── Call Overlay ───────────────────────────────── */

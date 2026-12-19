@@ -435,7 +435,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                         onClick={openChatDetails}
                         className="min-w-0 flex-1 flex items-center gap-3 rounded-2xl px-1.5 py-1.5 -ml-1.5 text-left transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400/40"
                     >
-                        <div className={`w-11 h-11 rounded-full overflow-hidden cursor-pointer flex-shrink-0 ${
+                        <div className={`thread-avatar w-11 h-11 rounded-full overflow-hidden cursor-pointer flex-shrink-0 ${
                             isOnline ? 'ring-[2.5px] ring-emerald-400/70 animate-pulse-online' : 'ring-1 ring-white/10'
                         }`}>
                             {chatInfo.avatar ? (

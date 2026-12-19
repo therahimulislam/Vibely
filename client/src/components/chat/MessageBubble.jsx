@@ -108,6 +108,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
     const isStarred = (message.starredBy || []).some(e => sameId(e?._id || e, userId));
     const isPinnedMessage = !!message.isPinned;
     const isViewOnceMedia = !!message.viewOnce?.enabled && ['image', 'video'].includes(message.type);
+    const isVisualMedia = !isViewOnceMedia && (['image', 'video'].includes(message.type) || !!message.imageUrl || !!message.videoUrl);
     const planAction = onPlanAction && message.type !== 'sealed' && !message.viewOnce?.enabled && !message.expiresAt && /^[a-f0-9]{24}$/i.test(message._id)
         ? tab => onPlanAction(tab, {source: {id:message._id, selected:selection, poll:message.type === 'poll' ? message.poll : null}}) : null;
     const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, userId));
@@ -250,7 +251,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                     )}
 
                     {/* Bubble */}
-                    <div className={`${isOwn ? 'bubble-sent' : 'bubble-received'} ${message.type === 'text' && !isEditing ? 'text-bubble' : ''} px-3.5 py-2.5`}>
+                    <div className={`${isOwn ? 'bubble-sent' : 'bubble-received'} ${isVisualMedia ? 'bubble-media' : message.type === 'text' && !isEditing ? 'text-bubble' : 'px-3.5 py-2.5'}`}>
 
                         {isPinnedMessage && <div className="pin-mark"><Pin size={13}/>Pinned</div>}
 
@@ -305,15 +306,15 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                         {/* Image */}
                         {(message.type === 'image' || message.imageUrl) && !isViewOnceMedia && (
-                            <button aria-label="Open photo" className="message-image mb-1.5 -mx-1 -mt-0.5" onClick={() => setShowImage(true)}>
-                                <img src={message.fileUrl || message.imageUrl} alt="Shared" className="rounded-[16px] w-full" loading="lazy" />
+                            <button type="button" aria-label="Open photo" className="message-image block w-full" onClick={() => setShowImage(true)}>
+                                <img src={message.fileUrl || message.imageUrl} alt="Shared" className="rounded-[14px] w-full max-h-[min(44dvh,380px)] object-cover block" loading="lazy" />
                             </button>
                         )}
 
                         {/* Video */}
                         {(message.type === 'video' || message.videoUrl) && !isViewOnceMedia && (
-                            <div className="mb-1.5 -mx-1 -mt-0.5 rounded-[16px] overflow-hidden">
-                                <video src={message.fileUrl || message.videoUrl} className="w-full max-h-[280px] object-contain" playsInline controls preload="metadata" />
+                            <div className="rounded-[14px] overflow-hidden bg-black/20">
+                                <video src={message.fileUrl || message.videoUrl} className="block w-full max-h-[min(44dvh,360px)] object-contain" playsInline controls preload="metadata" />
                             </div>
                         )}
 
@@ -371,7 +372,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                             </div>
                         ) : (
                             message.type !== 'location' && message.text && (
-                                <p className="text-[15px] leading-[1.48] whitespace-pre-wrap" dir="auto">
+                                <p className={`${isVisualMedia ? 'msg-encrypted-caption ' : ''}text-[15px] leading-[1.48] whitespace-pre-wrap`} dir="auto">
                                     {message.text.split(/(https?:\/\/[^\s<>]+|(?<!\S)@[a-z0-9._]+)/ig).map((part, i) =>
                                         /^https?:\/\//i.test(part) ? <a key={i} href={part} className="underline" target="_blank" rel="noreferrer">{part}</a> :
                                         isGroup && part.startsWith('@') ? <strong className="mention" key={i}>{part}</strong> : part)}

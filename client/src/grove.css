@@ -307,9 +307,9 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
   .auth-form .input-glass, .composer-bar textarea.input-glass { font-size: 16px; }
   .inbox-top { padding: 0 16px; }
   .thread-header { height: 68px; padding: 0 8px; }
-  .thread-header > div { gap: 2px; margin: 0; }
+  .thread-header > div { gap: 4px; margin: 0; }
   .thread-header h3 { font-size: 15px; }
-  .thread-header button > .w-11 { width: 36px; height: 36px; }
+  .thread-header .thread-avatar { width: 36px; height: 36px; }
   .thread-history { padding: 0 12px 12px; }
   .composer { padding: 6px 8px max(10px,env(safe-area-inset-bottom)); }
   .composer-bar { padding: 4px 5px; }
@@ -317,15 +317,20 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
   .inbox-search input { font-size: 16px; }
 }
 @media (max-width: 369px) {
-  .thread-header button > .w-11 { display: none; }
-  .thread-header .icon-button, .composer-bar .icon-button { width: 35px !important; }
+  .thread-header { padding: 0 6px; }
+  .thread-header .thread-avatar { width: 32px; height: 32px; }
+  .thread-header button[type=button] { gap: 8px; }
+  .thread-header .icon-button, .composer-bar .icon-button { width: 34px !important; height: 34px !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
-.text-bubble { display: flex; flex-wrap: wrap; align-items: end; column-gap: 12px; }
-.text-bubble > :not(p, .bubble-time) { width: 100%; }
+.bubble-sent, .bubble-received { display: flex; flex-direction: column; width: fit-content; max-width: 100%; }
+.bubble-time { margin-left: auto; align-self: flex-end; }
+.text-bubble { flex-direction: row; flex-wrap: wrap; align-items: end; column-gap: 12px; padding: 10px 14px; }
+.text-bubble > :not(p, .bubble-time, .encrypted-meta, .msg-decrypt-skeleton) { width: 100%; }
 .text-bubble > p { overflow-wrap: anywhere; min-width: 0; }
+.text-bubble .encrypted-meta { font-size: 11px; margin-top: 2px; }
 .text-bubble .bubble-time { margin-left: auto; }
 .auth-form form.space-y-4 > label + div.relative { margin-top: 7px; }
 @media (hover: none) {

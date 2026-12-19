@@ -12,8 +12,46 @@
 }
 .thread-history .group { margin-bottom: 10px; }
 .thread-history .group:has(> div.w-7) { margin-top: -6px; }
-.thread-history .message-image { max-width: min(100%, 320px); display: block; }
-.message-image img { max-height: min(42dvh, 420px); object-fit: contain; }
+.thread-history .message-image { width: 100%; max-width: 100%; display: block; }
+.message-image img { display: block; width: 100%; max-height: min(44dvh, 380px); object-fit: cover; }
+.msg-media-card { width: 100%; max-width: 100%; min-width: 0; }
+.bubble-media,
+.bubble-sent:has(.msg-media-card),
+.bubble-received:has(.msg-media-card) {
+  width: min(100%, 304px);
+  max-width: min(100%, 304px);
+  padding: 6px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  column-gap: 8px;
+}
+.bubble-media > :not(.encrypted-meta, .bubble-time),
+.bubble-sent:has(.msg-media-card) > :not(.encrypted-meta, .bubble-time),
+.bubble-received:has(.msg-media-card) > :not(.encrypted-meta, .bubble-time) {
+  width: 100%;
+  min-width: 0;
+}
+.bubble-media .msg-encrypted-caption,
+.bubble-sent:has(.msg-media-card) .msg-encrypted-caption,
+.bubble-received:has(.msg-media-card) .msg-encrypted-caption {
+  padding: 6px 6px 2px;
+}
+.bubble-media .encrypted-meta,
+.bubble-sent:has(.msg-media-card) .encrypted-meta,
+.bubble-received:has(.msg-media-card) .encrypted-meta {
+  padding: 2px 0 2px 6px;
+  font-size: 11px;
+  margin-top: 2px;
+}
+.bubble-media .bubble-time,
+.bubble-sent:has(.msg-media-card) .bubble-time,
+.bubble-received:has(.msg-media-card) .bubble-time {
+  padding: 2px 6px 2px 0;
+  margin-top: 2px;
+  margin-left: auto;
+}
 .jump-highlight { border-radius: 18px; background: color-mix(in srgb, var(--green) 14%, transparent); outline: 2px solid var(--green); }
 .mention { color: var(--green); font-weight: 650; }
 .bubble-sent .mention { color: inherit; text-decoration: underline; text-underline-offset: 3px; }

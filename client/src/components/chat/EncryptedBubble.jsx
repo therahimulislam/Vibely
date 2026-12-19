@@ -60,26 +60,28 @@ function Attachment({ file, isOwn }) {
         downloadAttachment(url, file.name || 'attachment', blob);
     };
 
+    const isVisualMedia = info.kind === 'image' || info.kind === 'video';
+
     return (
-        <div className="max-w-full">
+        <div className={isVisualMedia ? 'msg-media-card' : 'max-w-full'}>
             {info.kind === 'image' && (
                 <button
                     type="button"
                     aria-label="Open photo"
-                    className="message-image mb-1.5 -mx-1 -mt-0.5 block"
+                    className="message-image block w-full"
                     onClick={() => setShowImage(true)}
                 >
                     <img
                         src={url}
                         alt={file.name || 'Shared photo'}
-                        className="rounded-[16px] w-full"
+                        className="block w-full max-h-[min(44dvh,380px)] object-cover rounded-[14px]"
                         onError={() => setImgFailed(true)}
                     />
                 </button>
             )}
             {info.kind === 'video' && (
-                <div className="mb-1.5 -mx-1 -mt-0.5 rounded-[16px] overflow-hidden">
-                    <video className="w-full max-h-[280px] object-contain" playsInline controls preload="metadata" src={url} />
+                <div className="rounded-[14px] overflow-hidden bg-black/20">
+                    <video className="block w-full max-h-[min(44dvh,360px)] object-contain" playsInline controls preload="metadata" src={url} />
                 </div>
             )}
             {info.kind === 'audio' && (
@@ -87,12 +89,12 @@ function Attachment({ file, isOwn }) {
             )}
             <button
                 type="button"
-                className="flex items-center gap-2 py-1 text-xs opacity-85 hover:opacity-100 transition-opacity max-w-full"
+                className={`msg-file-row flex items-center gap-2 text-xs opacity-85 hover:opacity-100 transition-opacity w-full min-w-0 ${isVisualMedia ? 'px-1.5 pt-1.5 pb-0.5' : 'py-1'}`}
                 onClick={handleDownload}
                 aria-label={`Download ${file.name || 'file'}`}
             >
-                <Download size={14} className="flex-shrink-0" />
-                <span className="truncate">{file.name || 'Download'}</span>
+                <span className="truncate flex-1 text-left">{file.name || 'Download'}</span>
+                <Download size={14} className="flex-shrink-0 opacity-90" />
             </button>
             {showImage && (
                 <ImagePreview
@@ -190,31 +192,23 @@ export default function EncryptedBubble({ message, isOwn = false, children }) {
 
     if (once) return mode === 'ready' || unlocked ? <EncryptedOnce message={message} /> :
         waitingForKey ? <span className="msg-decrypt-skeleton" aria-hidden="true" /> :
-            <button className="inline-flex items-center gap-1.5 text-xs opacity-80" onClick={() => usePrivacy.getState().open({ tab: 'key' })}>
-                <Lock size={13} />View once · Open on original device
-            </button>;
+            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />View once</small>;
     if (!content && waitingForKey) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (!content && !active) {
         return inlineEncrypted ? (
-            <button type="button" className="inline-flex items-center gap-1.5 text-xs opacity-80 py-1 text-left"
-                onClick={() => usePrivacy.getState().open({ tab: 'key' })}>
-                <Lock size={13} />Sent before this device joined
-            </button>
+            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />Earlier message</small>
         ) : children;
     }
     if (content === false) {
         return inlineEncrypted ? (
-            <button type="button" className="inline-flex items-center gap-1.5 text-xs opacity-80 py-1 text-left"
-                onClick={() => usePrivacy.getState().open({ tab: 'key' })}>
-                <Lock size={13} />Sent before this device joined
-            </button>
+            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />Earlier message</small>
         ) : children;
     }
     if (!content) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
     return <>
         {content.file && <Attachment file={content.file} isOwn={isOwn} />}
-        {content.text && <p dir="auto" className="text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
-        <small className="inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>
+        {content.text && <p dir="auto" className="msg-encrypted-caption text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
+        <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>
     </>;
 }
