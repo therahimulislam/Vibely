@@ -15,7 +15,7 @@ function begin(io, call, offline = false) {
     const owners = [call.host, ...(call.to ? [call.to] : call.invited)];
     const now = new Date();
     return save(io, call.chatId, owners, () => History.insertMany(owners.map(owner=>({
-        owner, trace:call.trace, chatId:call.chatId, group:!!call.room, kind:call.kind,
+        owner, trace:call.trace, chatId:call.chatId, group:!call.to && !!call.room, kind:call.kind,
         startedAt:now, outgoing:owner === call.host, endedAt:offline ? now : undefined,
     }))));
 }
@@ -27,7 +27,7 @@ function answer(io,call,id) {
             trace:call.trace,owner:{$in:owners},joinedAt:null,endedAt:null,
         },{$set:{joinedAt}});
         // A group member may join after declining, leaving, or silencing invitations.
-        if (call.room) {
+        if (!call.to && call.room) {
             await History.updateOne({trace:call.trace,owner:id},{
                 $setOnInsert:{chatId:call.chatId,kind:call.kind,group:true,outgoing:false,startedAt:joinedAt},
                 $set:{joinedAt,declined:false},$unset:{endedAt:1},

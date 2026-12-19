@@ -37,7 +37,8 @@ router.delete('/calls/:id', history.remove);
 router.get('/', route(async (req,res) => {
     const user = await User.findById(req.userId).select('+encryptionKey');
     const subscription = await Subscription.exists({...owner(req),expiresAt:{$gt:new Date()}});
-    res.json({ ...settings(user), relayAvailable:!!relayConfigured(), forcedRelay:process.env.TURN_RELAY_ONLY === '1',
+    res.json({ ...settings(user), relayAvailable:mediaRoom.managedTurn() || !!relayConfigured(),
+        forcedRelay:mediaRoom.managedTurn() || process.env.TURN_RELAY_ONLY === '1',
         keyId:user.encryptionKey?.keyId || null, pushKey:vapid()?.publicKey || null, subscribed:!!subscription });
 }));
 router.patch('/', route(async (req,res) => {
@@ -46,7 +47,7 @@ router.patch('/', route(async (req,res) => {
         if (typeof req.body[key] === 'boolean') changes[key] = req.body[key];
     }
     check(Object.keys(changes).length,400,'Choose a privacy setting.');
-    if (changes.relayOnly) check(relayConfigured(),503,'No private relay is configured.');
+    if (changes.relayOnly) check(mediaRoom.managedTurn() || relayConfigured(),503,'No private relay is configured.');
     const user = await User.findByIdAndUpdate(req.userId,{$set:changes},{new:true});
     req.app.get('io')?.to('user:'+req.userId).emit('privacyChanged',settings(user));
     res.json(settings(user));

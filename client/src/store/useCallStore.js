@@ -41,6 +41,8 @@ const getInitialState = () => ({
     mediaBusy: false,
     groupRoom: null,
     mediaServer: false,
+    mediaReconnecting: false,
+    managed: false,
     securing: false,
     callStartedAt: null,
 });
@@ -82,6 +84,7 @@ const useCallStore = create((set, get) => ({
             return {
                 ...state,
                 isReceivingCall: true,
+                managed: !!payload.managed,
                 callId: payload.callId || null,
                 callMode: payload?.isGroupCall ? 'group' : 'direct',
                 callType: payload?.callType || 'video',

@@ -719,3 +719,69 @@ test('encrypted group admission scopes tokens and routes only current host envel
         Object.assign(process.env,{LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:''});
     }
 });
+test('LiveKit Cloud requires relay for all calls and grants one-to-one access only to the answering device', async t=>{
+    const {TokenVerifier} = require('livekit-server-sdk');
+    const {seal} = await import('../../client/src/utils/vault.js');
+    const media = require('../src/services/mediaRoom');
+    const remove = t.mock.method(media,'remove',async()=>{});
+    const key=randomUUID(), secret=randomBytes(32).toString('hex');
+    const settings={LIVEKIT_MANAGED_TURN:'1',LIVEKIT_URL:'wss://test.livekit.cloud',LIVEKIT_API_KEY:key,LIVEKIT_API_SECRET:secret};
+    const old=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
+    const clients=[alice,bob,bob].map(account=>io(app.url,{transports:['websocket'],reconnection:false,
+        auth:{token:account.accessToken},autoConnect:false}));
+    const [host,guest,other]=clients;
+    try {
+        Object.assign(process.env,{...settings,LIVEKIT_URL:'wss://test.livekit.cloud.example.org'});
+        assert.throws(media.configured,/Managed TURN/);
+        Object.assign(process.env,settings);
+        const policy=await request('security/ice',alice);
+        assert.deepEqual(policy,{managedTurn:true,groupServer:true,directServer:true,iceServers:[],iceTransportPolicy:'relay'});
+        const security=await request('security',bob);
+        assert.equal(security.forcedRelay,true);
+        assert.equal(security.relayAvailable,true);
+        const ready=Promise.all(clients.map(s=>wait(s,'connect')));
+        clients.forEach(s=>s.connect());
+        await ready;
+        const callId=randomUUID(), dial={callId,recipientId:bob.user._id,callType:'video'};
+        const denied=wait(host,'callError');
+        host.emit('callUser',{...dial,offer:{type:'offer'}});
+        await denied;
+        const unexpected=[];
+        for (const event of ['directRoomJoined','callKey']) other.on(event,()=>unexpected.push(event));
+        guest.on('iceCandidate',()=>unexpected.push('iceCandidate'));
+        const incoming=wait(guest,'incomingCall');
+        host.emit('callUser',{...dial,managed:true});
+        const invitation=await incoming;
+        assert.equal(invitation.managed,true);
+        assert.equal(invitation.offer,undefined);
+        assert.equal(invitation.server,undefined);
+        const joined=Promise.all([wait(host,'directRoomJoined'),wait(guest,'directRoomJoined'),wait(other,'callEnded')]);
+        guest.emit('answerCall',{callId,managed:true});
+        const [a,b]=await joined;
+        assert.equal(a.room,b.room);
+        assert.equal(a.members.length,2);
+        for (const [entry,account] of [[a,alice],[b,bob]]) {
+            const claims=await new TokenVerifier(key,secret).verify(entry.server.token);
+            assert.equal(claims.sub,account.user._id);
+            assert.equal(claims.video.room,entry.room);
+            assert.equal(claims.video.roomAdmin,undefined);
+        }
+        const {room,chatId,revision,members}=a;
+        const envelope=await seal(signingKey,'call:'+room+':'+revision,members,randomBytes(32).toString('base64'));
+        const delivered=wait(guest,'callKey');
+        host.emit('iceCandidate',{callId,candidate:{candidate:'unused'}});
+        host.emit('callKey',{room,chatId,revision,callId,envelope});
+        assert.equal((await delivered).callId,callId);
+        const done=wait(host,'callEnded');
+        guest.emit('endCall',{callId});
+        await done;
+        assert.equal(remove.mock.callCount(),1);
+        const entry=await mongoose.models.CallHistory.findOne({chatId,owner:alice.user._id}).sort({_id:-1});
+        assert.equal(entry.group,false);
+        assert.ok(entry.joinedAt && entry.endedAt);
+        assert.deepEqual(unexpected,[]);
+    } finally {
+        clients.forEach(s=>s.disconnect());
+        Object.assign(process.env,old);
+    }
+});

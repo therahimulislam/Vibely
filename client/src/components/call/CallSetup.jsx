@@ -119,7 +119,9 @@ export default function CallSetup({ type, target, name, person, onClose }) {
     const routed = config?.iceTransportPolicy === 'relay';
     const groupServer = target?.chatId && config?.groupServer;
     const google = config?.iceServers.some(server=>String(server.urls).includes('stun.l.google.com'));
-    const route = !config ? 'Checking connection…' : routed ? 'Relay only · Your IP is hidden from participants.' :
+    const route = !config ? 'Checking connection…' :
+        config.managedTurn ? 'End-to-end encrypted · Private relay' + (groupServer?' · Up to 32 people':'') :
+        routed ? 'Relay only · Your IP is hidden from participants.' :
         groupServer ? 'Encrypted group server · Up to 32 people.' :
         'Direct calls can reveal your IP to participants.' + (google ? ' Google STUN helps connect you.' : '');
     return <Modal isOpen title="Before you call" onClose={onClose}>

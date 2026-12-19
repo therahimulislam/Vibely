@@ -34,7 +34,8 @@ function limiterStore(namespace, enabled = process.env.SOCKET_CLUSTER === '1') {
 }
 
 function validateDeployment() {
-    require('./mediaRoom').configured();
+    const media = require('./mediaRoom');
+    media.configured();
     if (process.env.NODE_ENV !== 'production') return;
     const {JWT_SECRET:a, REFRESH_SECRET:b, CLIENT_URL, CLIENT_URLS} = process.env;
     if (!a || !b || a===b || Math.min(a.length,b.length)<32) throw Error('Use separate JWT secrets of at least 32 characters.');
@@ -42,7 +43,7 @@ function validateDeployment() {
     if (origins.some(origin=>!/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(origin))) {
         throw Error('Specify exact HTTPS client origins for production.');
     }
-    if ((process.env.TURN_URLS || process.env.TURN_SECRET || process.env.TURN_RELAY_ONLY==='1') &&
+    if (!media.managedTurn() && (process.env.TURN_URLS || process.env.TURN_SECRET || process.env.TURN_RELAY_ONLY==='1') &&
         !require('./relay').relayConfigured()) throw Error('Incomplete TURN configuration.');
     if (['VAPID_PUBLIC_KEY','VAPID_PRIVATE_KEY','VAPID_SUBJECT'].some(key=>process.env[key])) {
         const keys = require('./push').vapid();

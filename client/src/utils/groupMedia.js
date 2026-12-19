@@ -6,13 +6,13 @@ const state = useCallStore.getState;
 
 export async function prepareGroupMedia() {
     const {isE2EESupported} = await import('livekit-client');
-    if (!isE2EESupported()) throw Error('This browser cannot encrypt group media. Try an updated browser.');
+    if (!isE2EESupported()) throw Error('This browser cannot encrypt call media. Try an updated browser.');
     await device();
 }
 
 // Only the host generates media keys. Membership changes get fresh random
 // material, bound to this room and its revision by the signed envelope.
-export function groupMedia({server, room, hostId, chatId}, socket, config, fail) {
+export function groupMedia({server, room, hostId, chatId, callId}, socket, config, fail) {
     let closed = false, revision = 0, roster, activeRoom, provider, worker, connected = false;
     let timeout, queue = Promise.resolve();
     const publications = new Map();
@@ -33,7 +33,7 @@ export function groupMedia({server, room, hostId, chatId}, socket, config, fail)
     function enqueue(action) {
         queue = queue.then(async () => {
             if (current()) await action();
-        }).catch(() => { if (current()) fail('Could not secure this group call. Check your encryption key and browser.'); });
+        }).catch(() => { if (current()) fail('Could not secure the call. Check your connection, encryption key and browser.'); });
     }
 
     async function install(secret, version) {
@@ -61,7 +61,14 @@ export function groupMedia({server, room, hostId, chatId}, socket, config, fail)
                 if (allowed && video) pub.setVideoQuality(visible.size>2 ? lk.VideoQuality.MEDIUM : lk.VideoQuality.HIGH);
             };
             activeRoom.on(lk.RoomEvent.TrackPublished,subscribe);
-            activeRoom.on(lk.RoomEvent.Reconnected,updateSubscriptions);
+            activeRoom.on(lk.RoomEvent.Reconnecting,()=>{
+                if (current()) useCallStore.setState({mediaReconnecting:true});
+            });
+            activeRoom.on(lk.RoomEvent.Reconnected,()=>{
+                if (!current()) return;
+                useCallStore.setState({mediaReconnecting:false});
+                updateSubscriptions();
+            });
             const sync = participant => {
                 if (!current() || !state().remoteParticipants[participant.identity]) return;
                 const tracks = [...participant.trackPublications.values()]
@@ -74,14 +81,15 @@ export function groupMedia({server, room, hostId, chatId}, socket, config, fail)
                 sync(participant);
             });
             activeRoom.on(lk.RoomEvent.TrackUnsubscribed, (_track,_pub,participant) => sync(participant));
-            activeRoom.on(lk.RoomEvent.Disconnected, () => { if (current()) fail('Group connection ended.'); });
+            activeRoom.on(lk.RoomEvent.Disconnected, () => { if (current()) fail('Media connection ended.'); });
         }
         if (!current()) return;
         await provider.setKey(secret.buffer);
         if (!connected) {
             await activeRoom.setE2EEEnabled(true);
             if (!current()) return;
-            const rtcConfig = config.iceTransportPolicy === 'relay'
+            // An empty iceServers array overrides the credentials sent by Cloud.
+            const rtcConfig = config.managedTurn ? {iceTransportPolicy:'relay'} : config.iceTransportPolicy === 'relay'
                 ? {iceTransportPolicy:'relay',iceServers:config.iceServers} : {};
             await activeRoom.connect(server.url,server.token,{rtcConfig,autoSubscribe:false});
             if (!current()) return activeRoom.disconnect();
@@ -136,7 +144,7 @@ export function groupMedia({server, room, hostId, chatId}, socket, config, fail)
                 const key = crypto.getRandomValues(new Uint8Array(32));
                 const envelope = await seal(identity,context(data.revision),members,pack(key));
                 if (!current() || revision !== data.revision) return;
-                socket.emit('callKey',{chatId,room,revision,envelope});
+                socket.emit('callKey',{chatId,callId,room,revision,envelope});
                 await install(key,data.revision);
             });
         },

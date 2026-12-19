@@ -1,4 +1,5 @@
 const { createHmac, randomBytes } = require('node:crypto');
+const media = require('./mediaRoom');
 
 function relayConfigured() {
     const urls = (process.env.TURN_URLS || '').split(',').map(value => value.trim()).filter(Boolean);
@@ -8,6 +9,9 @@ function relayConfigured() {
 }
 
 function iceConfiguration(relayOnly = false) {
+    if (media.configured() && media.managedTurn()) {
+        return {managedTurn:true, directServer:true, groupServer:true, iceTransportPolicy:'relay', iceServers:[]};
+    }
     const urls = relayConfigured();
     const required = relayOnly || process.env.TURN_RELAY_ONLY === '1';
     if (!urls && (required || process.env.TURN_URLS || process.env.TURN_SECRET)) {

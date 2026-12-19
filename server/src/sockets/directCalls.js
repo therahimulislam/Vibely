@@ -4,8 +4,11 @@ const Call = require('../models/Call');
 const { isBlocked } = require('../services/privacy');
 
 const history = require('../services/callHistory');
+const media = require('../services/mediaRoom');
+const { directory } = require('../services/encryptedContent');
 async function ended(io,call,reason = 'callEnded') {
     if (!call) return;
+    if (call.sfu) void media.remove(call);
     await history.finish(io,call,{declined:reason==='callRejected'});
     io.to(call.socket).to('user:' + call.to).emit(reason,{callId:call._id});
 }
@@ -20,14 +23,16 @@ const validCandidate = candidate => typeof candidate?.candidate === 'string' && 
 function bindDirectCalls(io,socket,on,profile) {
     const from = socket.userId;
     const unavailable = () => socket.emit('callError',{error:'Call unavailable'});
-    on('callUser',async ({callId,recipientId:to,offer,callType})=>{
+    on('callUser',async ({callId,recipientId:to,offer,callType,managed})=>{
+        const sfu = media.managedTurn();
+        if (sfu ? managed!==true || offer!=null : managed || !validDescription(offer,'offer')) return unavailable();
         if (typeof callId !== 'string' || !/^[a-f0-9-]{36}$/.test(callId) || typeof to !== 'string' ||
-            !/^[a-f0-9]{24}$/.test(to) || to===from || !validDescription(offer,'offer')) return unavailable();
+            !/^[a-f0-9]{24}$/.test(to) || to===from) return unavailable();
         const accepted = await Chat.exists({isGroup:false,requestStatus:'accepted',participants:{$all:[from,to],$size:2}});
         if (!accepted || await isBlocked(from,to) || !await User.exists({_id:to,disableCalls:{$ne:true}}) ||
             !socket.connected) return unavailable();
         const kind = callType==='audio'?'audio':'video';
-        const call = new Call({_id:callId,chatId:String(accepted._id),host:from,to,socket:socket.id,kind,expiresAt:new Date(Date.now()+46000)});
+        const call = new Call({_id:callId,chatId:String(accepted._id),sfu,host:from,to,socket:socket.id,kind,expiresAt:new Date(Date.now()+46000)});
         if (!await io.hasUser(to)) {
             await history.begin(io,call,true);
             return unavailable();
@@ -44,15 +49,35 @@ function bindDirectCalls(io,socket,on,profile) {
         }
         await history.begin(io,call);
         io.to('user:'+to).emit('incomingCall',{callerId:from,callerInfo:profile(socket.user),callId,
-            offer,callType:kind,isGroupCall:false});
+            offer,managed:sfu,callType:kind,isGroupCall:false});
     });
-    on('answerCall',async ({callId,answer})=>{
-        if (typeof callId!=='string' || !validDescription(answer,'answer')) return;
-        const call = await Call.findOneAndUpdate({_id:callId,to:from,answerer:null,expiresAt:{$gt:new Date()}},
-            {$set:{answerer:socket.id,expiresAt:new Date(Date.now()+90000),early:[]}});
+    on('answerCall',async ({callId,answer,managed})=>{
+        const sfu = media.managedTurn();
+        if (typeof callId!=='string' || (sfu ? managed!==true || answer!=null : managed || !validDescription(answer,'answer'))) return;
+        const room = sfu ? 'call:'+crypto.randomUUID() : null;
+        const call = await Call.findOneAndUpdate({_id:callId,to:from,sfu,answerer:null,expiresAt:{$gt:new Date()}},
+            {$set:{answerer:socket.id,expiresAt:new Date(Date.now()+90000),early:[],...(sfu?{room,revision:1}:{})}});
         if (!call) return;
         await history.answer(io,call,from);
         socket.to('user:'+from).emit('callEnded',{callId});
+        if (sfu) {
+            // Only the answering device and the original calling socket get tickets.
+            try {
+                const [members,caller,recipient]=await Promise.all([
+                    directory({participants:[call.host,from]}),
+                    media.ticket(room,call.host),media.ticket(room,from),
+                ]);
+                if (!members.every(m=>m.keyId)) throw Error('Missing encryption key');
+                if (!await Call.exists({_id:callId,room,answerer:socket.id})) return;
+                const info={callId,room,revision:1,members,hostId:call.host,chatId:call.chatId};
+                socket.emit('directRoomJoined',{...info,server:recipient});
+                io.to(call.socket).emit('directRoomJoined',{...info,server:caller});
+            } catch {
+                await ended(io,await Call.findOneAndDelete({_id:callId,room}));
+                unavailable();
+            }
+            return;
+        }
         io.to(call.socket).emit('callAnswered',{callId,answer,responderId:from});
         for (const candidate of call.early) socket.emit('iceCandidate',{callId,candidate,senderId:call.host});
     });
@@ -63,6 +88,7 @@ function bindDirectCalls(io,socket,on,profile) {
                 $or:[{socket:socket.id},{to:from,answerer:null},{answerer:socket.id}]};
             if (event==='endCall') return ended(io,await Call.findOneAndDelete(query));
             if (event==='rejectCall') return ended(io,await Call.findOneAndDelete({...query,to:from,answerer:null}),'callRejected');
+            if (event!=='toggleMedia') query.sfu={$ne:true};
             if (event==='iceCandidate') {
                 if (!validCandidate(candidate)) return;
                 const buffered = await Call.updateOne({...query,socket:socket.id,answerer:null,'early.79':{$exists:false}},

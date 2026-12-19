@@ -308,7 +308,7 @@ function CallView({silenced,toggleSound}) {
     const group = call.callMode==='group';
     const video = callType==='video';
     const title = group ? call.chatName : callerInfo?.name || 'Call';
-    const status = securing ? 'Securing call…' : peers.some(p=>p.reconnecting) ? 'Reconnecting…' :
+    const status = securing ? 'Securing call…' : call.mediaReconnecting || peers.some(p=>p.reconnecting) ? 'Reconnecting…' :
         !isInCall ? 'Calling…' : (group ? (peers.length+1)+' in call · ' : '')+fmt(seconds);
     const self = {userId:'self',name:'You',avatar:me?.avatar,isMuted:isAudioMuted,
         isVideoOff:!isScreenSharing && (!video||isVideoOff),sharing:isScreenSharing,stream:localStream,
@@ -321,7 +321,7 @@ function CallView({silenced,toggleSound}) {
     const tiles = selected ? [selected] : people.slice(currentPage*size,(currentPage+1)*size);
     const visible = tiles.map(p=>p.userId).join(',');
     const open = name => setPanel(panel===name?'':name);
-    const blocked = mediaBusy || securing || !isInCall || (group && !call.groupRoom);
+    const blocked = mediaBusy || securing || call.mediaReconnecting || !isInCall || (group && !call.groupRoom);
     const sharing = peers.find(p=>p.sharing)?.userId;
     const main = swapped ? self : peer || {name:title,avatar:callerInfo?.avatar,isMuted:true};
     const pip = !group && (video || isScreenSharing || (swapped && peer?.sharing));
@@ -419,7 +419,8 @@ function CallView({silenced,toggleSound}) {
                 </button>)}
             {panel==='Security' && <>
                 <strong className="vc-secure"><Lock size={16}/>End-to-end encrypted</strong>
-                <p>{mediaServer?'Your devices encrypt media before it reaches the group server. The host refreshes the key whenever people join or leave.':
+                <p>{mediaServer && !group ? 'Your devices encrypt the call before it reaches the relay. Only the two participating devices receive the call key.' :
+                    mediaServer?'Your devices encrypt media before it reaches the group server. The host refreshes the key whenever people join or leave.':
                     'Your browser encrypts media for each participant. Compare the matching code with each person over a trusted channel.'}</p>
                 {!mediaServer && peers.map(p=>p.safetyCode&&<div className="vc-code" key={p.userId}>{p.name}<code>{p.safetyCode}</code></div>)}
                 {!mediaServer && <p>Direct connections may reveal your IP address to other participants.</p>}

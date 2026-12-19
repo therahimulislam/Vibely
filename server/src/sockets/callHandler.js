@@ -113,13 +113,15 @@ module.exports = (io,socket) => {
             throw error;
         }
     };
-    on('callKey',async ({chatId,room,revision,envelope})=>{
+    on('callKey',async ({chatId,callId,room,revision,envelope})=>{
         if (!validId(chatId) || typeof room !== 'string' || !Number.isSafeInteger(revision)) return;
-        const call = await Call.findOne({_id:groupKey(chatId),sfu:true,room,host:id,socket:socket.id,revision,...lease()});
-        if (!call) return;
-        const members = await directory({participants:call.peers.map(p=>p.id)});
-        if (!validEnvelope(envelope,members,32000)) return fail('Could not protect the group call.');
-        socket.to(room).emit('callKey',{chatId,room,revision,members,envelope});
+        const direct = typeof callId==='string' && /^[a-f0-9-]{36}$/.test(callId);
+        const call = await Call.findOne({_id:direct?callId:groupKey(chatId),chatId,sfu:true,room,host:id,socket:socket.id,revision,...lease()});
+        if (!call || (direct && !call.answerer)) return;
+        const participants = direct ? [id,call.to] : call.peers.map(p=>p.id);
+        const members = await directory({participants});
+        if (!validEnvelope(envelope,members,32000)) return fail('Could not protect the call.');
+        socket.to(direct?call.answerer:room).emit('callKey',{chatId,callId:direct?callId:undefined,room,revision,members,envelope});
     });
     on('startGroupCall',enter(true));
     on('joinGroupCall',enter(false));

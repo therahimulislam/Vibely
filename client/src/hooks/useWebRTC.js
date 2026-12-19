@@ -390,6 +390,26 @@ const useWebRTC = () => {
             }
         };
 
+        const handleDirectRoom = payload => {
+            const call = useCallStore.getState();
+            const {room,server,callId,hostId,members} = payload;
+            const peer = call.callerId || call.recipientId;
+            const fail = message => {
+                socket.emit('endCall',{callId});
+                resetCall();
+                toast.error(message);
+            };
+            if (!iceConfig?.directServer || !server || !room || hostId!==(call.callerId || user?._id) ||
+                members.length!==2 || !members.some(m=>m.id===peer) || !members.some(m=>m.id===user?._id)) {
+                return fail('Call participants changed. Start a new call.');
+            }
+            useCallStore.setState({groupRoom:room,mediaServer:true,securing:true,answering:false});
+            call.callConnected();
+            serverRoom = groupMedia(payload,socket,iceConfig,fail);
+            serverRoom.roster(payload);
+            announceMedia(call);
+        };
+
         const handleGroupCallJoined = payload => {
             const {chatId,chatName,chatAvatar,callType,participants=[],server,room} = payload;
             const fail = message => {
@@ -518,7 +538,8 @@ const useWebRTC = () => {
         });
         socket.on('callError', () => {
             const state = useCallStore.getState();
-            if (state.groupRoom) socket.emit('leaveGroupCall',{chatId:state.chatId});
+            if (state.groupRoom && state.callMode==='direct') socket.emit('endCall',{callId:state.callId});
+            else if (state.groupRoom) socket.emit('leaveGroupCall',{chatId:state.chatId});
             resetCall();
         });
         socket.on('restartRequest',forCurrentCall(({senderId})=>restartDirect(senderId)));
@@ -539,6 +560,8 @@ const useWebRTC = () => {
             const pc = peerConnections.get(senderId);
             if (pc?.signalingState==='have-local-offer') applyRemoteDescription(pc,description).catch(()=>{});
         }));
+        socket.on('directRoomJoined',forCurrentCall(handleDirectRoom));
+        socket.on('callKey',forCurrentCall(data=>serverRoom?.accept(data)));
         socket.on('callAnswered', forCurrentCall(handleCallAnswered));
         socket.on('callRejected', forCurrentCall(handleCallRejected));
         socket.on('iceCandidate', forCurrentCall(handleIceCandidate));
@@ -600,6 +623,14 @@ const useWebRTC = () => {
 
             adopt();
             const stream = await ensureLocalStream(requestedType);
+            if (iceConfig?.directServer) {
+                const {callId}=useCallStore.getState();
+                await prepareGroupMedia();
+                if (!callId || callId!==useCallStore.getState().callId) return;
+                useCallStore.getState().upsertRemoteParticipant(buildParticipant(target,targetInfo));
+                getSocket()?.emit('callUser',{callId,recipientId:target,managed:true,callType:requestedType});
+                return;
+            }
             const pc = createPeerConnection(target);
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
@@ -617,7 +648,7 @@ const useWebRTC = () => {
         } catch (error) {
             stopTracks(prepared);
             if (error.name === 'AbortError') return;
-            toast.error(error.response?.data?.error || (iceConfig?.groupServer && target?.chatId ?
+            toast.error(error.response?.data?.error || (iceConfig?.directServer || (iceConfig?.groupServer && target?.chatId) ?
                 error.message : 'Could not start the call. Check your connection and devices.'));
             resetCall();
         }
@@ -647,6 +678,17 @@ const useWebRTC = () => {
                 return;
             }
 
+            if (!!config.directServer !== state.managed) throw Error('Calling settings changed. Please call again.');
+            if (config.directServer) {
+                await prepareGroupMedia();
+                if (useCallStore.getState().callId!==state.callId) return;
+                await ensureLocalStream(state.callType);
+                if (useCallStore.getState().callId!==state.callId) return;
+                useCallStore.getState().upsertRemoteParticipant(buildParticipant(state.callerId,state.callerInfo));
+                useCallStore.setState({isCalling:true,isReceivingCall:false,securing:true});
+                getSocket()?.emit('answerCall',{callId:state.callId,managed:true});
+                return;
+            }
             const stream = await ensureLocalStream(state.callType);
             const pc = createPeerConnection(state.callerId,{answering:true});
             await applyRemoteDescription(pc, state.offer);
@@ -673,7 +715,7 @@ const useWebRTC = () => {
             if (state.callMode === 'direct') closeConnection(state.callerId);
             stopTracks(useCallStore.getState().localStream);
             useCallStore.setState({ answering: false, localStream: null });
-            toast.error(error.response?.data?.error || (state.callMode==='group' && iceConfig?.groupServer ?
+            toast.error(error.response?.data?.error || (iceConfig?.directServer || (state.callMode==='group' && iceConfig?.groupServer) ?
                 error.message : 'Check your connection and device permissions, then try accepting again.'));
         }
     }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
