@@ -431,6 +431,14 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await peer.getByRole('button', { name: 'Accept', exact: true }).click();
         const remote = peer.locator('video').first();
         await expect.poll(() => remote.evaluate(v => v.videoWidth), { timeout: 12000 }).toBeGreaterThan(0);
+        const dock = page.getByRole('group',{name:'Call controls'});
+        await expect(dock.getByRole('button')).toHaveCount(6);
+        for (const [width,height] of [[320,680],[667,320],[1280,800],[360,740]]) {
+            await page.setViewportSize({width,height});
+            await expect(dock).toBeInViewport({ratio:1});
+            await expect(dock.getByLabel('End call',{exact:true})).toBeInViewport({ratio:1});
+            await expect(dock.getByLabel('Mute',{exact:true})).toBeInViewport({ratio:1});
+        }
         await page.getByLabel('Cam off').click();
         await expect(peer.locator('video')).toHaveCount(1);
         await page.getByLabel('Cam on').click();

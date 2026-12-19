@@ -1,7 +1,8 @@
 import './calling.css';
+import ActionIcon from '../ui/ActionIcon';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,PhoneOff,SwitchCamera,
-    Users,Video,VideoOff,Volume2,VolumeX,X,ShieldCheck,Signal,Sparkles,Maximize2,Check,Lock } from 'lucide-react';
+import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,
+    Users,VideoOff,Volume2,X,ShieldCheck,Signal,Maximize2,Check,Lock } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC, {setVisiblePeers} from '../../hooks/useWebRTC';
 import useAuthStore from '../../store/useAuthStore';
@@ -268,9 +269,11 @@ function Tile({person, local, focus, multiple, calling}) {
     </div>;
 }
 
-function Tool({icon:Icon,label,onClick,active,danger,disabled}) {
+function Tool({icon,label,onClick,active,danger,disabled}) {
     return <button type="button" className="vc-tool" aria-label={label} aria-pressed={active} onClick={onClick}
-        data-danger={danger} disabled={disabled}><span><Icon size={21}/></span>{label}</button>;
+        data-danger={danger} disabled={disabled}>
+        <span className="vc-key"><ActionIcon name={icon}/></span>{label}
+    </button>;
 }
 
 export default function VideoCall() {
@@ -371,7 +374,7 @@ function CallView({silenced,toggleSound}) {
         </button>
         {isScreenSharing && <button type="button" aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button>}
         <button type="button" aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff size={18}/>:<Mic size={18}/>}</button>
-        <button type="button" aria-label="End call" onClick={endCall}><PhoneOff size={17}/></button>
+        <button type="button" aria-label="End call" onClick={endCall}><ActionIcon name="hangup" size={19}/></button>
     </div>;
 
     return <section className="vc-room" role="dialog" aria-modal="true" aria-label="Active call">
@@ -402,17 +405,17 @@ function CallView({silenced,toggleSound}) {
                     {hasDisplayAudio() ? <button onClick={toggleSharedAudio}>{call.sharingAudio?'Mute shared audio':'Share audio'}</button> : ' · No system audio'}</> :
                     <button onClick={()=>open('Security')}><ShieldCheck size={15}/>{securing?'Securing call…':'End-to-end encrypted'}</button>}
             </div>
-            <div className="vc-dock">
-                <Tool icon={isAudioMuted?MicOff:Mic} label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio} active={isAudioMuted}/>
-                {video ? <Tool icon={isVideoOff?VideoOff:Video} label={isVideoOff?'Cam on':'Cam off'} onClick={toggleVideo}
+            <div className="vc-dock" role="group" aria-label="Call controls" data-video={video}>
+                <Tool icon={isAudioMuted?'micOff':'mic'} label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio} active={isAudioMuted}/>
+                {video ? <Tool icon={isVideoOff?'videoOff':'video'} label={isVideoOff?'Cam on':'Cam off'} onClick={toggleVideo}
                     disabled={mediaBusy||securing||isScreenSharing} active={isVideoOff}/> :
-                    <Tool icon={silenced?VolumeX:Volume2} label={silenced?'Listen':'Silence'} onClick={toggleSound} active={silenced}/>}
-                {video && <Tool icon={SwitchCamera} label="Flip" disabled={blocked||isScreenSharing} onClick={switchCamera}/>}
-                {video && <Tool icon={Sparkles} label="Effects" active={panel==='Effects'||call.cameraEffect!=='Natural'}
+                    <Tool icon={silenced?'silent':'sound'} label={silenced?'Listen':'Silence'} onClick={toggleSound} active={silenced}/>}
+                {video && <Tool icon="flip" label="Flip" disabled={blocked||isScreenSharing} onClick={switchCamera}/>}
+                {video && <Tool icon="effects" label="Effects" active={panel==='Effects'||call.cameraEffect!=='Natural'}
                     disabled={blocked||isScreenSharing||isVideoOff} onClick={()=>open('Effects')}/>}
-                <Tool icon={isScreenSharing?MonitorOff:MonitorUp} label={isScreenSharing?'Stop':'Share'} active={isScreenSharing}
+                <Tool icon={isScreenSharing?'stop':'share'} label={isScreenSharing?'Stop':'Share'} active={isScreenSharing}
                     onClick={isScreenSharing?toggleScreenShare:()=>open('Share screen')} disabled={mediaBusy||(!isScreenSharing&&blocked)}/>
-                <Tool icon={PhoneOff} label="End call" danger onClick={endCall}/>
+                <Tool icon="hangup" label="End call" danger onClick={endCall}/>
             </div>
         </footer>
         {panel && <aside className="vc-panel spring-in" aria-label={panel}>
