@@ -181,10 +181,19 @@ test('encrypted history batches only visible inline letters and defers large fil
     assert.equal(await body.file.blob.text(),'attachment');
     assert.equal(body.file.bytes,undefined);
     assert.equal((await Message.findById(once._id)).viewOnce.views.length,0);
+    const previews = (code = 200) => request('security/previews',bob,'POST',{ids,chatIds:ids.map(() => thread.id)},code);
+    assert.deepEqual(Object.keys((await previews()).letters),[message._id]);
+    await Chat.updateOne({_id:thread.id},{$set:{lastMessage:once._id}});
+    assert.deepEqual(await previews(),{letters:{},separate:[]});
+    assert.equal((await Message.findById(once._id)).viewOnce.views.length,0);
+    await Chat.updateOne({_id:thread.id},{$set:{lastMessage:large._id}});
+    assert.deepEqual(await previews(),{letters:{},separate:[large.id]});
+    await request('security/previews',bob,'POST',{ids:[message._id],chatIds:[]},400);
     await batch(Array(31).fill(message._id),400);
     await batch(['invalid'],400);
     await Chat.updateOne({_id:thread.id},{$pull:{participants:bob.user._id}});
     await batch(ids,404);
+    assert.deepEqual(await previews(),{letters:{},separate:[]});
 });
 
 test('push sends a generic payload once, honors mutes and revoked sessions, prunes stale endpoints',async()=>{

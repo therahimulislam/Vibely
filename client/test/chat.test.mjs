@@ -451,6 +451,31 @@ test('a full encrypted page shares a request and limits concurrent large downloa
     assert.ok(results.every(result=>result.status==='rejected'));
 });
 
+test('inbox reads batch across chats without claiming view-once items or fetching large files', async t => {
+    const {readChat} = await vite.ssrLoadModule('/src/utils/privateChat.js');
+    const privacy = await load('store/usePrivacy');
+    const original = privacy.getState();
+    t.after(() => privacy.setState(original,true));
+    privacy.setState({mode:'manual',keyId:'local',identity:{uid:'me',keyId:'local'}});
+    const calls = [];
+    t.mock.method(api,'post',async (url,body) => {
+        calls.push([url,body]);
+        return {data:{letters:{},separate:body.ids}};
+    });
+    t.mock.method(api,'get',async () => assert.fail('Previews must not download an attachment'));
+    const preview = row => readChat(row,undefined,{previewOnly:true});
+    const results = await Promise.all([
+        preview({...message('A'),inlineEncrypted:true}),
+        preview({...message('B'),inlineEncrypted:true}),
+        preview({...message('C'),inlineEncrypted:true,viewOnce:{enabled:true}}),
+        preview({...message('D'),inlineEncrypted:true,isDeleted:true}),
+        preview({...message('E'),inlineEncrypted:true,expiresAt:'2020-01-01'}),
+        preview({...message('F'),inlineEncrypted:false}),
+    ]);
+    assert.deepEqual(results,Array(6).fill(null));
+    assert.deepEqual(calls,[['/security/previews',{ids:['A','B'],chatIds:['A','B']}]]);
+});
+
 test('sent inline messages are promoted once from memory and cleared on delete or logout', async () => {
     const privateChat = await vite.ssrLoadModule('/src/utils/privateChat.js');
     const msg = { _id: 'm1', chatId: 'A', senderId: 'me', clientMessageId: 'cid-1', inlineEncrypted: true };

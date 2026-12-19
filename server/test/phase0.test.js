@@ -216,6 +216,9 @@ test('a blocked sender keeps their encrypted copies without delivery, even on re
     assert.equal(message.deletedFor,undefined);
     assert.equal(message.status,'sent');
     assert.equal((await inbox(alice)).lastMessage._id,socket.message._id);
+    const previews = { ids:[socket.message._id], chatIds:[id] };
+    assert.deepEqual(Object.keys((await request('security/previews',alice.accessToken,previews)).letters),previews.ids);
+    assert.deepEqual((await request('security/previews',bob.accessToken,previews)).letters,{});
     assert.equal((await request(letters+message._id,alice.accessToken)).ciphertext,payload.ciphertext);
     await request(letters+id,bob.accessToken,{...await opaque(chat),inline:true},'POST',403);
     const scheduled = {...await opaque(chat),inline:true,scheduledFor:new Date(Date.now()+60000)};

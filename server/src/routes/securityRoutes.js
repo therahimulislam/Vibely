@@ -145,12 +145,32 @@ router.post('/letters/:chat/batch', route(async (req,res) => {
     const ids = req.body?.ids;
     check(Array.isArray(ids) && ids.length && ids.length <= 30 && ids.every(id),400,'Invalid messages.');
     const chat = await group(req.params.chat,req.userId);
+    res.json(await readInlineLetters(req.userId, ids, [chat._id]));
+}));
+
+// The inbox needs only the visible last message from each accepted chat.
+// Return the small envelopes together, without opening media or sending receipts.
+router.post('/previews', route(async (req,res) => {
+    const { ids, chatIds } = req.body || {};
+    check(Array.isArray(ids) && ids.length && ids.length <= 30 && ids.every(id) &&
+        Array.isArray(chatIds) && chatIds.length === ids.length && chatIds.every(id), 400, 'Invalid previews.');
+    const chats = await Chat.find({
+        _id: { $in: chatIds }, participants: req.userId, requestStatus: 'accepted',
+    }).select('lastMessage senderPreviews.' + req.userId).lean();
+    const latest = new Set(chats.flatMap(chat =>
+        [chat.lastMessage, chat.senderPreviews?.[req.userId]].filter(Boolean).map(String)));
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await readInlineLetters(req.userId, ids.filter(value => latest.has(value)), chats.map(chat => chat._id)));
+}));
+
+async function readInlineLetters(userId, ids, chatIds) {
+    if (!ids.length) return { letters: {}, separate: [] };
     const { ObjectId } = require('mongoose').Types;
     const rows = await Message.aggregate([
         { $match: {
-            _id:{$in:ids.map(value => new ObjectId(value))}, chatId:chat._id, ...visible(req.userId),
+            _id:{$in:ids.map(value => new ObjectId(value))}, chatId:{$in:chatIds}, ...visible(userId),
             type:{$in:['sealed','poll']}, inlineEncrypted:true, 'viewOnce.enabled':{$ne:true},
-            'privateEnvelope.recipients':{$elemMatch:{0:String(req.userId)}},
+            'privateEnvelope.recipients':{$elemMatch:{0:String(userId)}},
         } },
         // Bound the response before materializing it in Node. Chunk references
         // and larger files use the individual endpoint and load independently.
@@ -171,8 +191,8 @@ router.post('/letters/:chat/batch', route(async (req,res) => {
         const envelope = envelopeFor(row, byId.get(String(row.senderId)));
         if (envelope) letters[row._id] = envelope;
     }
-    res.json({letters, separate});
-}));
+    return {letters, separate};
+}
 
 const readLetter = route(async (req,res) => {
     check(id(req.params.message),400,'Invalid message.');

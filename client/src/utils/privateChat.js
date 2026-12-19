@@ -19,6 +19,7 @@ const STAGED_TTL_MS = 5 * 60 * 1000;
 let cachedDevice = null; // { uid, keyId, promise }
 const decryptedCache = new Map(); // messageId -> { body, chatId, size }
 let cachedBytes = 0;
+const previewListeners = new Map();
 const inFlightReads = new Map(); // messageId -> { chatId, promise }
 const pendingBatches = new Map(); // chatId -> reads queued in this render
 const stagedSent = new Map(); // `${uid}:${chatId}:${clientMessageId}` -> { chatId, clientMessageId, body, expiresAt }
@@ -31,6 +32,17 @@ const estimateSize = body => {
     return 0;
 };
 
+// Let an inbox row follow an open chat without retaining the decrypted file in the row.
+export function onChatDecrypted(messageId, listener) {
+    const listeners = previewListeners.get(messageId) || new Set();
+    listeners.add(listener);
+    previewListeners.set(messageId, listeners);
+    return () => {
+        listeners.delete(listener);
+        if (!listeners.size) previewListeners.delete(messageId);
+    };
+}
+
 function cacheDecrypted(messageId, chatId, body) {
     if (!messageId || !body) return;
     const previous = decryptedCache.get(messageId);
@@ -41,6 +53,11 @@ function cacheDecrypted(messageId, chatId, body) {
     const size = estimateSize(body);
     decryptedCache.set(messageId, { body, chatId, size });
     cachedBytes += size;
+    if (previewListeners.has(messageId)) queueMicrotask(() => {
+        if (decryptedCache.get(messageId)?.body === body) {
+            previewListeners.get(messageId)?.forEach(listener => listener(body));
+        }
+    });
     while (decryptedCache.size > 1 && (decryptedCache.size > MAX_CACHE_ENTRIES || cachedBytes > MAX_CACHE_BYTES)) {
         const oldestKey = decryptedCache.keys().next().value;
         const oldest = decryptedCache.get(oldestKey);
@@ -238,16 +255,19 @@ async function readWithRetry(request, stillCurrent) {
 }
 
 // React mounts a page of bubbles together. Collect those reads for one
-// microtask. One or two reads can run directly without a batch round trip.
+// microtask. Only a single thread read needs no batch round trip.
 async function fetchPage(chatId, batch) {
     if (pendingBatches.get(chatId) === batch) pendingBatches.delete(chatId);
     if (batch.owner !== useAuthStore.getState().user?._id) throw new DOMException('Aborted', 'AbortError');
     const ids = [...batch.reads.keys()];
-    if (ids.length <= 2) return null;
+    const previews = batch.previewOnly;
+    if (!previews && ids.length === 1) return null;
+    const url = previews ? '/security/previews' : '/security/letters/' + chatId + '/batch';
+    const payload = previews ? { ids, chatIds: ids.map(id => batch.reads.get(id).chatId) } : { ids };
     let page;
     try {
         const response = await readWithRetry(
-            () => api.post('/security/letters/' + chatId + '/batch', {ids}, {timeout:20000}),
+            () => api.post(url, payload, {timeout:20000}),
             () => ids.some(id => inFlightReads.get(id) === batch.reads.get(id)),
         );
         page = response.data;
@@ -256,6 +276,8 @@ async function fetchPage(chatId, batch) {
         if (error.response?.status === 404 && error.response.data?.error === 'Route not found') return null;
         throw error;
     }
+
+    if (previews) return page;
 
     // Run at most two large files per page at a time, newest first. Each
     // slot includes decryption so decoded files don't pile up on phones.
@@ -267,16 +289,25 @@ async function fetchPage(chatId, batch) {
 }
 
 async function inlineEnvelope({chatId, _id}, owner, entry) {
-    let batch = pendingBatches.get(chatId);
+    const scope = entry.previewOnly ? 'inbox' : chatId;
+    let batch = pendingBatches.get(scope);
     if (!batch || batch.owner !== owner || batch.reads.size === 30) {
-        batch = { owner, reads: new Map() };
-        pendingBatches.set(chatId, batch);
-        batch.result = Promise.resolve().then(() => fetchPage(chatId, batch));
+        batch = { owner, previewOnly: entry.previewOnly, reads: new Map() };
+        pendingBatches.set(scope, batch);
+        // Visibility callbacks for adjacent inbox rows can span several microtasks.
+        const ready = entry.previewOnly ? new Promise(resolve => setTimeout(resolve, 16)) : Promise.resolve();
+        batch.result = ready.then(() => fetchPage(scope, batch));
     }
     batch.reads.set(_id, entry);
-    const page = await batch.result;
+    let page = await batch.result;
+    if (!page && entry.previewOnly) {
+        // Older APIs already support bounded single-chat batches.
+        ({ data: page } = await api.post('/security/letters/' + chatId + '/batch', { ids: [_id] }));
+    }
     if (page?.letters[_id]) return page.letters[_id];
     if (page && !page.separate.includes(_id)) throw Error('Encrypted message unavailable.');
+    // A separate envelope can contain a 25 MB file. Only fetch it in the thread.
+    if (entry.previewOnly) return null;
     if (entry.after) await entry.after.catch(() => {});
     if (owner !== useAuthStore.getState().user?._id || inFlightReads.get(_id) !== entry) {
         throw new DOMException('Aborted', 'AbortError');
@@ -288,16 +319,18 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
     return data;
 }
 
-export async function readChat(message, signal) {
+export async function readChat(message, signal, { previewOnly = false } = {}) {
     const once = !!message.viewOnce?.enabled;
+    if (previewOnly && (once || !message.inlineEncrypted || message.isDeleted || Date.parse(message.expiresAt) <= Date.now())) return null;
     if (!once) {
         const cached = peekChat(message);
         if (cached) return cached;
         const existing = inFlightReads.get(message._id);
-        if (existing) return withAbort(existing.promise, signal);
+        // A full chat read must never be limited by a racing inbox request.
+        if (existing && (previewOnly || !existing.previewOnly)) return withAbort(existing.promise, signal);
     }
     const owner = useAuthStore.getState().user?._id;
-    const entry = { chatId: message.chatId };
+    const entry = { chatId: message.chatId, previewOnly };
     entry.promise = (async () => {
         // Overlap device-key loading with the network. A view-once claim
         // must still wait until the device is able to open it.
@@ -307,6 +340,7 @@ export async function readChat(message, signal) {
             ({ data } = await api.post('/security/letters/' + message._id + '/open', {}, { signal }));
         } else {
             [key, data] = await Promise.all([device(), inlineEnvelope(message, owner, entry)]);
+            if (!data) return null;
         }
         current(key);
         checkPin(key.uid, data.author);

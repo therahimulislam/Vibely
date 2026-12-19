@@ -4,6 +4,9 @@
 import { useEffect, useRef, useState } from 'react';
 import useLongPress from '../../hooks/useLongPress';
 import ChatActions from './ChatActions';
+import usePrivacy from '../../store/usePrivacy';
+import { onChatDecrypted, peekChat, readChat } from '../../utils/privateChat';
+import { resolveAttachmentMime } from '../../utils/media';
 import { formatTime, formatMessagePreview } from '../../utils/formatters';
 import { MapPin, Phone, PhoneMissed, Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
@@ -21,6 +24,71 @@ const MessageTypeIcon = ({ lastMsg }) => {
     if (lastMsg.forwardedFrom?.senderName) return <Forward className="w-3 h-3 flex-shrink-0 opacity-70" />;
     return null;
 };
+
+function summarize({ text, file }, type) {
+    if (file) type = file.asDocument ? 'document' : resolveAttachmentMime(file).kind;
+    const caption = text?.trim().replace(/\s+/g, ' ');
+    const label = { image: 'Photo', video: 'Video', audio: 'Voice message', document: file?.name || 'Document', poll: 'Poll' };
+    return { type, text: caption ? formatMessagePreview(caption) : label[type] || 'Message' };
+}
+
+// Mounted only for ordinary inline messages. Changing accounts, keys or the
+// latest message remounts this row before an older result can be displayed.
+function InlinePreview({ message, active }) {
+    const target = useRef(null);
+    const { _id, chatId, clientMessageId, type, expiresAt } = message;
+    const senderId = message.senderId?._id || message.senderId;
+    const [preview, setPreview] = useState(() => {
+        const body = peekChat(message);
+        return body ? summarize(body, type) : null;
+    });
+    useEffect(() => {
+        if (!target.current) return;
+        const reference = { _id, chatId, clientMessageId, senderId, type, expiresAt, inlineEncrypted: true };
+        const controller = new AbortController();
+        const update = body => setPreview(summarize(body, type));
+        const unsubscribe = onChatDecrypted(_id, update);
+        let observer;
+        const load = () => {
+            observer?.disconnect();
+            readChat(reference, controller.signal, { previewOnly: true }).then(body => {
+                if (!body && !controller.signal.aborted) setPreview({ text: 'Attachment' });
+            }).catch(() => {
+                if (controller.signal.aborted) return;
+                setPreview({ text: 'Message' });
+                window.addEventListener('online', load, { once: true });
+            });
+        };
+        const cached = peekChat(reference);
+        if (cached) update(cached);
+        else if (!active) {
+            // The active thread already decrypts its messages. Only request
+            // previews for other rows when they approach the visible list.
+            if (typeof IntersectionObserver === 'undefined') load();
+            else {
+                observer = new IntersectionObserver(entries => {
+                    if (entries.some(entry => entry.isIntersecting)) load();
+                }, { rootMargin: '120px' });
+                observer.observe(target.current);
+            }
+        }
+        const expiry = Date.parse(expiresAt);
+        const timer = Number.isFinite(expiry) && expiry - Date.now() <= 2147483647
+            ? setTimeout(() => setPreview(null), Math.max(0, expiry - Date.now())) : null;
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+            unsubscribe();
+            observer?.disconnect();
+            window.removeEventListener('online', load);
+        };
+    }, [_id, chatId, clientMessageId, senderId, type, expiresAt, active]);
+    if (Date.parse(expiresAt) <= Date.now()) return <span>Message expired</span>;
+    return <span ref={target} className="flex items-center gap-1 truncate">
+        <MessageTypeIcon lastMsg={preview} />
+        <span className="truncate" dir="auto">{preview?.text || (active ? 'Message' : '…')}</span>
+    </span>;
+}
 
 const MessageStatusIcon = ({ msg, isOwn }) => {
     if (!isOwn || !msg) return null;
@@ -64,6 +132,8 @@ export default function ChatItem({
         } else onClick();
     };
     const lastMsg = chat.lastMessage;
+    const previewKey = usePrivacy(state => (state.mode === 'ready' || state.identity) ? state.keyId : null);
+    const loadingKey = usePrivacy(state => state.mode === 'idle' || state.mode === 'loading');
     const showCall = latestCall && chat.requestStatus !== 'pending' &&
         (!lastMsg || Date.parse(latestCall.startedAt) > Date.parse(lastMsg.createdAt));
     const CallIcon = latestCall?.result === 'missed' ? PhoneMissed : latestCall?.kind === 'video' ? Video : Phone;
@@ -92,8 +162,9 @@ export default function ChatItem({
         }
         if (!lastMsg) return emptyChatLabel;
         if (lastMsg.isDeleted) return 'Message deleted';
-        if (lastMsg.type === 'sealed') return 'Encrypted message';
-        if (lastMsg.viewOnce?.enabled) return lastMsg.type === 'video' ? 'View once video' : 'View once photo';
+        if (lastMsg.viewOnce?.enabled) return lastMsg.type === 'sealed' ? 'View once' : lastMsg.type === 'video' ? 'View once video' : 'View once photo';
+        if (lastMsg.inlineEncrypted) return loadingKey ? '…' : 'Locked message';
+        if (lastMsg.type === 'sealed') return 'Private message';
         if (lastMsg.type === 'poll') return lastMsg.poll?.question || 'New poll';
         if ((lastMsg.type === 'image' || lastMsg.imageUrl) && !lastMsg.text) return 'Photo';
         if (lastMsg.type === 'audio' && !lastMsg.text) return 'Voice message';
@@ -182,6 +253,8 @@ export default function ChatItem({
                             </span>
                         ) : chat.requestStatus === 'pending' ? (
                             <span className="request-label">{isIncomingRequest ? 'Message request' : 'Request sent'}</span>
+                        ) : !showCall && lastMsg?.inlineEncrypted && !lastMsg.isDeleted && !lastMsg.viewOnce?.enabled && previewKey ? (
+                            <InlinePreview key={currentUserId + ':' + previewKey + ':' + lastMsg._id} message={lastMsg} active={isActive} />
                         ) : (
                             <span className="flex items-center gap-1 truncate">
                                 {showCall ? <CallIcon size={14} className="shrink-0" aria-hidden="true"

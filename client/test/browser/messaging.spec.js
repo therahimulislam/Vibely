@@ -177,6 +177,88 @@ test('revocation signs out both open tabs without revoking the second device', a
     expect((await request.get(fixture + '/api/auth/me', { headers })).ok()).toBeTruthy();
 });
 
+test('blocked sends stay in the sender history and remain searchable only there', async ({page, browser}) => {
+    const peer = await browser.newPage({ viewport: {width: 390, height: 780} });
+    try {
+        const registered = p => p.waitForResponse(r => r.url().endsWith('/security/key') && r.ok() && r.request().method() === 'POST');
+        await Promise.all([registered(page), registered(peer), signIn(page, 'ada', /Eli Fox/), signIn(peer, 'eli', /Ada West/)]);
+        const button = (p, name) => p.getByRole('button', {name, exact: true});
+        const openChat = (p, name) => p.locator('.chat-row').filter({hasText: name}).click();
+        const inboxRow = page.locator('.chat-row').filter({hasText: 'Eli Fox'});
+        await openChat(peer, 'Ada West');
+        const sent = peer.getByRole('log');
+        const received = page.getByRole('log');
+        const send = async text => {
+            const input = peer.getByRole('textbox', {name: 'Message', exact: true});
+            await input.fill(text);
+            const posted = peer.waitForResponse(r => /\/security\/letters\/[a-f0-9]{24}$/.test(r.url()) && r.request().method() === 'POST');
+            await input.press('Enter');
+            expect((await posted).status()).toBe(201);
+            await expect(sent).toContainText(text);
+        };
+        await send('Meet me at the station');
+        await expect(sent).not.toContainText('End-to-end encrypted');
+        await expect(inboxRow).toContainText('Meet me at the station');
+        await expect(inboxRow).not.toContainText('Encrypted message');
+        await page.reload();
+        await expect(inboxRow).toContainText('Meet me at the station');
+        await expect(inboxRow.getByText('1', {exact:true})).toBeVisible();
+        await openChat(page, 'Eli Fox');
+        await expect(received).toContainText('Meet me at the station');
+        await expect(received).not.toContainText('End-to-end encrypted');
+        await button(page, 'Conversation options').click();
+        await button(page, 'Block').click();
+        await button(page.getByRole('dialog'), 'Block').click();
+        await expect(page.getByText(/You blocked this account/)).toBeVisible();
+        await send('Meet me by the fountain');
+        const chooser = peer.waitForEvent('filechooser');
+        await peer.getByTitle('Attach file').click();
+        await button(peer, 'Document').click();
+        await (await chooser).setFiles({name:'directions.txt',mimeType:'text/plain',buffer:Buffer.from('North entrance')});
+        await button(peer, 'Send message').click();
+        await expect(sent).toContainText('directions.txt');
+        await expect(received).not.toContainText('fountain');
+        await expect(received).not.toContainText('directions.txt');
+        await peer.reload();
+        await expect(peer.locator('.chat-row').filter({hasText: 'Ada West'})).toContainText('directions.txt');
+        await expect(inboxRow).toContainText('Meet me at the station');
+        await openChat(peer, 'Ada West');
+        await expect(sent).toContainText('fountain');
+        await expect(peer.locator('.thread')).not.toContainText(/blocked/i);
+        await expect(peer.getByRole('textbox', {name:'Message', exact:true})).toBeVisible();
+        const networkSearch = [];
+        peer.on('request', r => { if (r.url().includes('/search')) networkSearch.push(r.url()); });
+        await button(peer, 'Search conversation').click();
+        const search = peer.getByRole('searchbox', {name:'Search messages'});
+        await expect(search).toBeFocused();
+        await button(peer, 'Files').click();
+        await expect(peer.locator('.search-hits')).toContainText('directions.txt');
+        await button(peer, 'Clear search').click();
+        await search.fill('Meet me');
+        await expect(peer.locator('.search-hits mark')).toHaveCount(2);
+        await button(peer, 'Next match').click();
+        await expect(peer.locator('.search-hits [aria-current=true]')).toContainText('station');
+        await search.press('ArrowUp');
+        await search.press('Enter');
+        await expect(peer.locator('.jump-highlight')).toContainText('fountain');
+        expect(networkSearch).toEqual([]);
+        await page.reload();
+        await openChat(page, 'Eli Fox');
+        await expect(received).toContainText('station');
+        await expect(received).not.toContainText('fountain');
+        await button(page, 'Unblock').click();
+        await button(page.getByRole('dialog'), 'Unblock').click();
+        await expect(page.getByText(/You blocked this account/)).toHaveCount(0);
+        await send('Meet me at the cafe');
+        await expect(received).toContainText('cafe');
+        await expect(inboxRow).toContainText('Meet me at the cafe');
+        await expect(received).not.toContainText('fountain');
+        await expect(received).not.toContainText('directions.txt');
+    } finally {
+        await peer.close();
+    }
+});
+
 test('mentions and keyboard search keep the surrounding conversation visible', async ({ page, browser }) => {
     await Promise.all([signIn(page, 'ayaan'), ...['riya','mira','ira','kabir','tara'].map(name => enrollRecipient(browser, name))]);
     await page.getByRole('button', { name: /Weekend Club/ }).click();
@@ -431,7 +513,7 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         const input = peer.getByRole('textbox', { name:'Message', exact:true });
         await input.fill('Thanks for calling');
         await input.press('Enter');
-        await expect(callerRow).toContainText('Encrypted message');
+        await expect(callerRow).toContainText('Thanks for calling');
         await expect(page.getByRole('log')).toContainText('Thanks for calling');
         await expect(incoming).toHaveCount(1);
     } finally {
@@ -927,7 +1009,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         expect(outgoing.join(' ')).not.toContain(text);
         expect(outgoing.join(' ')).not.toContain('secret.txt');
         expect(outgoing.join(' ')).not.toContain(password);
-        await peer.getByRole('button',{name:/Lina Patel.*Encrypted message/}).click();
+        await peer.getByRole('button',{name:/Lina Patel.*Private message/}).click();
         await button(peer,'Open encrypted message').click();
         await trust(peer,a.fingerprint);
         await expect(dialog(peer).getByText(text)).toBeVisible();
@@ -936,7 +1018,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         expect((await readFile(await (await file).path())).toString()).toBe('lamp');
         const restored = await replacement.newPage();
         await signIn(restored,'iris',/Lina Patel/);
-        await restored.getByRole('button',{name:/Lina Patel.*Encrypted message/}).click();
+        await restored.getByRole('button',{name:/Lina Patel.*Private message/}).click();
         await button(restored,'Open encrypted message').click();
         await restored.getByLabel('Key backup').setInputFiles({name:'backup.vibely', mimeType:'application/octet-stream',buffer:b.backup});
         await restored.getByLabel('Key passphrase').fill(password);
@@ -2411,6 +2493,7 @@ test('encrypted text and photos recover from interrupted reads without a placeho
         await peer.route('**/security/letters/*/batch', route => ++batches === 1
             ? route.fulfill({status:503,json:{error:'Try again'}}) : route.continue());
         await peer.reload();
+        await expect(peer.locator('.chat-row').filter({hasText:'Sana Ray'})).toContainText('Here is the entrance');
         await peer.getByRole('button',{name:/Sana Ray/}).first().click();
         await expect(received).toContainText(note);
         await expect(received.getByLabel('Open photo')).toBeVisible();
@@ -2498,6 +2581,10 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         await expect(page.getByText(/Decrypting/)).toHaveCount(0);
         await expect(peer.getByRole('log').getByText(note, { exact: true })).toBeVisible();
         await expect(peer.getByText(/Decrypting/)).toHaveCount(0);
+        for (const device of [page, peer]) {
+            await expect(device.locator('.chat-row').filter({hasText:/Cleo Rose|Nico Dale/})).toContainText('Instant note');
+            await expect(device.getByRole('log')).not.toContainText('End-to-end encrypted');
+        }
 
         // 3. Sending an encrypted photo (even with image/jpg alias) opens in the lightbox viewer with zoom and download.
         const imgBuffer = await readFile('docs/screens/sign-in.png');
@@ -2565,13 +2652,19 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         expect((await pdfDownload).suggestedFilename()).toBe('trail-plan.pdf');
         await peer.keyboard.press('Escape');
 
-        // A cold open should batch all four reads. Large files may fetch
-        // separately, but text and the small document share one request.
+        // Reuse the decrypted PDF from the inbox. All remaining inline
+        // messages in this conversation should share one history batch.
         const reads = [];
         peer.on('request', req => {
             if (req.url().includes('/security/letters/')) reads.push(req);
         });
+        const previewRequest = peer.waitForRequest('**/security/previews');
         await peer.reload();
+        await expect(peer.locator('.chat-row').filter({hasText:'Cleo Rose'})).toContainText('trail-plan.pdf');
+        const {ids: previewIds} = (await previewRequest).postDataJSON();
+        expect(previewIds).toHaveLength(1);
+        const historyRoute = /\/api\/messages\/[a-f0-9]{24}\?page=1&limit=30$/;
+        const historyResponse = peer.waitForResponse(historyRoute);
         await peer.getByRole('button',{name:/Cleo Rose/}).first().click();
         await expect(peerHistory.getByText(note,{exact:true})).toBeVisible();
         await expect(peerHistory.getByLabel('Open photo')).toBeVisible();
@@ -2579,7 +2672,10 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         await expect(peerHistory.getByLabel('Preview trail-plan.pdf')).toBeVisible();
         const batches = reads.filter(r=>r.url().endsWith('/batch'));
         expect(batches).toHaveLength(1);
-        expect(batches[0].postDataJSON().ids).toHaveLength(4);
+        const { messages } = await (await historyResponse).json();
+        const remaining = messages.filter(m => m.inlineEncrypted && !previewIds.includes(m._id));
+        expect(remaining.length).toBeGreaterThanOrEqual(3);
+        expect(batches[0].postDataJSON().ids.sort()).toEqual(remaining.map(m => m._id).sort());
         expect(reads.length).toBeLessThan(4);
 
         // Reopen while the history refresh is held. No ciphertext or
@@ -2589,7 +2685,6 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         const coldReadCount = reads.length;
         let allowRefresh;
         const gate = new Promise(resolve => { allowRefresh = resolve; });
-        const historyRoute = /\/api\/messages\/[a-f0-9]{24}\?page=1&limit=30$/;
         await peer.route(historyRoute, async route => { await gate; await route.continue(); }, {times:1});
         const refresh = peer.waitForRequest(historyRoute);
         const refreshed = peer.waitForResponse(historyRoute);
