@@ -5,7 +5,7 @@ const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
 
-async function start(port = 0, clustered = false) {
+async function start(port = 0, clustered = false, beforeListen) {
     const cloud = port && process.env.VIBELY_BROWSER_TEST==='1' && process.env.VIBELY_TEST_CLOUD==='1';
     Object.assign(process.env, {
         NODE_ENV: 'test', CLIENT_URL: 'http://127.0.0.1:5180',
@@ -41,6 +41,8 @@ async function start(port = 0, clustered = false) {
     if (clustered) await require('../src/services/infrastructure').configureCluster(io,true);
     require('../src/sockets').initializeSocket(io);
     await Promise.all(Object.values(mongoose.models).map(model => model.init()));
+    // Playwright treats an open port as ready to sign in.
+    await beforeListen?.(io);
     await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
     media.setPort(server.address().port);
     return {
@@ -57,8 +59,7 @@ async function start(port = 0, clustered = false) {
 
 module.exports = { start };
 if (require.main === module) {
-    (async () => {
-        const fixture = await start(5179);
+    async function seedAccounts(io) {
         const User = mongoose.model('User'), Chat = mongoose.model('Chat'), Message = mongoose.model('Message');
         const users = await Promise.all(['Riya Sen', 'Mira Shah', 'Ayaan Ali', 'Ira Kapoor', 'Kabir Bose', 'Tara Roy'].map(name => {
             const username = name.split(' ')[0].toLowerCase();
@@ -104,12 +105,12 @@ if (require.main === module) {
                 await act(1, { action: 'edit', ...details, id: plan.id, revision: 1, sourceId: messageIds[3], startsAt: new Date(+sunday + 3600000).toISOString() });
                 await act(2, { action: 'decide', title: 'Meet at Gate 3 and walk to the lake together.', sourceId: messageIds[4] });
                 for (const who of [1, 2, 3, 4]) await act(who, { ...vote, version: 2, choice: who === 3 ? 'maybe' : 'going' });
-                setInterval(() => dispatchReminders(fixture.io).catch(console.error), 30000).unref();
+                setInterval(() => dispatchReminders(io).catch(console.error), 30000).unref();
             }
         }
         // Zoe and Alex start without a direct chat so the request flow works in the demo.
         const names = process.env.VIBELY_BROWSER_TEST === '1'
-            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee','Cleo Rose','Nico Dale','Sana Ray','Noel Reed']
+            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee','Cleo Rose','Nico Dale','Sana Ray','Noel Reed','Eli Fox','Ada West']
             : ['Zoe Lane','Alex Soto'];
         const people = await Promise.all(names.map(name => {
             const username = name.split(' ')[0].toLowerCase();
@@ -121,15 +122,28 @@ if (require.main === module) {
             await Chat.create({participants:people.slice(7,10).map(person=>person._id),isGroup:true,groupName:'Test club'});
             // Isolate interrupted reads and key recovery from other history tests.
             await Chat.create({participants:people.slice(12,14).map(person=>person._id)});
+            // Independent accounts for private blocking and on-device search.
+            await Chat.create({participants:people.slice(14,16).map(person=>person._id)});
             // Use fresh account keys for the encrypted follow-up after hangup.
             const pair = await Chat.create({participants:people.slice(10,12).map(person=>person._id)});
             const initial = await Message.create({senderId:people[11]._id,chatId:pair._id,text:'Did you get the tickets?'});
             pair.lastMessage = initial._id;
             await pair.save();
         }
+    }
+    (async () => {
+        const fixture = await start(5179, false, seedAccounts);
         const {dispatchDueScheduledMessages} = require('../src/services/cronService');
-        setInterval(()=>dispatchDueScheduledMessages(fixture.io).catch(console.error), 5000).unref();
+        let dispatch;
+        const timer = setInterval(() => {
+            dispatch ??= dispatchDueScheduledMessages(fixture.io).catch(console.error).finally(() => { dispatch = null; });
+        }, 5000).unref();
         console.log('Fictional accounts ready at', fixture.url);
-        process.on('SIGINT', async () => { await fixture.stop(); process.exit(0); });
+        process.once('SIGINT', async () => {
+            clearInterval(timer);
+            await dispatch;
+            await fixture.stop();
+            process.exit(0);
+        });
     })();
 }
