@@ -244,7 +244,7 @@ function Portrait({person}) {
     </div>;
 }
 
-function Tile({person, local, focus, multiple}) {
+function Tile({person, local, focus, multiple, calling}) {
     const ref = useRef(null);
     const videoCall = useCallStore(state=>state.callType==='video');
     const show = person.stream?.getVideoTracks().length && (person.sharing || (videoCall && !person.isVideoOff));
@@ -253,18 +253,23 @@ function Tile({person, local, focus, multiple}) {
     },[person.stream,show]);
     return <div className="vc-tile" data-live={!!show} data-share={!!person.sharing}>
         {show ? <video ref={ref} autoPlay muted playsInline className={local && person.mirror ? 'mirror' : ''}/> :
-            <div className="vc-person"><Portrait person={person}/><strong>{person.name}</strong>
-                {person.reconnecting && <small>Reconnecting…</small>}</div>}
+            <div className="vc-person">
+                <div className="vc-portrait-ring" data-calling={!!calling}>
+                    <Portrait person={person}/>
+                </div>
+                <strong>{person.name}</strong>
+                {person.reconnecting && <small>Reconnecting…</small>}
+            </div>}
         <div className="vc-tag">{person.isMuted ? <MicOff size={14}/> : <Mic size={14}/>}
             <span>{show ? person.name : person.isMuted ? 'Muted' : 'Mic on'}</span>
             {person.sharing && <MonitorUp size={14}/>}
         </div>
-        {multiple && <button className="vc-expand" onClick={focus} aria-label={'Focus on '+person.name}><Maximize2 size={16}/></button>}
+        {multiple && <button type="button" className="vc-expand" onClick={focus} aria-label={'Focus on '+person.name}><Maximize2 size={16}/></button>}
     </div>;
 }
 
 function Tool({icon:Icon,label,onClick,active,danger,disabled}) {
-    return <button className="vc-tool" aria-label={label} aria-pressed={active} onClick={onClick}
+    return <button type="button" className="vc-tool" aria-label={label} aria-pressed={active} onClick={onClick}
         data-danger={danger} disabled={disabled}><span><Icon size={21}/></span>{label}</button>;
 }
 
@@ -360,29 +365,30 @@ function CallView({silenced,toggleSound}) {
     },[callStartedAt]);
 
     if (isMinimized) return <div className="mini-call spring-in">
-        <button onClick={()=>setMinimized(false)} aria-label="Restore call">
+        <i className="mini-call-dot" aria-hidden="true" />
+        <button type="button" onClick={()=>setMinimized(false)} aria-label="Restore call">
             <span className="truncate">{title}</span><small>{isScreenSharing?'Sharing · ':''}{status}</small>
         </button>
-        {isScreenSharing && <button aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button>}
-        <button aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff size={18}/>:<Mic size={18}/>}</button>
-        <button aria-label="End call" onClick={endCall}><PhoneOff size={17}/></button>
+        {isScreenSharing && <button type="button" aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button>}
+        <button type="button" aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff size={18}/>:<Mic size={18}/>}</button>
+        <button type="button" aria-label="End call" onClick={endCall}><PhoneOff size={17}/></button>
     </div>;
 
     return <section className="vc-room" role="dialog" aria-modal="true" aria-label="Active call">
         <header className="vc-head">
-            <button autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
+            <button type="button" autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
             <div className="vc-title"><strong>{title}</strong><small><i data-live={isInCall && !securing}/>{status}</small></div>
-            <button className="vc-route" aria-label="Connection quality" onClick={()=>open('Security')}>
+            <button type="button" className="vc-route" aria-label="Connection quality" onClick={()=>open('Security')}>
                 <Signal size={16}/><span>{mediaServer?'Encrypted room':peer?.relayed?'Relay':peer?.relayed===false?'Direct':'Connecting'}
                     {Number.isFinite(peer?.latency)?' · '+peer.latency+' ms':''}</span>
             </button>
-            <button aria-label="Participants" onClick={()=>open('Participants')}><Users size={19}/></button>
+            <button type="button" aria-label="Participants" onClick={()=>open('Participants')}><Users size={19}/></button>
         </header>
         <div className="vc-stage" ref={stage} onClick={()=>setPanel('')}>
             {group ? <div className="vc-grid" style={{'--cols':tiles.length===1 || (compact && tiles.length===2) ? 1 : tiles.length<=4 ? 2 : 3}}>
                 {tiles.map(p=><Tile key={p.userId} person={p} local={p===self}
-                    multiple={tiles.length>1} focus={()=>setFocus(p.userId)}/>)}
-            </div> : <Tile person={main} local={swapped}/>}
+                    multiple={tiles.length>1} focus={()=>setFocus(p.userId)} calling={!isInCall && p!==self}/>)}
+            </div> : <Tile person={main} local={swapped} calling={!isInCall && !swapped}/>}
             {pip && <DraggablePiP localVideoRef={preview} remoteParticipant={peer} isVideoCall={video||isScreenSharing}
                 isVideoOff={self.isVideoOff} isAudioMuted={isAudioMuted} isScreenSharing={isScreenSharing} mirror={self.mirror}
                 isSwapped={swapped} onSwap={()=>peer && setSwapped(s=>!s)} containerRef={stage}/>}
