@@ -3,6 +3,7 @@ const schema = new mongoose.Schema({
     trace:{type:String, default:()=>crypto.randomUUID(), index:true}, chatId:String,
     _id:String, host:String, socket:String, to:String, answerer:String,
     kind:String, room:String, sfu:Boolean, revision:{type:Number,default:0}, invited:[String], peers:[{_id:false,id:String,socket:String,name:String,avatar:String,username:String}],
+    offer:mongoose.Schema.Types.Mixed, callerInfo:mongoose.Schema.Types.Mixed, ringing:Boolean,
     early:[mongoose.Schema.Types.Mixed],
     expiresAt:{type:Date, expires:0},
 });

@@ -5,6 +5,7 @@ import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,Phon
 import useCallStore from '../../store/useCallStore';
 import useWebRTC, {setVisiblePeers} from '../../hooks/useWebRTC';
 import useAuthStore from '../../store/useAuthStore';
+import { startRingback, stopRingback } from '../../utils/audio';
 import {effects} from '../../utils/cameraStudio';
 import AvatarFallback from '../ui/AvatarFallback';
 
@@ -309,7 +310,7 @@ function CallView({silenced,toggleSound}) {
     const video = callType==='video';
     const title = group ? call.chatName : callerInfo?.name || 'Call';
     const status = securing ? 'Securing call…' : call.mediaReconnecting || peers.some(p=>p.reconnecting) ? 'Reconnecting…' :
-        !isInCall ? 'Calling…' : (group ? (peers.length+1)+' in call · ' : '')+fmt(seconds);
+        !isInCall ? (call.callState === 'ringing' ? 'Ringing…' : 'Calling…') : (group ? (peers.length+1)+' in call · ' : '')+fmt(seconds);
     const self = {userId:'self',name:'You',avatar:me?.avatar,isMuted:isAudioMuted,
         isVideoOff:!isScreenSharing && (!video||isVideoOff),sharing:isScreenSharing,stream:localStream,
         mirror:!isScreenSharing && call.cameraFacing==='user'};
@@ -342,6 +343,14 @@ function CallView({silenced,toggleSound}) {
     useEffect(()=>{
         if (preview.current && localStream) preview.current.srcObject = localStream;
     },[localStream,swapped,isMinimized,isVideoOff,pip]);
+    useEffect(()=>{
+        if (!isInCall && call.isCalling && call.callState === 'ringing') {
+            startRingback();
+            return () => stopRingback();
+        }
+        stopRingback();
+        return undefined;
+    },[isInCall,call.isCalling,call.callState]);
     useEffect(()=>{
         if (!callStartedAt) return;
         const tick = ()=>setSeconds(Math.max(0,Math.floor((Date.now()-callStartedAt)/1000)));

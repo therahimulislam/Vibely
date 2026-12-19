@@ -110,6 +110,7 @@ const initializeSocket = io => {
         });
         chatHandler(io, socket, onlineUsers);
         callHandler(io, socket, onlineUsers);
+        callHandler.deliverPendingCalls(io, socket).catch(() => console.error('Pending call delivery failed'));
         publishPresence(io, userId, sockets.size > 1).catch(() => console.error('Presence unavailable'));
     });
 };

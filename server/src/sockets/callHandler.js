@@ -6,7 +6,7 @@ const history = require('../services/callHistory');
 const Chat = require('../models/Chat');
 const Call = require('../models/Call');
 const User = require('../models/User');
-const { bindDirectCalls, validDescription, validCandidate } = require('./directCalls');
+const { bindDirectCalls, validDescription, validCandidate, deliverPendingDirectCalls } = require('./directCalls');
 
 const profile = user => ({_id:String(user.id || user._id),name:user.name,username:user.username,avatar:user.avatar || ''});
 const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
@@ -67,7 +67,7 @@ module.exports = (io,socket) => {
         let call = await Call.findOne({_id,...lease()});
         const starting = !call && start;
         const sfu = starting ? media.configured() : !!call?.sfu;
-        if (sfu && !await User.exists({_id:id,'encryptionKey.keyId':{$exists:true}})) {
+        if (sfu && !await User.exists({_id:id,$or:[{'encryptionKey.keyId':{$exists:true}},{'deviceKeys.keyId':{$exists:true}}]})) {
             return fail('Finish setting up your encryption key before joining.');
         }
         if (starting) {
@@ -103,8 +103,11 @@ module.exports = (io,socket) => {
         }
         socket.emit('groupCallJoined',{...info,server,room:call.room,callType:call.kind,hostId:call.host,participants:call.peers.map(profile)});
         if (starting) {
-            if (call.invited.length) io.to(call.invited.map(uid=>'user:'+uid)).emit('incomingCall',{...info,callerId:id,
-                callerInfo:profile(socket.user),callType,isGroupCall:true});
+            if (call.invited.length) {
+                io.to(call.invited.map(uid=>'user:'+uid)).emit('incomingCall',{...info,callerId:id,
+                    callerInfo:profile(socket.user),callType,isGroupCall:true});
+                void require('../services/push').enqueueCall(call).catch(()=>{});
+            }
         } else socket.to(call.room).emit('groupParticipantJoined',{chatId,participant:profile(socket.user),callType:call.kind});
         try {
             await announceKeys(io,call);
@@ -164,6 +167,26 @@ module.exports.removeMember = async (io,chatId,userId) => {
     const peer = call.peers.find(row=>row.id===userId);
     if (peer) await leave(io,chatId,userId,peer.socket);
     else await history.finish(io,call,{owner:userId});
+};
+
+module.exports.deliverPendingCalls = async (io,socket) => {
+    await deliverPendingDirectCalls(io,socket);
+    const userId = socket.userId;
+    if (!socket.connected || !await User.exists({_id:userId,disableCalls:{$ne:true}})) return;
+    const calls = await Call.find({invited:userId,room:{$exists:true},to:{$exists:false},expiresAt:{$gt:new Date()}}).lean();
+    for (const call of calls) {
+        if (!socket.connected) break;
+        if (call.peers?.some(p=>p.id===userId)) continue;
+        if (await require('../services/privacy').isBlocked(call.host,userId)) continue;
+        const chat = await Chat.findOne({_id:call.chatId,isGroup:true,participants:userId}).select('groupName groupAvatar').lean();
+        if (!chat) continue;
+        const host = await User.findById(call.host).select('name username avatar').lean();
+        if (!host) continue;
+        socket.emit('incomingCall',{
+            chatId:call.chatId,chatName:chat.groupName,chatAvatar:chat.groupAvatar || '',
+            callerId:call.host,callerInfo:profile(host),callType:call.kind,isGroupCall:true,
+        });
+    }
 };
 
 module.exports.renew = async io => {

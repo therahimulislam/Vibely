@@ -32,11 +32,13 @@ function bindDirectCalls(io,socket,on,profile) {
         if (!accepted || await isBlocked(from,to) || !await User.exists({_id:to,disableCalls:{$ne:true}}) ||
             !socket.connected) return unavailable();
         const kind = callType==='audio'?'audio':'video';
-        const call = new Call({_id:callId,chatId:String(accepted._id),sfu,host:from,to,socket:socket.id,kind,expiresAt:new Date(Date.now()+46000)});
-        if (!await io.hasUser(to)) {
-            await history.begin(io,call,true);
-            return unavailable();
-        }
+        const callerInfo = profile(socket.user);
+        const recipientOnline = await io.hasUser(to);
+        const call = new Call({
+            _id:callId, chatId:String(accepted._id), sfu, host:from, to, socket:socket.id, kind,
+            callerInfo, ...(sfu ? {} : { offer }), ringing:recipientOnline,
+            expiresAt:new Date(Date.now()+46000),
+        });
         await call.save();
         const timer = setTimeout(async()=>{
             try { await ended(io,await Call.findOneAndDelete({_id:callId,socket:socket.id,answerer:null})); }
@@ -48,15 +50,29 @@ function bindDirectCalls(io,socket,on,profile) {
             return unavailable();
         }
         await history.begin(io,call);
-        io.to('user:'+to).emit('incomingCall',{callerId:from,callerInfo:profile(socket.user),callId,
-            offer,managed:sfu,callType:kind,isGroupCall:false});
+        if (recipientOnline) {
+            io.to('user:'+to).emit('incomingCall',{callerId:from,callerInfo,callId,
+                offer,managed:sfu,callType:kind,isGroupCall:false});
+            socket.emit('callRinging',{callId});
+        } else {
+            socket.emit('callStatus',{callId,state:'calling',offline:true});
+            void require('../services/push').enqueueCall(call).catch(()=>{});
+        }
+    });
+    on('callReceived',async ({callId})=>{
+        if (typeof callId !== 'string') return;
+        const call = await Call.findOneAndUpdate(
+            {_id:callId,to:from,answerer:null,expiresAt:{$gt:new Date()}},
+            {$set:{ringing:true}}
+        ).lean();
+        if (call) io.to(call.socket).emit('callRinging',{callId});
     });
     on('answerCall',async ({callId,answer,managed})=>{
         const sfu = media.managedTurn();
         if (typeof callId!=='string' || (sfu ? managed!==true || answer!=null : managed || !validDescription(answer,'answer'))) return;
         const room = sfu ? 'call:'+crypto.randomUUID() : null;
         const call = await Call.findOneAndUpdate({_id:callId,to:from,sfu,answerer:null,expiresAt:{$gt:new Date()}},
-            {$set:{answerer:socket.id,expiresAt:new Date(Date.now()+90000),early:[],...(sfu?{room,revision:1}:{})}});
+            {$set:{answerer:socket.id,expiresAt:new Date(Date.now()+90000),early:[],...(sfu?{room,revision:1}:{})},$unset:{offer:1,callerInfo:1}});
         if (!call) return;
         await history.answer(io,call,from);
         socket.to('user:'+from).emit('callEnded',{callId});
@@ -111,4 +127,28 @@ function bindDirectCalls(io,socket,on,profile) {
         for (const call of calls) await ended(io,await Call.findOneAndDelete({_id:call._id, socket:call.socket}));
     });
 }
-module.exports = {bindDirectCalls,stopBetween,validCandidate,validDescription};
+async function deliverPendingDirectCalls(io,socket) {
+    const userId = socket.userId;
+    if (!socket.connected || !await User.exists({_id:userId,disableCalls:{$ne:true}})) return;
+    const pending = await Call.find({to:userId,answerer:null,expiresAt:{$gt:new Date()}}).lean();
+    for (const call of pending) {
+        if (!socket.connected) break;
+        if (await isBlocked(call.host,userId)) continue;
+        if (!await Chat.exists({_id:call.chatId,isGroup:false,requestStatus:'accepted',participants:{$all:[call.host,userId],$size:2}})) continue;
+        let callerInfo = call.callerInfo;
+        if (!callerInfo) {
+            const host = await User.findById(call.host).select('name username avatar').lean();
+            if (!host) continue;
+            callerInfo = {_id:String(host._id),name:host.name,username:host.username,avatar:host.avatar || ''};
+        }
+        if (!call.sfu && !call.offer) continue;
+        await Call.updateOne({_id:call._id,answerer:null},{$set:{ringing:true}});
+        socket.emit('incomingCall',{
+            callerId:call.host,callerInfo,callId:call._id,
+            offer:call.offer,managed:!!call.sfu,callType:call.kind,isGroupCall:false,
+        });
+        io.to(call.socket).emit('callRinging',{callId:call._id});
+    }
+}
+
+module.exports = {bindDirectCalls,stopBetween,validCandidate,validDescription,deliverPendingDirectCalls};

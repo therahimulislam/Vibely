@@ -1,21 +1,47 @@
 // client/src/components/call/IncomingCall.jsx
-// Incoming call controls
+// Incoming call controls with default looping ringtone
 
-import { useEffect } from 'react';
-import { Phone, PhoneOff, Video, Users, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BellOff, BellRing, Phone, PhoneOff, Video, Users, ShieldCheck, Volume2 } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC from '../../hooks/useWebRTC';
+import { resumeRingtone, setRingtoneMuted, startRingtone, stopRingtone } from '../../utils/audio';
 import AvatarFallback from '../ui/AvatarFallback';
 
 export default function IncomingCall() {
     const { answering, isReceivingCall, callerInfo, callType, callMode, chatName, chatAvatar } = useCallStore();
     const { answerCall, rejectCall } = useWebRTC();
+    const [soundBlocked, setSoundBlocked] = useState(false);
+    const [muted, setMuted] = useState(false);
+
     useEffect(() => {
         if (!isReceivingCall || callMode !== 'group') return;
         const timer = setTimeout(rejectCall, 45000);
         return () => clearTimeout(timer);
     }, [isReceivingCall, callMode, rejectCall]);
+
+    useEffect(() => {
+        if (!isReceivingCall || answering) {
+            stopRingtone();
+            setSoundBlocked(false);
+            setMuted(false);
+            return undefined;
+        }
+        startRingtone({
+            onBlocked: blocked => setSoundBlocked(blocked),
+            onPlaying: () => setSoundBlocked(false),
+        });
+        return () => stopRingtone();
+    }, [isReceivingCall, answering]);
+
     if (!isReceivingCall) return null;
+
+    const toggleMute = () => {
+        const next = !muted;
+        setMuted(next);
+        setRingtoneMuted(next);
+        if (!next) setSoundBlocked(false);
+    };
 
     const title = callMode === 'group' ? (chatName || 'Group call') : (callerInfo?.name || 'Unknown');
     const subtitle = callMode === 'group'
@@ -37,10 +63,19 @@ export default function IncomingCall() {
             </div>
 
             {/* Top status */}
-            <div className="relative z-10 pt-16 text-center px-6">
+            <div className="relative z-10 pt-16 text-center px-6 flex flex-col items-center gap-3">
                 <p className="text-sm text-white/45 mb-1 tracking-wider uppercase font-medium">
                     {isVideo ? 'Video' : 'Audio'} call
                 </p>
+                {soundBlocked && !muted && !answering && (
+                    <button
+                        type="button"
+                        onClick={resumeRingtone}
+                        className="inline-flex items-center gap-2 rounded-full bg-white/15 hover:bg-white/25 text-white px-4 py-1.5 text-xs font-medium backdrop-blur-sm transition-colors"
+                    >
+                        <Volume2 size={14} /> Tap for ringtone
+                    </button>
+                )}
             </div>
 
             {/* Center caller info */}
@@ -75,7 +110,7 @@ export default function IncomingCall() {
 
             {/* Bottom controls */}
             <div className="relative z-10 pb-16 px-10 w-full">
-                <div className="flex items-center justify-center gap-16">
+                <div className="flex items-center justify-center gap-12 sm:gap-16">
                     {/* Decline */}
                     <div className="flex flex-col items-center gap-3">
                         <button
@@ -91,6 +126,22 @@ export default function IncomingCall() {
                         </button>
                         <span className="text-white/60 text-xs font-medium">
                             {callMode === 'group' ? 'Ignore' : 'Decline'}
+                        </span>
+                    </div>
+
+                    {/* Silence ringtone */}
+                    <div className="flex flex-col items-center gap-3">
+                        <button
+                            type="button"
+                            aria-label={muted ? 'Unmute ringtone' : 'Silence ringtone'}
+                            aria-pressed={muted}
+                            onClick={toggleMute}
+                            className="w-12 h-12 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white transition-all active:scale-95"
+                        >
+                            {muted ? <BellOff className="w-5 h-5" /> : <BellRing className="w-5 h-5" />}
+                        </button>
+                        <span className="text-white/60 text-xs font-medium">
+                            {muted ? 'Silenced' : 'Ringtone'}
                         </span>
                     </div>
 

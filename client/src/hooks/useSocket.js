@@ -11,6 +11,7 @@ import useReminderStore from '../store/useReminderStore';
 import useOutbox from '../store/useOutbox';
 import { API_URL, refreshAccess, endSession } from '../api/axios';
 import { normalizeSocketUrl } from '../utils/env';
+import { getSharedAudioContext } from '../utils/audio';
 
 const SOCKET_URL = normalizeSocketUrl(import.meta.env.VITE_SOCKET_URL, API_URL);
 
@@ -18,7 +19,6 @@ let socketInstance = null;
 let renewTimer;
 let retryTimer;
 let listenersBound = false;
-let audioContext = null;
 
 const sameId = (left, right) => String(left || '') === String(right || '');
 
@@ -77,13 +77,10 @@ const shouldNotifyForMessage = (message, currentUser, settings) => {
 };
 
 const playNotificationTone = () => {
-    if (typeof window === 'undefined') return;
-
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
+    const audioContext = getSharedAudioContext();
+    if (!audioContext) return;
 
     try {
-        audioContext = audioContext || new AudioContextClass();
         const oscillator = audioContext.createOscillator();
         const gainNode = audioContext.createGain();
 
@@ -252,6 +249,23 @@ const bindSocketListeners = () => {
 
     socketInstance.on('incomingCall', (payload) => {
         useCallStore.getState().receiveCall(payload);
+        if (!payload?.isGroupCall && payload?.callId) {
+            socket.emit('callReceived', { callId: payload.callId });
+        }
+    });
+
+    socketInstance.on('callRinging', ({ callId }) => {
+        const call = useCallStore.getState();
+        if (call.isCalling && call.callId === callId) {
+            call.setCallState('ringing');
+        }
+    });
+
+    socketInstance.on('callStatus', ({ callId, state }) => {
+        const call = useCallStore.getState();
+        if (call.isCalling && call.callId === callId && state) {
+            call.setCallState(state);
+        }
     });
 
     socketInstance.on('mediaToggled', ({ callId, chatId, userId, type, enabled }) => {

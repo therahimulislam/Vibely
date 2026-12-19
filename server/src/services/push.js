@@ -97,4 +97,32 @@ function startPush() {
     worker.unref();
     return worker;
 }
-module.exports = { subscriptionData, vapid, enqueue, drain, startPush };
+
+async function enqueueCall(call, send = webpush.sendNotification.bind(webpush)) {
+    if (!vapid() || !call) return;
+    const targets = call.to ? [call.to] : (call.invited || []);
+    if (!targets.length) return;
+    const subscriptions = await Subscription.find({ user: { $in: targets }, expiresAt: { $gt: new Date() } }).lean();
+    if (!subscriptions.length) return;
+    const caller = await User.findById(call.host).select('blockedUsers').lean();
+    if (!caller) return;
+    for (const item of subscriptions) {
+        const recipient = await User.findOne({ _id: item.user, 'sessions._id': item.session })
+            .select('blockedUsers disableCalls').lean();
+        if (!recipient) {
+            await Subscription.deleteOne({ _id: item._id, session: item.session });
+            continue;
+        }
+        if (recipient.disableCalls) continue;
+        if (caller.blockedUsers.some(id => id.equals(item.user)) || recipient.blockedUsers.some(id => id.equals(call.host))) continue;
+        try {
+            await send({ endpoint: item.endpoint, keys: item.keys }, JSON.stringify({ kind: 'call', silent: false }), {
+                TTL: 45, timeout: 5000, vapidDetails: vapid(),
+            });
+        } catch (err) {
+            if ([404, 410].includes(err.statusCode)) await Subscription.deleteOne({ _id: item._id, endpoint: item.endpoint });
+        }
+    }
+}
+
+module.exports = { subscriptionData, vapid, enqueue, enqueueCall, drain, startPush };

@@ -36,9 +36,18 @@ self.addEventListener('fetch', event => {
 // Delivery metadata never controls the notification text, icon or destination.
 self.addEventListener('push', event => {
     let silent = true;
-    try { silent = event.data?.json()?.silent !== false; } catch { /* Keep a private alert. */ }
+    let kind = 'message';
+    try {
+        const payload = event.data?.json();
+        silent = payload?.silent !== false;
+        if (payload?.kind === 'call') kind = 'call';
+    } catch { /* Keep a private alert. */ }
+    const isCall = kind === 'call';
     event.waitUntil(self.registration.showNotification('Vibely', {
-        body: 'You have a new message.', tag: 'vibely-inbox', silent,
+        body: isCall ? 'Incoming call.' : 'You have a new message.',
+        tag: isCall ? 'vibely-call' : 'vibely-inbox',
+        ...(isCall ? { renotify: true, requireInteraction: true } : {}),
+        silent: isCall ? false : silent,
         icon: '/icons/vibely.svg', badge: '/icons/vibely.svg',
     }));
 });

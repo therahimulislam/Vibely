@@ -44,6 +44,7 @@ const getInitialState = () => ({
     mediaReconnecting: false,
     managed: false,
     securing: false,
+    callState: 'idle',
     callStartedAt: null,
 });
 
@@ -59,6 +60,7 @@ const useCallStore = create((set, get) => ({
             recipientId,
             callerInfo: recipientInfo,
             callType,
+            callState: 'calling',
         });
     },
 
@@ -72,6 +74,7 @@ const useCallStore = create((set, get) => ({
             chatAvatar: chatAvatar || '',
             callerInfo: { name: chatName || 'Group Call', avatar: chatAvatar || '' },
             callType,
+            callState: 'calling',
         });
     },
 
@@ -121,11 +124,13 @@ const useCallStore = create((set, get) => ({
             isInCall: true,
             isCalling: false,
             isReceivingCall: false,
+            callState: 'connected',
             callStartedAt: state.callStartedAt || Date.now(),
         }));
     },
 
     setLocalStream: (stream) => set({ localStream: stream }),
+    setCallState: (callState) => set({ callState }),
     setMinimized: (isMinimized) => set({ isMinimized }),
     setShowParticipants: (showParticipants) => set({ showParticipants }),
 
