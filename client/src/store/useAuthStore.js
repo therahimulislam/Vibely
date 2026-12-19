@@ -34,10 +34,19 @@ async function recoverDrafts(user) {
     } catch { /* Another login cannot restore these drafts. */ }
 }
 
+export function hasStoredSession() {
+    if (typeof window === 'undefined') return false;
+    try {
+        return !!(localStorage.getItem('accessToken') || localStorage.getItem('refreshToken'));
+    } catch {
+        return false;
+    }
+}
+
 const useAuthStore = create((set, get) => ({
     user: null,
     isAuthenticated: false,
-    isLoading: true,
+    isLoading: hasStoredSession(),
     error: null,
 
     // Initialize auth state from localStorage

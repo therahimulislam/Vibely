@@ -2,10 +2,10 @@
 // Main application with routing, auth initialization, and theme management
 
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { Toaster } from 'react-hot-toast';
-import useAuthStore from './store/useAuthStore';
+import useAuthStore, { hasStoredSession } from './store/useAuthStore';
 import usePrivacy from './store/usePrivacy';
 import useThemeStore from './store/useThemeStore';
 import useSocket from './hooks/useSocket';
@@ -72,12 +72,24 @@ const AuthRoute = ({ children }) => {
     return isAuthenticated ? <Navigate to="/" replace /> : children;
 };
 
-const RouteLoader = () => <AppSkeleton />;
+const PUBLIC_PATHS = new Set([
+    '/login', '/signup', '/verify-otp', '/forgot-password',
+    '/about', '/help', '/contact', '/privacy', '/terms',
+    '/cookies', '/copyright', '/safety', '/privacy-policy', '/terms-and-conditions',
+]);
+
+// Show the chat shell skeleton only when restoring an existing session on app routes.
+function RouteLoader() {
+    const { pathname } = useLocation();
+    if (PUBLIC_PATHS.has(pathname)) return null;
+    if (pathname === '/' && !hasStoredSession()) return null;
+    return <AppSkeleton />;
+}
 
 function Home() {
     const loading = useAuthStore(state => state.isLoading);
     const signedIn = useAuthStore(state => state.isAuthenticated);
-    if (loading) return <RouteLoader />;
+    if (loading) return hasStoredSession() ? <AppSkeleton /> : null;
     return signedIn ? <Chat /> : <Landing />;
 }
 

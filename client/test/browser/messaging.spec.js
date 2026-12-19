@@ -2091,6 +2091,20 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
     await expect(page.getByRole('heading', { name: /A little closer/ })).toBeVisible();
     await page.unroute('**/api/auth/me');
 
+    // Refreshing the landing page while signed out must never flash the chats skeleton.
+    await page.addInitScript(() => {
+        window.__sawAppSkeleton = false;
+        const check = () => {
+            if (document.querySelector('.app-skeleton')) window.__sawAppSkeleton = true;
+        };
+        const observer = new MutationObserver(check);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        document.addEventListener('DOMContentLoaded', check);
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: /A little closer/ })).toBeVisible();
+    expect(await page.evaluate(() => window.__sawAppSkeleton)).toBe(false);
+
     const other = await browser.newContext({ baseURL });
     try {
         const peer = await other.newPage();
