@@ -1,5 +1,5 @@
 import useCallStore from '../store/useCallStore';
-import { device, checkPin } from './privateChat';
+import { device, checkPin, resolveAuthorKey } from './privateChat';
 import { pack, unpack, seal, unseal } from './vault';
 
 const state = useCallStore.getState;
@@ -155,9 +155,11 @@ export function groupMedia({server, room, hostId, chatId, callId}, socket, confi
             enqueue(async () => {
                 if (revision !== data.revision) return;
                 const identity = await device();
-                const author = roster.find(member=>member.id===hostId);
+                const member = roster.find(row=>row.id===hostId);
+                const author = resolveAuthorKey(member, data.envelope.authorKeyId);
                 checkPin(identity.uid,author);
-                if (JSON.stringify(data.envelope.recipients) !== JSON.stringify(roster.map(m=>[m.id,m.keyId]))) throw Error();
+                const expectedPairs = roster.flatMap(m=>[[m.id,m.keyId],...(m.deviceKeys||[]).map(k=>[m.id,k.keyId])]);
+                if (JSON.stringify(data.envelope.recipients) !== JSON.stringify(expectedPairs)) throw Error();
                 const chatId = context(data.revision);
                 const body = await unseal(identity,{...data.envelope,author,chatId},
                     {senderId:hostId,chatId,clientMessageId:data.envelope.clientMessageId});

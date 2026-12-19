@@ -1,5 +1,5 @@
 import api from '../api/axios';
-import { encryptChat } from '../utils/privateChat';
+import { encryptChat, primeChat, stageSentContent, unstageSentContent } from '../utils/privateChat';
 import { seal, readSealed } from '../utils/tabStorage';
 import { create } from 'zustand';
 import useChatStore from './useChatStore';
@@ -57,16 +57,22 @@ async function flush() {
         const envelope = next.envelope || await encryptChat(chatId, text, null, id);
         if (attempt !== connection || transport !== socket) return;
         change(id, {envelope});
+        stageSentContent(chatId, id, { text, inline: true, once: false });
         const {data:result} = await api.post('/security/letters/' + chatId, {...envelope, replyTo}, {timeout:20000});
         if (attempt !== connection || transport !== socket) return;
         if (result?.message) {
+            primeChat(result.message, { text, inline: true, once: false });
             useChatStore.getState().addMessage(result.message);
             useOutbox.getState().remove(id);
         } else {
+            unstageSentContent(chatId, id);
             change(id, { state: 'failed', error: result?.error || 'Send failed' });
         }
     } catch (error) {
         if (attempt !== connection || socket !== transport) return;
+        if (error.response?.status >= 400 && error.response.status < 500) {
+            unstageSentContent(next.payload.chatId, id);
+        }
         change(id, { state: socket.connected ? 'failed' : 'queued', error: error.response?.data?.error || error.message || 'No confirmation', ...(error.response?.status === 409 && {envelope:null}) });
     }
     flush();

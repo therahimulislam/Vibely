@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import toast from 'react-hot-toast';
 import api from '../api/axios';
 import useAuthStore from './useAuthStore';
+import { clearPrivateCaches, encryptChat, evictDecryptedChat, evictDecryptedMessage, primeChat, stageSentContent, unstageSentContent } from '../utils/privateChat';
 
 const typingTimeouts = {};
 const sameId = (left, right) => String(left || '') === String(right || '');
@@ -180,7 +181,7 @@ const mergePage = (rows, live) => {
 };
 
 const useChatStore = create((set, get) => ({
-    clearCachedHistory: () => recent.clear(),
+    clearCachedHistory: () => { recent.clear(); clearPrivateCaches(); },
     connected: false,
     chats: [],
     activeChat: null,
@@ -640,6 +641,7 @@ const useChatStore = create((set, get) => ({
     // Delete message
     removeMessage: (messageId, type = 'me') => {
         removed.add(messageId);
+        evictDecryptedMessage(messageId);
         inboxVersion++;
         const clean = rows => rows
             .filter(row => type === 'everyone' || row._id !== messageId)
@@ -739,6 +741,7 @@ const useChatStore = create((set, get) => ({
 
     historyCleared: chatId => {
         recent.delete(chatId);
+        evictDecryptedChat(chatId);
         const active = get().activeChat;
         if (active?._id === chatId) get().setActiveChat(active);
         get().fetchChats();
@@ -1047,14 +1050,21 @@ const useChatStore = create((set, get) => ({
     },
 
     createPoll: async (chatId, question, options) => {
+        let clientMessageId;
         try {
-            const {encryptChat} = await import('../utils/privateChat');
             const poll = options.map(text => ({optionId:crypto.randomUUID(), text}));
             const payload = await encryptChat(chatId,question,null,undefined,{poll});
+            clientMessageId = payload.clientMessageId;
+            const body = { text: question, poll, inline: true, once: false };
+            stageSentContent(chatId, clientMessageId, body);
             const { data } = await api.post('/security/letters/' + chatId, payload);
+            primeChat(data.message, body);
             get().addMessage(data.message);
             return data.message;
         } catch (error) {
+            if (clientMessageId && error.response?.status >= 400 && error.response.status < 500) {
+                unstageSentContent(chatId, clientMessageId);
+            }
             toast.error(error.response?.data?.error || error.message || 'Failed to create poll');
             throw error;
         }

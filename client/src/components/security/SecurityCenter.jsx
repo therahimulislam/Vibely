@@ -119,7 +119,7 @@ function KeyBackup({ identity, user, run, busy }) {
     </>;
 }
 
-function KeyPanel({ settings, setSettings, run, busy, user, identity, mode }) {
+function KeyPanel({ settings, setSettings, run, busy, user, identity, mode, activeKeyId }) {
     const [secret,setSecret] = useState('');
     const [file,setFile] = useState(null);
     const [restore,setRestore] = useState(false);
@@ -129,18 +129,18 @@ function KeyPanel({ settings, setSettings, run, busy, user, identity, mode }) {
     const importing = !!settings.keyId && (restore || !local);
     const retry = () => usePrivacy.getState().prepare(user._id);
     useEffect(() => {
-        if (mode !== 'ready' || identity || !settings.keyId) return;
+        if (mode !== 'ready' || identity || !activeKeyId) return;
         let active = true;
         run(async () => {
             try {
-                const opened = await openDeviceIdentity(user._id, settings.keyId);
+                const opened = await openDeviceIdentity(user._id, activeKeyId);
                 if (active && useAuthStore.getState().user?._id === user._id) usePrivacy.getState().unlock(opened);
             } catch {
                 if (active) usePrivacy.setState({mode:'restore'});
             }
         });
         return () => { active = false; };
-    }, [mode, identity, settings.keyId, user._id, run]);
+    }, [mode, identity, activeKeyId, user._id, run]);
 
     if (identity) return <KeyBackup {...{identity, user, run, busy}}/>;
     if (['idle','loading','ready'].includes(mode)) return <div className="safe-stamp" role="status">
@@ -180,6 +180,17 @@ function KeyPanel({ settings, setSettings, run, busy, user, identity, mode }) {
         <label>Key passphrase<input type="password" autoComplete="current-password" value={secret}
             required minLength={14} placeholder="At least 14 characters" onChange={e=>setSecret(e.target.value)}/></label>
         <button className="safe-primary" disabled={busy}><KeyRound size={16}/>{pending?'Finish key setup':importing?'Restore key':'Unlock key'}</button>
+        {importing && !local && mode === 'restore' && (
+            <button type="button" className="safe-secondary" disabled={busy} onClick={() => run(async () => {
+                const result = await usePrivacy.getState().enrollDevice(user._id);
+                if (result?.keyId) {
+                    setSettings(last => ({
+                        ...last,
+                        deviceKeyIds: Array.from(new Set([...(last.deviceKeyIds || []), result.keyId])),
+                    }));
+                }
+            })}>Continue on this device</button>
+        )}
         {settings.keyId && local && <button type="button" className="safe-secondary" onClick={()=>setRestore(!restore)}>
             <Upload size={16}/>{restore?'Use saved key':'Restore from backup'}</button>}
     </form>;
@@ -223,7 +234,8 @@ function Letter({view,identity,run,busy,close}) {
             const {data:response} = await api.get(path,{signal:controller.signal});
             if (controller.signal.aborted) return;
             const members = reading ? [response.author] : response.members;
-            setTrusted(members.every(row=>row.keyId && (row.id===identity.uid ? row.keyId===identity.keyId :
+            setTrusted(members.every(row=>row.keyId && (row.id===identity.uid ?
+                (row.keyId===identity.keyId || (row.deviceKeys||[]).some(k=>k.keyId===identity.keyId)) :
                 localStorage.getItem(pinSlot(identity.uid,row.id))===row.keyId)));
             setData({...response,members});
         });
@@ -303,8 +315,10 @@ export default function SecurityCenter({view}) {
         }
     },[inCall,removed,view,close]);
     const current = settings && {...settings, keyId:settings.keyId || keyId};
-    const unlocked = identity && identity.uid===user?._id && identity.keyId===current?.keyId ? identity:null;
-    const props = {settings:current,setSettings,run,busy,navigate,user,mode,identity:unlocked};
+    const validKeyIds = [current?.keyId, ...(settings?.deviceKeyIds || [])].filter(Boolean);
+    const unlocked = identity && identity.uid===user?._id && validKeyIds.includes(identity.keyId) ? identity:null;
+    const activeKeyId = keyId && validKeyIds.includes(keyId) ? keyId : current?.keyId;
+    const props = {settings:current,setSettings,run,busy,navigate,user,mode,identity:unlocked,activeKeyId};
     const title = tab==='privacy'?'Privacy & recovery':tab==='key'?'Encryption key':'Encrypted message';
     return <dialog className="safe-dialog" ref={dialog} aria-label={title} onCancel={close} onClick={e=>{if(e.target===dialog.current)close();}}>
         <section>

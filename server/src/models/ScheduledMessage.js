@@ -68,7 +68,7 @@ const scheduledMessageSchema = new mongoose.Schema(
         },
         inlineEncrypted: Boolean,
         clientMessageId: String,
-        privateEnvelope: {type: new mongoose.Schema({ciphertext:String, recipients:[[String]]}, {_id:false}), select:false},
+        privateEnvelope: {type: new mongoose.Schema({ciphertext:String, recipients:[[String]], authorKeyId:String}, {_id:false}), select:false},
         leaseUntil: Date,
         scheduledFor: {
             type: Date,

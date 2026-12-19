@@ -189,6 +189,7 @@ const userSchema = new mongoose.Schema(
         },
         blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         encryptionKey: { type: new mongoose.Schema({ publicKey: String, keyId: String }, { _id:false }), select:false },
+        deviceKeys: { type: [new mongoose.Schema({ publicKey: String, keyId: String }, { _id:false })], select:false, default: undefined },
         hideTyping: { type: Boolean, default: false },
         hidePreviews: { type: Boolean, default: true },
         disableCalls: { type: Boolean, default: false },
@@ -302,6 +303,7 @@ userSchema.methods.toJSON = function () {
     delete user.resetOtpExpiry;
     delete user.sessions;
     delete user.encryptionKey;
+    delete user.deviceKeys;
     delete user.__v;
     return user;
 };

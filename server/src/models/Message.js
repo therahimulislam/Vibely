@@ -53,7 +53,7 @@ const messageSchema = new mongoose.Schema(
         },
         clientMessageId: String,
         inlineEncrypted: Boolean,
-        privateEnvelope: { type: new mongoose.Schema({ ciphertext:String, recipients:[[String]] }, { _id:false }), select:false },
+        privateEnvelope: { type: new mongoose.Schema({ ciphertext:String, recipients:[[String]], authorKeyId:String }, { _id:false }), select:false },
         intentHash: { type: String, select: false },
         deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
         text: {

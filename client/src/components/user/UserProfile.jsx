@@ -275,7 +275,7 @@ export default function UserProfile({ onClose, onInboxAction }) {
                 <section className="account-card">
                     <button className="account-row" onClick={()=>usePrivacy.getState().open({tab:'privacy'})}>
                         <span className="account-symbol"><ShieldCheck size={20}/></span>
-                        <span className="account-label"><b>Privacy & recovery</b><small>{keyStatus(keyMode)}</small></span>
+                        <span className="account-label"><b>Privacy & recovery</b><small>{keyMode === 'error' ? keyStatus(keyMode) : 'End-to-end encrypted'}</small></span>
                         <ChevronRight size={18}/>
                     </button>
                     <button className="account-row" onClick={()=>navigate('devices')}>

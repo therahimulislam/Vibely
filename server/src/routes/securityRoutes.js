@@ -35,11 +35,12 @@ const history = require('../services/callHistory');
 router.get('/calls', history.list);
 router.delete('/calls/:id', history.remove);
 router.get('/', route(async (req,res) => {
-    const user = await User.findById(req.userId).select('+encryptionKey');
+    const user = await User.findById(req.userId).select('+encryptionKey +deviceKeys');
     const subscription = await Subscription.exists({...owner(req),expiresAt:{$gt:new Date()}});
+    const deviceKeyIds = [user.encryptionKey?.keyId, ...(user.deviceKeys || []).map(k => k?.keyId)].filter(Boolean);
     res.json({ ...settings(user), relayAvailable:mediaRoom.managedTurn() || !!relayConfigured(),
         forcedRelay:mediaRoom.managedTurn() || process.env.TURN_RELAY_ONLY === '1',
-        keyId:user.encryptionKey?.keyId || null, pushKey:vapid()?.publicKey || null, subscribed:!!subscription });
+        keyId:user.encryptionKey?.keyId || null, deviceKeyIds, pushKey:vapid()?.publicKey || null, subscribed:!!subscription });
 }));
 router.patch('/', route(async (req,res) => {
     const changes = {};
@@ -78,14 +79,28 @@ async function group(chatId,userId) {
     await assertDirectAccess(chat);
     return chat;
 }
-const { MAX_MEMBERS, directory, messagePayload } = require('../services/encryptedContent');
+const { MAX_MEMBERS, memberKeys, directory, messagePayload } = require('../services/encryptedContent');
 router.post('/key', route(async (req,res) => {
-    const { publicKey } = req.body;
+    const { publicKey, addDevice } = req.body;
     check(typeof publicKey === 'string' && publicKey.length <= 8192 && /^[A-Za-z0-9+/]+={0,2}$/.test(publicKey),
         400,'Invalid public key.');
     const bytes = Buffer.from(publicKey,'base64');
     check(bytes[0] === 0xc6 && bytes.length >= 200 && bytes.toString('base64') === publicKey,400,'Invalid public key.');
     const keyId = createHash('sha256').update(bytes).digest('hex');
+    if (addDevice === true) {
+        const current = await User.findById(req.userId).select('+encryptionKey +deviceKeys').lean();
+        if (!current?.encryptionKey?.keyId) {
+            await User.updateOne({_id:req.userId, encryptionKey:{$exists:false}}, {$set:{encryptionKey:{keyId,publicKey}}});
+            return res.json({keyId});
+        }
+        const existing = memberKeys(current);
+        if (existing.some(k => k.keyId === keyId)) return res.json({keyId});
+        await User.updateOne(
+            {_id:req.userId, 'deviceKeys.keyId':{$ne:keyId}},
+            {$push:{deviceKeys:{$each:[{keyId,publicKey}],$slice:-10}}}
+        );
+        return res.json({keyId});
+    }
     const saved = await User.updateOne({_id:req.userId,$or:[
         {encryptionKey:{$exists:false}},{'encryptionKey.keyId':keyId},
     ]},{$set:{encryptionKey:{keyId,publicKey}}});
@@ -121,8 +136,10 @@ const readLetter = route(async (req,res) => {
         .select('chatId senderId clientMessageId viewOnce +privateEnvelope').lean();
     check(row?.privateEnvelope?.recipients?.some(([uid])=>uid === String(req.userId)),404,'Encrypted message unavailable.');
     await group(String(row.chatId),req.userId);
-    const author = await User.findById(row.senderId).select('name username +encryptionKey').lean();
-    check(author?.encryptionKey,410,'Sender key unavailable.');
+    const author = await User.findById(row.senderId).select('name username +encryptionKey +deviceKeys').lean();
+    const authorKeys = memberKeys(author);
+    const usedAuthorKey = (row.privateEnvelope.authorKeyId && authorKeys.find(k => k.keyId === row.privateEnvelope.authorKeyId)) || authorKeys[0];
+    check(usedAuthorKey,410,'Sender key unavailable.');
     row.privateEnvelope.ciphertext = await require('../services/cipherParts').load(row.chatId,row.privateEnvelope.ciphertext);
     if (row.viewOnce?.enabled) {
         check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
@@ -132,7 +149,7 @@ const readLetter = route(async (req,res) => {
     } else check(req.method === 'GET',400,'Invalid message.');
     res.set('Cache-Control','private, no-store');
     res.json({ ...row.privateEnvelope, chatId:row.chatId, clientMessageId:row.clientMessageId,
-        author:{id:row.senderId,name:author.name,username:author.username,...author.encryptionKey} });
+        author:{id:row.senderId,name:author.name,username:author.username,...usedAuthorKey} });
 });
 router.get('/letters/:message', readLetter);
 router.post('/letters/:message/open', readLetter);

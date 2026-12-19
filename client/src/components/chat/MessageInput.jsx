@@ -1,5 +1,5 @@
 import { MAX_FILE_BYTES } from '../../utils/vault';
-import { encryptChat } from '../../utils/privateChat';
+import { encryptChat, primeChat, stageSentContent, unstageSentContent } from '../../utils/privateChat';
 import ShareMenu from './ShareMenu';
 import { LocationPanel } from './LocationSharing';
 import VoiceRecorder from './VoiceRecorder';
@@ -331,14 +331,35 @@ export default function MessageInput({
                 setUploadProgress(0);
                 setUploadError('');
                 const payload = await buildPayload();
-                const { data } = await api.post('/security/letters/' + chatId, payload, {
-                    timeout: 120000,
-                    onUploadProgress: (progressEvent) => {
-                        if (!progressEvent.total) return;
-                        const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-                        setUploadProgress(progress);
-                    },
-                });
+                const sentFile = uploadId.current?.file || media;
+                const stagedBody = !viewOnceEnabled ? {
+                    text: text.trim(),
+                    file: sentFile ? { mime: sentFile.type, name: sentFile.name, blob: sentFile } : undefined,
+                    inline: true,
+                    once: false,
+                } : null;
+                if (stagedBody) {
+                    stageSentContent(chatId, payload.clientMessageId, stagedBody);
+                }
+                let data;
+                try {
+                    ({ data } = await api.post('/security/letters/' + chatId, payload, {
+                        timeout: 120000,
+                        onUploadProgress: (progressEvent) => {
+                            if (!progressEvent.total) return;
+                            const progress = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+                            setUploadProgress(progress);
+                        },
+                    }));
+                } catch (postError) {
+                    if (stagedBody && postError.response?.status >= 400 && postError.response.status < 500) {
+                        unstageSentContent(chatId, payload.clientMessageId);
+                    }
+                    throw postError;
+                }
+                if (stagedBody && data.message) {
+                    primeChat(data.message, stagedBody);
+                }
                 addMessage(data.message);
                 if (useChatStore.getState().activeChat?._id !== chatId || !inputRef.current) {
                     const drafts = useAuthStore.getState().user?.preferences?.chatDrafts || [];

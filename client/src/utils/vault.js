@@ -44,7 +44,7 @@ export async function unwrap(uid, secret, file) {
 }
 
 export async function createKeyPair() {
-    const pgp = await import('openpgp');
+    const pgp = await getPgp();
     return pgp.generateKey({type:'curve25519', userIDs:[{name:'Vibely'}], format:'binary',config:{v6Keys:true}});
 }
 
@@ -61,7 +61,7 @@ async function readIdentity(uid, secret, backup) {
 }
 
 export async function identityFromBytes(uid, binaryKey) {
-    const pgp = await import('openpgp');
+    const pgp = await getPgp();
     const key = await pgp.readPrivateKey({binaryKey});
     const publicBytes = key.toPublic().write();
     const keyId = await keyFingerprint(publicBytes);
@@ -82,6 +82,14 @@ export async function unlockIdentity(uid, secret, backup, expected) {
     return identity;
 }
 
+let pgpPromise = null;
+const getPgp = () => (pgpPromise ||= import('openpgp'));
+const publicKeyCache = new Map();
+const MAX_PUBLIC_KEYS = 500;
+export function clearPublicKeyCache() {
+    publicKeyCache.clear();
+}
+
 export const MAX_FILE_BYTES = 25 * 1024 ** 2;
 export const MAX_MEMBERS = 11000;
 // Includes base64 file data, the signed roster and message metadata.
@@ -89,32 +97,55 @@ const config = {maxDecompressedMessageSize:36 * 1024 ** 2};
 async function readPublic(member) {
     const bytes = unpack(member.publicKey);
     if (bytes.length > 6144 || member.keyId !== await keyFingerprint(bytes)) throw Error('A public key changed. Verify it again.');
-    const pgp = await import('openpgp');
+    const cached = publicKeyCache.get(member.keyId);
+    if (cached) {
+        publicKeyCache.delete(member.keyId);
+        publicKeyCache.set(member.keyId, cached);
+        return cached;
+    }
+    const pgp = await getPgp();
     const key = await pgp.readKey({binaryKey:bytes,config});
     if (key.isPrivate() || await keyFingerprint(key.write()) !== member.keyId) throw Error('Unexpected public key format.');
+    publicKeyCache.set(member.keyId, key);
+    if (publicKeyCache.size > MAX_PUBLIC_KEYS) publicKeyCache.delete(publicKeyCache.keys().next().value);
     return key;
 }
 export async function seal(identity, chatId, members, text, file, options = {}) {
-    if (!members.some(row => row.id === identity.uid && row.keyId === identity.keyId)) throw Error('Your key is no longer current.');
+    const memberHasKey = row => row.id === identity.uid &&
+        (row.keyId === identity.keyId || (row.deviceKeys || []).some(k => k.keyId === identity.keyId));
+    if (!members.some(memberHasKey)) throw Error('Your key is no longer current.');
     if (members.length > MAX_MEMBERS) throw Error('Groups support up to 11,000 members.');
     if (file?.size > MAX_FILE_BYTES) throw Error('Choose a file up to 25 MB.');
     if (text.length > 16000 || (!file && !text.trim())) throw Error('Write a message or attach a file.');
-    const pgp = await import('openpgp');
-    const recipients = members.map(row => [row.id,row.keyId]);
+    const pgp = await getPgp();
+    const keyEntries = [];
+    const recipients = [];
+    for (const row of members) {
+        if (row.keyId && row.publicKey) {
+            keyEntries.push({ keyId: row.keyId, publicKey: row.publicKey });
+            recipients.push([row.id, row.keyId]);
+        }
+        for (const extra of row.deviceKeys || []) {
+            if (extra?.keyId && extra?.publicKey) {
+                keyEntries.push({ keyId: extra.keyId, publicKey: extra.publicKey });
+                recipients.push([row.id, extra.keyId]);
+            }
+        }
+    }
     const clientMessageId = options.clientMessageId || crypto.randomUUID();
     const content = {v:1, inline:!!options.inline, once:!!options.once, poll:options.poll, chatId, clientMessageId, recipients, sender:identity.uid, text,
         file:file && { mime:file.type, name:file.name, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
     const message = await pgp.createMessage({binary:encode(content)});
     const encryptionKeys = [];
-    for (let i=0; i<members.length; i+=64) {
-        encryptionKeys.push(...await Promise.all(members.slice(i,i+64).map(readPublic)));
+    for (let i=0; i<keyEntries.length; i+=64) {
+        encryptionKeys.push(...await Promise.all(keyEntries.slice(i,i+64).map(readPublic)));
     }
     const ciphertext = await pgp.encrypt({message, encryptionKeys,
         signingKeys:identity.key,format:'binary',config:{...config,aeadProtect:true}});
-    return {ciphertext:pack(ciphertext),recipients,clientMessageId};
+    return {ciphertext:pack(ciphertext),recipients,clientMessageId,authorKeyId:identity.keyId};
 }
 export async function unseal(identity, envelope, reference) {
-    const pgp = await import('openpgp');
+    const pgp = await getPgp();
     const {author, ciphertext, recipients} = envelope;
     if (author.id !== (reference.senderId?._id || reference.senderId) || reference.chatId !== envelope.chatId ||
         reference.clientMessageId !== envelope.clientMessageId ||

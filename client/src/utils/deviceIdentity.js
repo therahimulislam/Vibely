@@ -55,16 +55,39 @@ export async function openDeviceIdentity(uid, expected) {
     return { ...identity, automatic: true };
 }
 
-export async function prepareDevice(uid, expected, publish, current) {
+export async function enrollAdditionalDevice(uid, publishDevice, current) {
+    if (localStorage.getItem(keySlot(uid))) {
+        throw Error('Unlock your encryption key in Privacy & recovery.');
+    }
+    if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) {
+        throw Error('Automatic keys need a secure browser with local storage.');
+    }
+    let record = await recordFor(uid);
+    if (!record) {
+        const pair = await createKeyPair();
+        const candidate = await protect(uid, pair.privateKey);
+        candidate.keyId = await keyFingerprint(pair.publicKey);
+        if (!current()) return null;
+        await recordFor(uid, candidate);
+    }
+    const identity = await openDeviceIdentity(uid);
+    if (!current()) return null;
+    const registeredKeyId = await publishDevice(pack(identity.key.toPublic().write()));
+    if (!current()) return null;
+    return { mode: 'ready', keyId: registeredKeyId || identity.keyId };
+}
+
+export async function prepareDevice(uid, expected, publish, current, deviceKeyIds = []) {
     // Keep passphrase-protected keys under their original unlock policy.
     if (localStorage.getItem(keySlot(uid))) return { mode: 'manual', keyId: expected };
     if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) {
         throw Error('Automatic keys need a secure browser with local storage.');
     }
     const record = await recordFor(uid);
+    const known = new Set([expected, ...(deviceKeyIds || [])].filter(Boolean));
     // On a returning browser wait until the encrypted UI opens before loading
     // OpenPGP and decrypting the private key. That path verifies the actual bytes.
-    if (expected && record?.keyId === expected) return { mode: 'ready', keyId: expected };
+    if (record?.keyId && known.has(record.keyId)) return { mode: 'ready', keyId: record.keyId };
     if (!record && expected) return { mode: 'restore', keyId: expected };
     if (!record) {
         const pair = await createKeyPair();
@@ -77,6 +100,6 @@ export async function prepareDevice(uid, expected, publish, current) {
     const identity = await openDeviceIdentity(uid);
     if (!current()) return;
     if (!expected) expected = await publish(pack(identity.key.toPublic().write()));
-    if (identity.keyId !== expected) return { mode: 'restore', keyId: expected };
-    return { mode: 'ready', keyId: expected };
+    if (identity.keyId !== expected && !known.has(identity.keyId)) return { mode: 'restore', keyId: expected };
+    return { mode: 'ready', keyId: identity.keyId };
 }
