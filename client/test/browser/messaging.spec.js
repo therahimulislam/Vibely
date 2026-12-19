@@ -2257,9 +2257,9 @@ test('offline call rings when callee comes online with ringtone, and second brow
         await calleeBack.getByRole('button', { name: 'Decline', exact: true }).click();
         await expect(page.getByRole('dialog', { name: 'Active call' })).toHaveCount(0);
 
-        // 4. Zoe signs in on a fresh second browser (empty IndexedDB) and sends a message with NO key error.
+        // 4. Zoe signs in on a fresh second browser (empty IndexedDB), auto-enrolls to 'ready', and sends with NO key prompt.
         await signIn(second, 'zoe', /Alex Soto/);
-        await expect.poll(() => second.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('restore');
+        await expect.poll(() => second.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
         await second.getByRole('button', { name: /Alex Soto/ }).first().click();
         const multiMsg = 'From second browser ' + randomUUID();
         const composer = second.getByPlaceholder('Write a message...');
@@ -2270,6 +2270,76 @@ test('offline call rings when callee comes online with ringtone, and second brow
         await calleeBack.getByRole('button', { name: /Zoe Lane/ }).first().click();
         await expect(calleeBack.getByRole('log').getByText(multiMsg, { exact: true })).toBeVisible({ timeout: 10000 });
         await expect(page.getByRole('log').getByText(multiMsg, { exact: true })).toBeVisible({ timeout: 10000 });
+
+        // 5. Verify mobile 320px chat header avatar stays visible, sent wide photo bubble hugs image tightly,
+        //    timestamp is right-aligned, and mobile Accept button answers a call without errors.
+        const calleeErrors = [];
+        calleeBack.on('pageerror', err => calleeErrors.push(err.message));
+        await calleeBack.setViewportSize({ width: 320, height: 700 });
+        await expect(calleeBack.locator('.thread-header .thread-avatar')).toBeVisible();
+        const avatarBox = await calleeBack.locator('.thread-header .thread-avatar').boundingBox();
+        expect(avatarBox?.width).toBeGreaterThanOrEqual(30);
+
+        const widePng = Buffer.from(
+            await page.evaluate(() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 960;
+                canvas.height = 540;
+                const ctx = canvas.getContext('2d');
+                const g = ctx.createLinearGradient(0, 0, 960, 540);
+                g.addColorStop(0, '#1e1b4b');
+                g.addColorStop(1, '#10b981');
+                ctx.fillStyle = g;
+                ctx.fillRect(0, 0, 960, 540);
+                return canvas.toDataURL('image/png').split(',')[1];
+            }),
+            'base64'
+        );
+        const imgChooser = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button', { name: 'Gallery' }).click();
+        await (await imgChooser).setFiles({
+            name: 'wide-landscape-photo.png',
+            mimeType: 'image/png',
+            buffer: widePng,
+        });
+        await page.getByLabel('Send message').click();
+        const photoBtn = page.getByRole('log').getByRole('button', { name: 'Open photo' }).last();
+        await expect(photoBtn).toBeVisible({ timeout: 10000 });
+        await expect.poll(async () => {
+            const box = await photoBtn.boundingBox();
+            return box?.width || 0;
+        }).toBeGreaterThan(180);
+        const bubbleStats = await photoBtn.evaluate(btn => {
+            const bubble = btn.closest('.bubble-sent, .bubble-received');
+            const img = btn.querySelector('img');
+            const time = bubble?.querySelector('.bubble-time');
+            const bRect = bubble.getBoundingClientRect();
+            const iRect = img.getBoundingClientRect();
+            const tRect = time.getBoundingClientRect();
+            return {
+                bubbleWidth: bRect.width,
+                imageWidth: iRect.width,
+                gapRight: bRect.right - iRect.right,
+                gapLeft: iRect.left - bRect.left,
+                timeRightGap: bRect.right - tRect.right,
+            };
+        });
+        expect(Math.abs(bubbleStats.gapRight - bubbleStats.gapLeft)).toBeLessThan(3);
+        expect(bubbleStats.bubbleWidth - bubbleStats.imageWidth).toBeLessThan(20);
+        expect(bubbleStats.timeRightGap).toBeLessThan(20);
+
+        // Mobile call Accept works cleanly and transitions to Active call with no runtime ReferenceError.
+        await page.getByTitle('Audio call', { exact: true }).click();
+        const setup2 = page.getByRole('dialog', { name: 'Before you call' });
+        await expect(setup2.getByText('Start audio call')).toBeEnabled();
+        await setup2.getByText('Start audio call').click();
+        await expect(calleeBack.getByRole('button', { name: 'Accept', exact: true })).toBeVisible({ timeout: 10000 });
+        await calleeBack.setViewportSize({ width: 390, height: 844 });
+        await calleeBack.getByRole('button', { name: 'Accept', exact: true }).click();
+        await expect(calleeBack.getByRole('dialog', { name: 'Active call' })).toBeVisible({ timeout: 10000 });
+        expect(calleeErrors).toEqual([]);
+        await calleeBack.getByRole('button', { name: 'End call' }).click();
     } finally {
         await secondBrowser.close();
         await calleeContext.close();
