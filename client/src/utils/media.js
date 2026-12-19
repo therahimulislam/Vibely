@@ -1,0 +1,140 @@
+// client/src/utils/media.js
+// Safe MIME normalization, attachment classification, and download helpers
+
+const MIME_ALIASES = {
+    'image/jpg': 'image/jpeg',
+    'image/pjpeg': 'image/jpeg',
+    'image/x-png': 'image/png',
+    'audio/mp3': 'audio/mpeg',
+    'audio/x-wav': 'audio/wav',
+    'audio/x-m4a': 'audio/mp4',
+    'audio/m4a': 'audio/mp4',
+    'video/x-m4v': 'video/mp4',
+    'application/x-zip-compressed': 'application/zip',
+};
+
+const EXT_TO_MIME = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    ogv: 'video/ogg',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    flac: 'audio/flac',
+    pdf: 'application/pdf',
+    txt: 'text/plain',
+    md: 'text/markdown',
+    csv: 'text/csv',
+    json: 'application/json',
+    log: 'text/plain',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    zip: 'application/zip',
+};
+
+const SAFE_IMAGE_MIME = /^image\/(png|jpeg|webp|gif|bmp|avif)$/;
+const SAFE_VIDEO_MIME = /^video\/(webm|mp4|ogg|quicktime)$/;
+const SAFE_AUDIO_MIME = /^audio\/(webm|ogg|mp4|mpeg|wav|aac|flac)$/;
+
+export const PLAIN_TEXT_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log']);
+export const OFFICE_ZIP_EXTS = new Set(['docx', 'xlsx', 'pptx', 'zip']);
+
+export function getExtension(name = '') {
+    const clean = String(name || '').split('?')[0].split('#')[0];
+    const dot = clean.lastIndexOf('.');
+    return dot >= 0 && dot < clean.length - 1 ? clean.slice(dot + 1).toLowerCase() : '';
+}
+
+export function resolveAttachmentMime(file = {}) {
+    const rawMime = typeof file.mime === 'string'
+        ? file.mime
+        : (typeof file.type === 'string' ? file.type : '');
+    let normalized = rawMime.split(';')[0].trim().toLowerCase();
+    normalized = MIME_ALIASES[normalized] || normalized;
+
+    const extension = getExtension(file.name || file.fileName);
+    if ((!normalized || normalized === 'application/octet-stream') && extension && EXT_TO_MIME[extension]) {
+        normalized = EXT_TO_MIME[extension];
+    }
+
+    if (SAFE_IMAGE_MIME.test(normalized)) {
+        return { mime: normalized, kind: 'image', extension: extension || normalized.split('/')[1], previewableDoc: false };
+    }
+    if (SAFE_VIDEO_MIME.test(normalized)) {
+        return { mime: normalized, kind: 'video', extension: extension || normalized.split('/')[1], previewableDoc: false };
+    }
+    if (SAFE_AUDIO_MIME.test(normalized)) {
+        return { mime: normalized, kind: 'audio', extension: extension || normalized.split('/')[1], previewableDoc: false };
+    }
+
+    const isPdf = normalized === 'application/pdf' || extension === 'pdf';
+    const isText = PLAIN_TEXT_EXTS.has(extension) || ['text/plain', 'text/markdown', 'text/csv', 'application/json'].includes(normalized);
+    const isOfficeZip = OFFICE_ZIP_EXTS.has(extension);
+    const safeMime = isPdf ? 'application/pdf' : 'application/octet-stream';
+
+    return {
+        mime: safeMime,
+        kind: 'document',
+        extension: extension || (isPdf ? 'pdf' : ''),
+        isPdf,
+        isText,
+        isOfficeZip,
+        previewableDoc: isPdf || isText || isOfficeZip,
+    };
+}
+
+export function triggerLinkDownload(href, fileName) {
+    const link = document.createElement('a');
+    link.href = href;
+    if (fileName) link.download = fileName;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
+
+export async function downloadAttachment(url, fileName = 'download', blob = null) {
+    if (blob) {
+        const objectUrl = URL.createObjectURL(blob);
+        triggerLinkDownload(objectUrl, fileName);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+        return;
+    }
+    if (!url) return;
+    if (url.startsWith('blob:') || url.startsWith('data:')) {
+        triggerLinkDownload(url, fileName);
+        return;
+    }
+    try {
+        const response = await fetch(url);
+        if (!response.ok) throw Error('Download failed');
+        const downloaded = await response.blob();
+        const objectUrl = URL.createObjectURL(downloaded);
+        triggerLinkDownload(objectUrl, fileName);
+        setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
+    } catch {
+        const link = document.createElement('a');
+        link.href = url;
+        if (fileName) link.download = fileName;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+}

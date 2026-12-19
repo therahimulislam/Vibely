@@ -4,8 +4,8 @@ import EncryptedBubble from './EncryptedBubble';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-    CalendarDays, Bookmark, Check, CheckCheck, Download, EyeOff,
-    FileText, Forward, Info, Reply, SmilePlus, Star, MoreHorizontal, X, Pin
+    CalendarDays, Bookmark, Check, CheckCheck, EyeOff,
+    Forward, Info, Reply, SmilePlus, Star, MoreHorizontal, X, Pin
 } from 'lucide-react';
 import { Lock } from 'lucide-react';
 import usePrivacy from '../../store/usePrivacy';
@@ -18,7 +18,7 @@ import { formatTime } from '../../utils/formatters';
 import { MessageDetails, ReactionList } from './MessageDetails';
 import AvatarFallback from '../ui/AvatarFallback';
 import VoicePlayer from './VoicePlayer';
-import { fileSize } from '../../utils/conversation';
+import { SentDocumentCard } from './DocumentPreview';
 import ImagePreview from './ImagePreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import { LocationCard } from './LocationSharing';
@@ -281,23 +281,12 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                         {/* Document */}
                         {(message.type === 'document' || (!message.type && message.fileUrl && !message.imageUrl && !message.videoUrl)) && (
-                            <div className="flex items-center gap-3 mb-1.5 rounded-[16px] overflow-hidden p-3"
-                                style={{ background: isOwn ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.08)' }}>
-                                <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-                                    style={{ background: 'rgba(8,105,84,0.25)' }}>
-                                    <FileText className="w-5 h-5 text-primary-200" />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-semibold truncate">{message.fileName || 'Document'}</p>
-                                    <p className="text-[11px] opacity-50 mt-0.5">
-                                        {message.fileSize ? `${fileSize(message.fileSize)}` : 'File'}
-                                    </p>
-                                </div>
-                                <a href={message.fileUrl} aria-label="Download file" download target="_blank" rel="noopener noreferrer"
-                                    className="p-2 rounded-xl hover:bg-white/10 transition-colors flex-shrink-0">
-                                    <Download className="w-4 h-4 opacity-60" />
-                                </a>
-                            </div>
+                            <SentDocumentCard
+                                fileName={message.fileName || 'Document'}
+                                fileSizeBytes={message.fileSize || 0}
+                                fileUrl={message.fileUrl}
+                                isOwn={isOwn}
+                            />
                         )}
 
                         {/* View-once media */}
@@ -362,7 +351,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                         )}
 
                         {message.type === 'location' && <LocationCard message={message} isOwn={isOwn}/>}
-                        {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble key={message._id} message={message}>
+                        {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble key={message._id} message={message} isOwn={isOwn}>
                             <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
                                 onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
                                 <Lock size={19}/><span><b className="block text-sm">Encrypted message</b>
@@ -508,7 +497,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                 </PremiumModal>
             )}
 
-            {showImage && <ImagePreview imageUrl={message.fileUrl || message.imageUrl} onClose={() => setShowImage(false)} />}
+            {showImage && <ImagePreview imageUrl={message.fileUrl || message.imageUrl} fileName={message.fileName} onClose={() => setShowImage(false)} />}
             {viewOnceViewer && (
                 <ViewOnceMediaViewer mediaUrl={viewOnceViewer.mediaUrl} type={viewOnceViewer.type}
                     durationSeconds={viewOnceViewer.durationSeconds} onClose={() => setViewOnceViewer(null)} />

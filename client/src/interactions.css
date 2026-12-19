@@ -149,6 +149,50 @@
 .doc-sheet nav { justify-content: space-between; font-size: 14px; }
 .document-page { background: var(--chip); overflow: auto; max-height: 62dvh; border-radius: 12px; }
 .document-page img { object-fit: contain; width: 100%; max-height: 61dvh; }
+.doc-sheet-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.doc-sheet-meta .v-file-note { flex: 1; min-width: 0; }
+.doc-download-btn {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  padding: 8px 13px; border-radius: 14px; font-size: 13px; font-weight: 650;
+  background: var(--green); color: var(--pane);
+}
+.doc-download-btn:hover { filter: brightness(1.08); }
+.doc-modal-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 36px 20px; text-align: center; font-size: 14px; color: var(--muted);
+}
+.sent-doc-card {
+  width: min(100%, 310px); border-radius: 16px; overflow: hidden; margin-bottom: 6px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.sent-doc-card.is-own { background: rgba(0, 0, 0, 0.18); }
+.sent-doc-card.is-peer { background: var(--chip); }
+.sent-doc-preview {
+  position: relative; display: block; width: 100%; max-height: 152px;
+  overflow: hidden; background: var(--pane); color: var(--ink); text-align: left; cursor: pointer;
+}
+.sent-doc-preview canvas, .sent-doc-preview img { display: block; width: 100%; max-height: 152px; object-fit: cover; object-position: top; }
+.sent-doc-preview pre {
+  white-space: pre-wrap; overflow-wrap: anywhere; padding: 11px 12px 34px;
+  font-size: 12px; line-height: 1.5; font-family: inherit; max-height: 152px; overflow: hidden;
+}
+.sent-doc-preview-badge {
+  position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 14px; font-size: 12px; font-weight: 600;
+  background: rgba(12, 49, 45, 0.88); color: #fff;
+}
+.sent-doc-row { display: flex; align-items: center; gap: 10px; padding: 10px; }
+.sent-doc-badge {
+  display: grid; place-items: center; flex-shrink: 0; min-width: 42px; height: 42px; padding: 0 6px;
+  border-radius: 12px; font-size: 10px; font-weight: 800; letter-spacing: .04em;
+  background: var(--soft); color: var(--green);
+}
+.sent-doc-card.is-own .sent-doc-badge { background: rgba(255, 255, 255, 0.16); color: #eafff5; }
+.sent-doc-action {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 12px;
+  color: inherit; opacity: .88; transition: background .15s, opacity .15s;
+}
+.sent-doc-action:hover { background: color-mix(in srgb, currentColor 14%, transparent); opacity: 1; }
 @media(max-width: 390px) {
   .reaction-quick button { font-size: 21px; min-height: 39px; }
   .action-grid button { font-size: 13px; gap: 7px; padding: 10px; }
