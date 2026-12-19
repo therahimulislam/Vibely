@@ -109,7 +109,7 @@ if (require.main === module) {
         }
         // Zoe and Alex start without a direct chat so the request flow works in the demo.
         const names = process.env.VIBELY_BROWSER_TEST === '1'
-            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee','Cleo Rose','Nico Dale']
+            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee','Cleo Rose','Nico Dale','Sana Ray','Noel Reed']
             : ['Zoe Lane','Alex Soto'];
         const people = await Promise.all(names.map(name => {
             const username = name.split(' ')[0].toLowerCase();
@@ -119,6 +119,8 @@ if (require.main === module) {
             await Chat.create({participants:people.slice(0,2).map(person=>person._id)});
             await Chat.create({participants:people.slice(5,7).map(person=>person._id)});
             await Chat.create({participants:people.slice(7,10).map(person=>person._id),isGroup:true,groupName:'Test club'});
+            // Isolate interrupted reads and key recovery from other history tests.
+            await Chat.create({participants:people.slice(12,14).map(person=>person._id)});
             // Use fresh account keys for the encrypted follow-up after hangup.
             const pair = await Chat.create({participants:people.slice(10,12).map(person=>person._id)});
             const initial = await Message.create({senderId:people[11]._id,chatId:pair._id,text:'Did you get the tickets?'});

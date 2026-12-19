@@ -5,10 +5,10 @@ import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import toast from 'react-hot-toast';
-import { useEffect, useMemo, useState } from 'react';
-import { Lock, Download } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Lock, Download, RotateCw } from 'lucide-react';
 import usePrivacy from '../../store/usePrivacy';
-import { peekChat, readChat } from '../../utils/privateChat';
+import { isTemporaryReadError, peekChat, readChat } from '../../utils/privateChat';
 import { downloadAttachment, resolveAttachmentMime } from '../../utils/media';
 
 function Attachment({ file, isOwn, messageId }) {
@@ -159,54 +159,54 @@ function EncryptedPoll({ message, content }) {
     </div>;
 }
 
-export default function EncryptedBubble({ message, isOwn = false, children }) {
-    const mode = usePrivacy(state => state.mode);
-    const unlocked = usePrivacy(state => !!state.identity);
+function MessageRecovery({ message, retry }) {
+    const label = retry ? 'Retry loading message' : 'Open encrypted message';
+    const open = () => usePrivacy.getState().open({tab:'letter', chatId:message.chatId, message});
+    return <button type="button" className="inline-flex items-center justify-center min-w-10 min-h-10 rounded-full hover:bg-current/10"
+        aria-label={label} title={label} onClick={retry || open}>
+        {retry ? <RotateCw size={17}/> : <Lock size={16}/>}
+    </button>;
+}
+
+function InlineMessage({ message, isOwn }) {
     const { _id, chatId, clientMessageId, inlineEncrypted } = message;
     const senderId = message.senderId?._id || message.senderId;
-    const once = message.viewOnce?.enabled;
-    const active = !once && inlineEncrypted && (mode === 'ready' || unlocked);
-    const waitingForKey = !once && inlineEncrypted && (mode === 'idle' || mode === 'loading');
-
-    const [content, setContent] = useState(() => (
-        active ? peekChat(message) : null
-    ));
+    const [content, setContent] = useState(() => peekChat(message));
+    const [failure, setFailure] = useState(null);
+    const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
-        if (once || !inlineEncrypted) return;
-        if (!active) {
-            setContent(null);
-            return;
-        }
-        const cached = peekChat(message);
+        const reference = { _id, chatId, clientMessageId, senderId, inlineEncrypted };
+        const cached = peekChat(reference);
         if (cached) {
             setContent(cached);
             return;
         }
         const controller = new AbortController();
-        readChat({ _id, chatId, clientMessageId, senderId, inlineEncrypted }, controller.signal)
+        readChat(reference, controller.signal)
             .then(body => { if (!controller.signal.aborted) setContent(body); })
             .catch(err => {
-                if (err?.name === 'AbortError' || controller.signal.aborted) return;
-                setContent(false);
+                if (controller.signal.aborted) return;
+                // The sender's upload may have been acknowledged while a socket
+                // echo was still loading. Prefer the confirmed local copy.
+                const sent = peekChat(reference);
+                if (sent) setContent(sent);
+                else setFailure(isTemporaryReadError(err) ? 'retry' : 'locked');
             });
         return () => controller.abort();
-    }, [active, once, inlineEncrypted, _id, chatId, clientMessageId, senderId]);
+    }, [attempt, inlineEncrypted, _id, chatId, clientMessageId, senderId]);
 
-    if (once) return mode === 'ready' || unlocked ? <EncryptedOnce message={message} /> :
-        waitingForKey ? <span className="msg-decrypt-skeleton" aria-hidden="true" /> :
-            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />View once</small>;
-    if (!content && waitingForKey) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
-    if (!content && !active) {
-        return inlineEncrypted ? (
-            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />Earlier message</small>
-        ) : children;
-    }
-    if (content === false) {
-        return inlineEncrypted ? (
-            <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11} />Earlier message</small>
-        ) : children;
-    }
+    const retry = useCallback(() => {
+        setFailure(null);
+        setAttempt(n => n + 1);
+    }, []);
+    useEffect(() => {
+        if (failure !== 'retry') return;
+        window.addEventListener('online', retry);
+        return () => window.removeEventListener('online', retry);
+    }, [failure, retry]);
+
+    if (!content && failure) return <MessageRecovery message={message} retry={failure === 'retry' ? retry : null}/>;
     if (!content) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
     return <>
@@ -214,4 +214,17 @@ export default function EncryptedBubble({ message, isOwn = false, children }) {
         {content.text && <p dir="auto" className="msg-encrypted-caption text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
         {!content.file && <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>}
     </>;
+}
+
+export default function EncryptedBubble({ message, isOwn = false, children }) {
+    const mode = usePrivacy(state => state.mode);
+    const unlocked = usePrivacy(state => !!state.identity);
+    const keyId = usePrivacy(state => state.keyId);
+    const ready = mode === 'ready' || unlocked;
+    if (message.viewOnce?.enabled) return ready ? <EncryptedOnce message={message}/> :
+        <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11}/>View once</small>;
+    if (!message.inlineEncrypted) return children;
+    if (ready) return <InlineMessage key={keyId} message={message} isOwn={isOwn}/>;
+    if (mode === 'idle' || mode === 'loading') return <span className="msg-decrypt-skeleton" aria-hidden="true"/>;
+    return <MessageRecovery message={message}/>;
 }

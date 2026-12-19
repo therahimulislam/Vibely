@@ -1976,8 +1976,10 @@ test('mandatory encryption waits for enrollment and keeps normal text and drafts
         await page.waitForTimeout(900);
         await composer.press('Enter');
         await expect(page.getByText(/Waiting for Isla Park/)).toBeVisible({timeout:10000});
-        await signIn(peer,'isla',/Dina Patel/);
-        await expect.poll(() => peer.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await Promise.all([
+            peer.waitForResponse(r => r.url().endsWith('/security/key') && r.request().method() === 'POST' && r.ok()),
+            signIn(peer,'isla',/Dina Patel/),
+        ]);
         await peer.getByRole('button',{name:/Dina Patel/}).first().click();
         await page.getByRole('button',{name:'Retry',exact:true}).click();
         await expect(peer.getByText(secret,{exact:true})).toBeVisible();
@@ -2221,6 +2223,74 @@ test('managed TURN carries one-to-one video and audio on both devices', async ({
         await peer.getByLabel('End call',{exact:true}).click();
         await expect(page.getByLabel('End call',{exact:true})).toHaveCount(0);
     } finally { await tablet.close(); }
+});
+
+test('encrypted text and photos recover from interrupted reads without a placeholder label', async ({page,browser}) => {
+    const peer = await browser.newPage({viewport:{width:390,height:800}});
+    try {
+        const registered = p => p.waitForResponse(r => r.url().endsWith('/security/key') && r.ok() && r.request().method()==='POST');
+        await Promise.all([registered(page),registered(peer),signIn(page,'sana',/Noel Reed/),signIn(peer,'noel',/Sana Ray/)]);
+        await page.getByRole('button',{name:/Noel Reed/}).first().click();
+        await peer.getByRole('button',{name:/Sana Ray/}).first().click();
+        const sent = page.getByRole('log');
+        const received = peer.getByRole('log');
+        const interrupt = times => peer.route(/\/api\/security\/letters\/[a-f0-9]{24}$/,
+            route => route.fulfill({status:503,json:{error:'Try again'}}), {times});
+        const note = 'Meet at the bridge ' + randomUUID();
+        await interrupt(1);
+        const input = page.getByRole('textbox',{name:'Message',exact:true});
+        await input.fill(note);
+        await input.press('Enter');
+        await expect(sent).toContainText(note);
+        await expect(received).toContainText(note);
+
+        // A longer outage offers an icon to reload the photo without resending it.
+        await interrupt(2);
+        const choose = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button',{name:'Gallery'}).click();
+        await (await choose).setFiles('docs/screens/sign-in.png');
+        await page.getByLabel('Send message').click();
+        await expect(sent.getByLabel('Open photo')).toBeVisible();
+        const retry = received.getByRole('button',{name:'Retry loading message'});
+        await expect(retry).toBeVisible();
+        await expect(retry).toHaveText('');
+        await expect(received).not.toContainText('Earlier message');
+        await retry.click();
+        await expect(received.getByLabel('Open photo')).toBeVisible();
+        await expect(retry).toHaveCount(0);
+        await expect(sent).not.toContainText('Earlier message');
+        await expect(received.getByText(note,{exact:true})).toHaveCount(1);
+
+        // Reopening the chat should retry one interrupted batch as a single request.
+        await input.fill('Here is the entrance');
+        await input.press('Enter');
+        await expect(received).toContainText('Here is the entrance');
+        let batches = 0;
+        await peer.route('**/security/letters/*/batch', route => ++batches === 1
+            ? route.fulfill({status:503,json:{error:'Try again'}}) : route.continue());
+        await peer.reload();
+        await peer.getByRole('button',{name:/Sana Ray/}).first().click();
+        await expect(received).toContainText(note);
+        await expect(received.getByLabel('Open photo')).toBeVisible();
+        await expect(received).toContainText('Here is the entrance');
+        expect(batches).toBe(2);
+
+        // A device added after the send needs the original key for this history.
+        const fresh = await browser.newPage();
+        try {
+            await Promise.all([registered(fresh),signIn(fresh,'noel',/Sana Ray/)]);
+            await fresh.getByRole('button',{name:/Sana Ray/}).first().click();
+            const history = fresh.getByRole('log');
+            const locked = history.getByRole('button',{name:'Open encrypted message'});
+            await expect(locked).toHaveCount(3);
+            await expect(history).not.toContainText('Earlier message');
+            await expect(history).not.toContainText(note);
+            await expect(history.getByLabel('Open photo')).toHaveCount(0);
+            await locked.first().click();
+            await expect(fresh.getByRole('dialog',{name:'Encrypted message'})).toContainText('Restore your key');
+        } finally { await fresh.close(); }
+    } finally { await peer.close(); }
 });
 
 test('startup shows app skeleton, hides decrypting copy, and previews sent photos and documents with download', async ({ page, browser, baseURL }) => {

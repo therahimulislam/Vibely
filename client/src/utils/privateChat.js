@@ -218,6 +218,25 @@ export async function encryptChat(chatId, text, file, clientMessageId, options =
     return {...result, inline:true, once:options.once, pollIds:options.poll?.map(o=>o.optionId)};
 }
 
+export function isTemporaryReadError(error) {
+    const status = error?.response?.status;
+    return status === 408 || status === 429 || status >= 500 ||
+        ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code);
+}
+
+// Retry a failed history request once, keeping a batch together on reconnect.
+// Never replay a send, a view-once claim, or a failed verification.
+async function readWithRetry(request, stillCurrent) {
+    try {
+        return await request();
+    } catch (error) {
+        if (!isTemporaryReadError(error) || error.response?.status === 429 || !navigator.onLine) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (!stillCurrent() || !navigator.onLine) throw error;
+        return request();
+    }
+}
+
 // React mounts a page of bubbles together. Collect those reads for one
 // microtask. One or two reads can run directly without a batch round trip.
 async function fetchPage(chatId, batch) {
@@ -227,7 +246,10 @@ async function fetchPage(chatId, batch) {
     if (ids.length <= 2) return null;
     let page;
     try {
-        const response = await api.post('/security/letters/' + chatId + '/batch', {ids}, {timeout:20000});
+        const response = await readWithRetry(
+            () => api.post('/security/letters/' + chatId + '/batch', {ids}, {timeout:20000}),
+            () => ids.some(id => inFlightReads.get(id) === batch.reads.get(id)),
+        );
         page = response.data;
     } catch (error) {
         // Allow a frontend rollout ahead of the API.
@@ -259,7 +281,10 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
     if (owner !== useAuthStore.getState().user?._id || inFlightReads.get(_id) !== entry) {
         throw new DOMException('Aborted', 'AbortError');
     }
-    const { data } = await api.get('/security/letters/' + _id, {timeout:120000});
+    const { data } = await readWithRetry(
+        () => api.get('/security/letters/' + _id, {timeout:120000}),
+        () => inFlightReads.get(_id) === entry,
+    );
     return data;
 }
 
