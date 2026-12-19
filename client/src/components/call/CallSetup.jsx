@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Phone, Video } from 'lucide-react';
+import { Mic, MicOff, Phone, Video, ShieldCheck, Camera } from 'lucide-react';
 import Modal from '../ui/Modal';
 import AvatarFallback from '../ui/AvatarFallback';
 import useWebRTC, { fetchIce } from '../../hooks/useWebRTC';
+import { hdVideo } from '../../utils/cameraStudio';
 import { monitorInput } from '../../utils/audio';
 import useOutbox from '../../store/useOutbox';
 import { getSocket } from '../../hooks/useSocket';
@@ -13,6 +14,7 @@ export default function CallSetup({ type, target, name, person, onClose }) {
     const { startCall } = useWebRTC();
     const [config,setConfig] = useState(null);
     const [networkError,setNetworkError] = useState('');
+    const [resolution,setResolution] = useState('');
     const [mode, setMode] = useState(type);
     const [devices, setDevices] = useState([]);
     const [mic, setMic] = useState('');
@@ -33,16 +35,21 @@ export default function CallSetup({ type, target, name, person, onClose }) {
             if (!closed) setDevices(list);
         }).catch(() => {});
         setStatus('waiting');
+        setResolution('');
         setError('');
         const setup = async () => {
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({
                     audio: { echoCancellation: true, noiseSuppression: true, deviceId: mic ? { exact: mic } : undefined },
-                    video: video ? { deviceId: camera ? { exact: camera } : undefined, facingMode: 'user' } : false,
+                    video: video ? { ...hdVideo, deviceId: camera ? { exact: camera } : undefined, facingMode: 'user' } : false,
                 });
                 if (closed) return stop(stream);
                 local.current = stream;
-                if (preview.current) preview.current.srcObject = stream;
+                if (preview.current) {
+                    preview.current.srcObject = stream;
+                    preview.current.style.transform = stream.getVideoTracks()[0]?.getSettings().facingMode==='environment' ?
+                        'none' : 'scaleX(-1)';
+                }
                 refresh();
                 stopMeter = monitorInput(stream, level => {
                     if (meter.current) meter.current.style.transform = 'scaleX(' + level / 100 + ')';
@@ -109,11 +116,27 @@ export default function CallSetup({ type, target, name, person, onClose }) {
             </select>
         </label>;
     };
+    const routed = config?.iceTransportPolicy === 'relay';
+    const groupServer = target?.chatId && config?.groupServer;
+    const google = config?.iceServers.some(server=>String(server.urls).includes('stun.l.google.com'));
+    const route = !config ? 'Checking connection…' : routed ? 'Relay only · Your IP is hidden from participants.' :
+        groupServer ? 'Encrypted group server · Up to 32 people.' :
+        'Direct calls can reveal your IP to participants.' + (google ? ' Google STUN helps connect you.' : '');
     return <Modal isOpen title="Before you call" onClose={onClose}>
-        <div className="call-setup">
+        <div className="call-setup call-lobby">
             <div className="call-preview">
-                <div className="w-16 h-16 rounded-full overflow-hidden"><AvatarFallback name={name} /></div>
-                {video && <video autoPlay playsInline muted ref={preview} aria-label="Camera preview" />}
+                <div className="lobby-avatar">
+                    {person?.avatar || target?.chatAvatar ?
+                        <img src={person?.avatar || target?.chatAvatar} alt="" className="w-full h-full object-cover"/> :
+                        <AvatarFallback name={name} variant={target?.chatId?'group':'person'}/>}
+                </div>
+                {video && <video autoPlay playsInline muted ref={preview} aria-label="Camera preview"
+                    onResize={({currentTarget:v})=>{
+                        const height = Math.min(v.videoWidth,v.videoHeight);
+                        setResolution(height ? ' · '+height+'p' : '');
+                    }} />}
+                <span className="lobby-badge">{video ? <Camera size={14}/> : <Phone size={14}/>}
+                    {video ? 'Preview'+resolution : 'Voice call'}</span>
                 <div className="preview-label"><strong className="truncate">{name}</strong>
                     <button aria-label={muted ? 'Unmute before calling' : 'Mute before calling'} aria-pressed={muted}
                         disabled={status !== 'ready'} onClick={() => setMuted(!muted)}>
@@ -128,12 +151,12 @@ export default function CallSetup({ type, target, name, person, onClose }) {
                 {error && <button className="font-semibold" onClick={() => setAttempt(v => v + 1)}>Retry</button>}
             </div>
             {networkError ? <p role="alert" className="text-sm">{networkError} <button className="underline" onClick={()=>setAttempt(v=>v+1)}>Retry</button></p> :
-                <p className="muted text-xs">{!config ? 'Checking call network…' : config.iceTransportPolicy==='relay' ?
-                    'Relay only · your IP is hidden from participants' : config.iceServers.length ?
-                    'Automatic connection · relay available' : 'Local calling · no relay configured'}</p>}
+                <div className="lobby-network"><ShieldCheck size={19}/>
+                    <div><strong>End-to-end encrypted</strong><p>{route}</p></div>
+                </div>}
             {selector('audioinput', 'Microphone', mic, setMic)}
             {video && selector('videoinput', 'Camera', camera, setCamera)}
-            <div className="flex gap-2 justify-between items-center">
+            <div className="lobby-actions">
                 <button className="filters-action" onClick={() => setMode(video ? 'audio' : 'video')}>
                     {video ? 'Audio only' : 'Use video'}
                 </button>

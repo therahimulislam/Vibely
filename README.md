@@ -48,7 +48,7 @@ The roadmap and concept describe proposals. The inventory below describes featur
 - Chat request accept/reject flow for new direct conversations
 - Message reactions, edit/delete, read receipts, pinning, and polls
 - WhatsApp-style status flow with 24-hour expiry and seen tracking
-- Audio calls, video calls, group calling, and screen sharing
+- [Encrypted calling](docs/PHASE-3.md#calling) for two people or groups of up to 32, with HD capture, camera switching, effects and screen sharing with audio on supported browsers
 - Multi-session account management with device/location visibility
 - Forgot-password OTP flow, Google sign-in, and device-aware sessions
 - PWA support with installable manifest and service worker

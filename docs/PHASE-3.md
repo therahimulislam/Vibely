@@ -58,13 +58,40 @@ Begin with [server/.env.example](../server/.env.example). Keep provider credenti
 
 ### Calling
 
-Configure [coturn REST authentication](https://github.com/coturn/coturn/blob/master/README.turnserver) with a server-only shared secret of at least 32 characters. Match that secret in `TURN_SECRET`. Provide the deployed endpoints in `TURN_URLS`, for example `turn:relay.example.com:3478?transport=udp,turns:relay.example.com:5349?transport=tcp`. Configure TLS, quotas and network restrictions on the relay. Set `STUN_URL` if needed.
+Open the voice or video action in an accepted conversation. The device preview stays local. Use **Flip** to change cameras and **Effects** to choose a color filter, blur or a virtual background. The browser processes the video locally. Vibely requests 1280 × 720 at up to 30 fps. Actual resolution depends on the device, network and number of tiles. Select one person for a larger view. Minimize to keep talking while reading messages.
 
-The authenticated ICE endpoint issues credentials for one hour. Production calls are unavailable without a configured relay. Users can select **Relay calls only**, or operators can require it with `TURN_RELAY_ONLY=1`. The local demo uses local candidates only.
+Use **Share → Choose screen** to present in a voice or video call. Select audio in the browser picker if offered. **Mute** affects your microphone. **Mute shared audio** affects the presentation. **Stop** or the browser’s stop action restores the previous camera and microphone state. [Screen and audio capture](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia) depend on the browser, OS, permissions and chosen surface. Devices without capture support can still watch. Background effects require canvas capture and compatible local graphics and WebAssembly support.
 
-![Call setup with camera and microphone checks](screens/call-setup.png)
+#### Connections and privacy
 
-Check the route and round-trip time during a direct call. Test network changes, [ICE restart](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/restartIce), rejected calls, denied permissions and relay-only connections. A signaling disconnect ends the call. Small group calls use a mesh with up to six participants. Test calls beyond one hour and plan credential renewal before supporting extended sessions. Large rooms require a separate media architecture and capacity tests.
+- One-to-one calls use WebRTC DTLS-SRTP between browsers. A [TURN relay](https://webrtc.org/getting-started/turn-server) can forward encrypted packets when a direct route fails. Select **End-to-end encrypted** and compare the call codes over a trusted channel to verify the two endpoints. The code comes from both DTLS fingerprints. Direct connections can reveal your IP to peers.
+- With no TURN or STUN configured, production uses Google STUN for network discovery. The discovery service sees your network address. Set `STUN_URL` to your own `stun:` endpoint or `off` to suppress this default. The test fixture uses local candidates only. STUN cannot provide connectivity through every firewall.
+- Configure [coturn REST authentication](https://github.com/coturn/coturn/blob/master/README.turnserver) with a random server-only shared secret of at least 32 characters in `TURN_SECRET`. Set `TURN_URLS` to your deployed endpoints, for example `turn:relay.example.com:3478?transport=udp,turns:relay.example.com:5349?transport=tcp`. Configure TLS, quotas and network restrictions on the relay. Both **Relay calls only** and the operator setting `TURN_RELAY_ONLY=1` require a working relay. Vibely refuses a direct fallback when either applies.
+
+#### Group media
+
+Up to 32 people can join, including the host. Without a media server, each browser opens an encrypted WebRTC connection to each other participant. This is suitable for small groups. Use a [LiveKit deployment](https://docs.livekit.io/home/self-hosting/deployment/) for larger rooms so each participant publishes once and receives just the video tiles they view. The server forwards encrypted media and sees connection and room metadata. Configure relay coverage for the media service too.
+
+1. Supply `LIVEKIT_URL` (a secure `wss://` origin), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` together on every API process. Keep credentials in server configuration. The client receives only a short-lived room join token for its own identity. Use HTTPS for the web app. Allow connections to the media service, same-origin workers and the bundled effect assets.
+2. Rebuild the client and restart the API. Check the call preview for **Encrypted group server**. On a new device, restore or unlock the account encryption key before joining. Unsupported browsers cannot join a server-routed room. Check [LiveKit media encryption](https://docs.livekit.io/transport/encryption/) for platform requirements.
+3. The host generates a random 32-byte key and sends it through the signed encrypted account envelope for the current participants. The room ID and membership revision are bound into that envelope. The host refreshes the key as people enter and leave. Verify account keys over a trusted channel before sensitive calls. This design depends on the account key directory and trusted client delivery. It has not undergone an independent security review.
+
+Vibely sets no active-call duration limit. A two-minute media token limits initial entry. Unanswered invitations expire after 45 seconds. The API renews active leases every 30 seconds. Peer connections refresh one-hour TURN credentials before expiry. Provider quotas, session expiry, a lost signaling session, OS suspension or the host leaving can still end a call. Test long calls and network changes under deployment conditions.
+
+#### Verification
+
+Run `npm run verify` to exercise production ICE settings and 33 concurrent socket clients competing for 32 seats. To check media with synthetic devices, stop the demo and use a fresh database for each run. The encrypted room test needs a locally installed LiveKit server bound to loopback in a separate terminal.
+
+```sh
+livekit-server --dev --bind 127.0.0.1 --node-ip 127.0.0.1
+```
+
+```sh
+PLAYWRIGHT_CHANNEL=chrome VIBELY_TEST_BUILD=1 VIBELY_TEST_SFU=1 npm run test:browser -- --grep 'encrypted group video keeps'
+PLAYWRIGHT_CHANNEL=chrome VIBELY_TEST_BUILD=1 npm run test:browser -- --grep 'video streams resume|device preview stays|an answering voice|group members can join audio|only an authorized incoming'
+```
+
+The first browser test checks decoded video in three sessions across key changes, presentation and grid changes. The socket test covers admission, seat reuse and hangup. Before rollout, measure 32 simultaneous media streams, verify relay-only mode across networks, and try camera switching, screen audio and session renewal on physical phones, tablets and desktops.
 
 ### Background notifications
 

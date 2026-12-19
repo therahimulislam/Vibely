@@ -1,7 +1,7 @@
-// client/src/hooks/useWebRTC.js
-// WebRTC hook for direct and group audio/video calls
-
-import { useCallback, useEffect, useState } from 'react';
+import { hdVideo } from '../utils/cameraStudio';
+import { createCallMedia } from '../utils/callMedia';
+import { groupMedia, prepareGroupMedia } from '../utils/groupMedia';
+import { useCallback, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { getSocket } from './useSocket';
 import useCallStore from '../store/useCallStore';
@@ -54,6 +54,16 @@ const earlyCandidates = new WeakMap();
 const graceTimers = new WeakMap();
 const applyRemoteDescription = async (pc, description) => {
     await pc.setRemoteDescription(description);
+    if (description.type==='offer' && !videoSenders.has(pc)) {
+        // A transceiver created before an incoming offer may not be paired with
+        // its video section. Reuse the negotiated receiver for presentations.
+        const channel = pc.getTransceivers().find(t=>t.receiver.track.kind==='video');
+        if (channel) {
+            channel.direction = 'sendrecv';
+            channel.sender.setStreams?.(useCallStore.getState().localStream);
+            videoSenders.set(pc,channel.sender);
+        }
+    }
     const pending = earlyCandidates.get(pc) || [];
     earlyCandidates.delete(pc);
     await Promise.allSettled(pending.map(candidate => pc.addIceCandidate(candidate)));
@@ -65,8 +75,96 @@ const addCandidate = async (pc, candidate) => {
         earlyCandidates.set(pc, pending);
     } else await pc.addIceCandidate(candidate);
 };
-let facingModeState = 'user';
-let screenStream = null;
+let serverRoom;
+let refreshTimer;
+const offerers = new WeakSet();
+const videoSenders = new WeakMap();
+export const setVisiblePeers = ids => serverRoom?.visible(ids);
+
+function notify(type,enabled) {
+    const call = useCallStore.getState();
+    const address = call.callMode === 'group' ? {chatId:call.chatId} : {callId:call.callId};
+    getSocket()?.emit('toggleMedia',{...address,type,enabled});
+}
+
+// Peers start with the same defaults. Avoid rebroadcasting three state events
+// to the entire room for every connection in a large call.
+function announceMedia(state) {
+    if (state.isAudioMuted) notify('audio',false);
+    if (state.isScreenSharing) notify('screen',true);
+    else if (state.isVideoOff) notify('video',false);
+}
+
+async function replace(kind, track) {
+    if (serverRoom) return serverRoom.replace(kind,track);
+    const senders = [...peerConnections.values()].map(pc=>kind === 'video' ? videoSenders.get(pc) :
+        pc.getSenders().find(sender=>sender.track?.kind === kind)).filter(Boolean);
+    const previous = senders.map(sender=>sender.track);
+    const changes = await Promise.allSettled(senders.map(sender=>sender.replaceTrack(track)));
+    if (changes.some(result=>result.status==='rejected')) {
+        await Promise.allSettled(senders.map((sender,i)=>sender.replaceTrack(previous[i])));
+        throw Error('Track change failed');
+    }
+}
+const controls = createCallMedia(replace,(kind,enabled)=>{
+    if (kind==='video' || (kind==='audio' && !controls.hasDisplayAudio())) serverRoom?.toggle(kind,enabled);
+    notify(kind,enabled);
+});
+
+async function verifyCode(pc,userId) {
+    const prints = [pc.localDescription,pc.remoteDescription].map(desc=>
+        desc?.sdp.match(/^a=fingerprint:sha-256 (.+)$/mi)?.[1]?.trim());
+    if (!prints.every(Boolean)) return;
+    const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(prints.sort().join('|')));
+    const safetyCode = [...new Uint8Array(bytes).slice(0,8)].map(v=>v.toString(16).padStart(2,'0')).join('').toUpperCase().match(/.{4}/g).join(' ');
+    if (peerConnections.get(userId)===pc) useCallStore.getState().upsertRemoteParticipant({userId,safetyCode});
+}
+
+async function restartGroup(pc,userId,chatId) {
+    if (!offerers.has(pc) || pc.signalingState !== 'stable' || retrying.has(pc)) return;
+    retrying.add(pc);
+    try {
+        const offer = await pc.createOffer({iceRestart:true});
+        await pc.setLocalDescription(offer);
+        if (peerConnections.get(userId)===pc) getSocket()?.emit('groupCallOffer',{chatId,targetUserId:userId,offer});
+    } finally { retrying.delete(pc); }
+}
+
+function renewIce() {
+    clearTimeout(refreshTimer);
+    if (!iceConfig?.iceServers.some(row=>String(row.urls).includes('turn'))) return;
+    const refresh = async () => {
+        const before = iceConfig;
+        try {
+            const config = await fetchIce();
+            if (iceConfig !== before || !before) return;
+            iceConfig = config;
+            const state = useCallStore.getState();
+            for (const [id,pc] of peerConnections) {
+                pc.setConfiguration(config);
+                if (state.callMode==='group') restartGroup(pc,id,state.chatId).catch(()=>{});
+                else if (!state.callerId) restartDirect(id);
+            }
+            renewIce();
+        } catch {
+            if (before && iceConfig===before) refreshTimer = setTimeout(refresh,30000);
+        }
+    };
+    refreshTimer = setTimeout(refresh,Math.max(60000,iceConfig.expiresAt*1000-Date.now()-600000));
+}
+
+function balanceGroup() {
+    const n = peerConnections.size;
+    for (const pc of peerConnections.values()) {
+        const sender = videoSenders.get(pc);
+        if (!sender?.track || pc.signalingState !== 'stable') continue;
+        const params = sender.getParameters();
+        if (!params.encodings?.length) continue;
+        Object.assign(params.encodings[0],{maxBitrate:Math.floor(Math.min(2500000,4500000/n)),
+            scaleResolutionDownBy:n>12?4:n>4?2:1,maxFramerate:n>12?12:30});
+        sender.setParameters(params).catch(()=>{});
+    }
+}
 
 const stopTracks = (stream) => {
     stream?.getTracks?.().forEach((track) => track.stop());
@@ -95,18 +193,23 @@ const cleanupAllConnections = () => {
     peerConnections = new Map();
 };
 
-const stopScreenShareStream = () => {
-    stopTracks(screenStream);
-    screenStream = null;
-};
+function releaseCall() {
+    iceConfig = null;
+    clearTimeout(refreshTimer);
+    cleanupAllConnections();
+    serverRoom?.close();
+    serverRoom = null;
+    controls.dispose();
+}
 
 const resetCall = () => {
-    iceConfig = null;
-    cleanupAllConnections();
-    stopScreenShareStream();
+    releaseCall();
     useCallStore.getState().endCall();
-    facingModeState = 'user';
 };
+if (typeof window !== 'undefined') {
+    window.addEventListener('vibely:logout',resetCall);
+    window.addEventListener('pagehide',resetCall);
+}
 
 const buildParticipant = (userId, info = {}) => ({
     userId,
@@ -119,10 +222,10 @@ const buildParticipant = (userId, info = {}) => ({
 const useWebRTC = () => {
     const online = useOutbox(state => state.connected);
     const { user } = useAuthStore();
-    const [facingMode, setFacingMode] = useState(facingModeState);
+
 
     const getMedia = useCallback(async (mode = 'user', requestedType = 'video') => navigator.mediaDevices.getUserMedia({
-        video: requestedType === 'video' ? { facingMode: mode } : false,
+        video: requestedType === 'video' ? { ...hdVideo, facingMode: mode } : false,
         audio: {
             echoCancellation: true,
             noiseSuppression: true,
@@ -140,7 +243,7 @@ const useWebRTC = () => {
         }
 
         stopTracks(existing);
-        const nextStream = await getMedia(facingModeState, requestedType);
+        const nextStream = await getMedia('user', requestedType);
         const current = useCallStore.getState();
         if (initial.callId !== current.callId || initial.chatId !== current.chatId ||
             !(current.isReceivingCall || current.isCalling)) {
@@ -151,7 +254,7 @@ const useWebRTC = () => {
         return nextStream;
     }, [getMedia]);
 
-    const createPeerConnection = useCallback((userId, { isGroup = false, chatId = null } = {}) => {
+    const createPeerConnection = useCallback((userId, { isGroup = false, chatId = null, answering = false } = {}) => {
         closeConnection(userId, true);
 
         const stream = useCallStore.getState().localStream;
@@ -161,13 +264,17 @@ const useWebRTC = () => {
 
         if (!iceConfig) throw Error('Call configuration unavailable.');
         const pc = new RTCPeerConnection(iceConfig);
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        for (const track of stream.getTracks()) {
+            const sender = pc.addTrack(track, stream);
+            if (track.kind === 'video') videoSenders.set(pc,sender);
+        }
+        // Reserve a video sender so audio calls can present without renegotiation.
+        if (!answering && !videoSenders.has(pc)) videoSenders.set(pc,
+            pc.addTransceiver('video',{direction:'sendrecv',streams:[stream]}).sender);
 
-        pc.ontrack = (event) => {
-            const [remoteStream] = event.streams;
-            if (remoteStream) {
-                useCallStore.getState().setParticipantStream(userId, remoteStream);
-            }
+        pc.ontrack = () => {
+            const tracks = pc.getReceivers().map(r=>r.track).filter(t=>t.readyState==='live');
+            useCallStore.getState().setParticipantStream(userId, new MediaStream(tracks));
         };
 
         pc.onicecandidate = (event) => {
@@ -189,35 +296,38 @@ const useWebRTC = () => {
             });
         };
 
+        // Bound initial connection attempts even if ICE stays in "checking".
         const lost = () => {
             if (peerConnections.get(userId) !== pc) return;
             closeConnection(userId);
             if (!isGroup) {
                 getSocket()?.emit('endCall', { callId: useCallStore.getState().callId, recipientId: userId });
+                toast.error(iceConfig?.iceServers.some(s=>String(s.urls).includes('turn')) ? 'Connection lost. Try calling again.' : 'Direct connection failed. This network may need a TURN relay.');
                 resetCall();
-                toast.error('Connection lost. Try calling again.');
             }
         };
         pc.onconnectionstatechange = () => {
-            if (pc.connectionState === 'connected') {
+            if (pc.connectionState === 'connecting') {
+                clearTimeout(graceTimers.get(pc));
+                graceTimers.set(pc,setTimeout(lost,30000));
+            } else if (pc.connectionState === 'connected') {
                 clearTimeout(graceTimers.get(pc));
                 clearTimeout(restartTimers.get(pc));
                 clearInterval(networkTimers.get(pc));
                 connectionStats(pc,userId);
+                verifyCode(pc,userId).catch(()=>{});
+                if (isGroup) balanceGroup();
                 networkTimers.set(pc,setInterval(()=>connectionStats(pc,userId),5000));
                 const state = useCallStore.getState();
                 state.upsertRemoteParticipant({ userId, isConnected: true, reconnecting: false });
                 state.callConnected();
-                const peer = isGroup ? { chatId } : { callId: state.callId, recipientId: userId };
-                for (const track of stream.getTracks()) {
-                    getSocket()?.emit('toggleMedia', { ...peer, type: track.kind, enabled: track.enabled });
-                }
+                announceMedia(state);
             } else if (['disconnected','failed'].includes(pc.connectionState)) {
                 // Brief Wi-Fi changes can heal without tearing down the peer or mic.
                 useCallStore.getState().upsertRemoteParticipant({ userId, reconnecting: true });
                 clearTimeout(graceTimers.get(pc));
                 clearTimeout(restartTimers.get(pc));
-                if (!isGroup) restartTimers.set(pc,setTimeout(()=>restartDirect(userId),1800));
+                restartTimers.set(pc,setTimeout(()=>isGroup ? restartGroup(pc,userId,chatId).catch(()=>{}) : restartDirect(userId),1800));
                 graceTimers.set(pc, setTimeout(lost, 15000));
             } else if (pc.connectionState === 'closed') lost();
         };
@@ -232,6 +342,7 @@ const useWebRTC = () => {
 
         useCallStore.getState().upsertRemoteParticipant(participant);
         const pc = createPeerConnection(userId, { isGroup: true, chatId });
+        offerers.add(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
@@ -279,13 +390,24 @@ const useWebRTC = () => {
             }
         };
 
-        const handleGroupCallJoined = ({ chatId, chatName, chatAvatar, callType, participants = [] }) => {
+        const handleGroupCallJoined = payload => {
+            const {chatId,chatName,chatAvatar,callType,participants=[],server,room} = payload;
+            const fail = message => {
+                socket.emit('leaveGroupCall',{chatId});
+                resetCall();
+                toast.error(message);
+            };
+            if (iceConfig?.groupServer && !server) return fail('Encrypted group service unavailable.');
             const remoteParticipants = participants.filter((participant) => participant._id !== user?._id);
 
             useCallStore.setState({
                 chatId,
                 chatName,
                 chatAvatar,
+                groupRoom:room,
+                mediaServer:!!server,
+                securing:!!server,
+                answering:false,
                 callType,
                 callMode: 'group',
                 callerInfo: { name: chatName || 'Group Call', avatar: chatAvatar || '' },
@@ -295,6 +417,10 @@ const useWebRTC = () => {
                 callStartedAt: Date.now(),
             });
             useCallStore.getState().syncRemoteParticipants(remoteParticipants);
+            if (server) {
+                serverRoom = groupMedia(payload,socket,iceConfig,fail);
+                announceMedia(useCallStore.getState());
+            }
         };
 
         const handleGroupParticipantJoined = async ({ chatId, participant }) => {
@@ -302,6 +428,11 @@ const useWebRTC = () => {
 
             useCallStore.getState().upsertRemoteParticipant(participant);
 
+            if (serverRoom) {
+                const state = useCallStore.getState();
+                announceMedia(state);
+                return;
+            }
             try {
                 await createGroupOffer(participant, chatId);
             } catch (error) {
@@ -310,11 +441,11 @@ const useWebRTC = () => {
         };
 
         const handleGroupCallOffer = async ({ chatId, senderId, senderInfo, offer }) => {
-            if (!offer || senderId === user?._id) return;
+            if (serverRoom || iceConfig?.groupServer || !offer || senderId === user?._id) return;
 
             try {
                 useCallStore.getState().upsertRemoteParticipant(buildParticipant(senderId, senderInfo));
-                const pc = createPeerConnection(senderId, { isGroup: true, chatId });
+                const pc = peerConnections.get(senderId) || createPeerConnection(senderId, { isGroup: true, chatId, answering:true });
                 await applyRemoteDescription(pc, offer);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
@@ -354,7 +485,8 @@ const useWebRTC = () => {
         };
 
         const handleGroupParticipantLeft = ({ userId }) => {
-            closeConnection(userId);
+            if (serverRoom) useCallStore.getState().removeRemoteParticipant(userId);
+            else { closeConnection(userId); balanceGroup(); }
         };
 
         const handleGroupCallEnded = () => {
@@ -377,13 +509,18 @@ const useWebRTC = () => {
         };
         const forCurrentGroup = handler => payload => {
             const current = useCallStore.getState();
-            if (current.callMode === 'group' && current.chatId === payload.chatId) handler(payload);
+            if (current.callMode === 'group' && current.chatId === payload.chatId &&
+                (!current.groupRoom || !payload.room || current.groupRoom===payload.room)) handler(payload);
         };
         socket.on('disconnect', () => {
             if (useCallStore.getState().isInCall) toast('Disconnected. Start a new call when you’re back online.');
             resetCall();
         });
-        socket.on('callError', resetCall);
+        socket.on('callError', () => {
+            const state = useCallStore.getState();
+            if (state.groupRoom) socket.emit('leaveGroupCall',{chatId:state.chatId});
+            resetCall();
+        });
         socket.on('restartRequest',forCurrentCall(({senderId})=>restartDirect(senderId)));
         socket.on('restartOffer',forCurrentCall(async ({senderId,callId,description})=>{
             const pc = peerConnections.get(senderId);
@@ -406,6 +543,8 @@ const useWebRTC = () => {
         socket.on('callRejected', forCurrentCall(handleCallRejected));
         socket.on('iceCandidate', forCurrentCall(handleIceCandidate));
         socket.on('callEnded', forCurrentCall(handleCallEnded));
+        socket.on('callRoster',forCurrentGroup(data=>serverRoom?.roster(data)));
+        socket.on('callKey',forCurrentGroup(data=>serverRoom?.accept(data)));
         socket.on('groupCallJoined', forCurrentGroup(handleGroupCallJoined));
         socket.on('groupParticipantJoined', forCurrentGroup(handleGroupParticipantJoined));
         socket.on('groupCallOffer', forCurrentGroup(handleGroupCallOffer));
@@ -421,10 +560,6 @@ const useWebRTC = () => {
         if (online) bindSocketListeners();
     }, [online, bindSocketListeners]);
 
-    useEffect(() => {
-        setFacingMode(facingModeState);
-    }, []);
-
     const startCall = useCallback(async (target, requestedType = 'video', targetInfo = null, prepared = null, config = null) => {
         const current = useCallStore.getState();
         if (!getSocket()?.connected || current.isInCall || current.isCalling || current.isReceivingCall) {
@@ -432,12 +567,12 @@ const useWebRTC = () => {
             return toast.error('Call unavailable');
         }
         const adopt = () => {
-            if (prepared) useCallStore.setState({ localStream: prepared, isAudioMuted: !prepared.getAudioTracks()[0]?.enabled });
+            if (prepared) useCallStore.setState({ localStream: prepared, cameraFacing:prepared.getVideoTracks()[0]?.getSettings().facingMode || 'user', isAudioMuted: !prepared.getAudioTracks()[0]?.enabled });
         };
         bindSocketListeners();
         try {
             iceConfig = config || await fetchIce();
-            stopScreenShareStream();
+            renewIce();
             if (typeof target === 'object' && target?.chatId) {
                 useCallStore.getState().startGroupCall({
                     chatId: target.chatId,
@@ -448,6 +583,8 @@ const useWebRTC = () => {
 
                 adopt();
                 await ensureLocalStream(requestedType);
+                if (iceConfig?.groupServer) await prepareGroupMedia();
+                if (useCallStore.getState().chatId !== target.chatId) return;
                 getSocket()?.emit('startGroupCall', {
                     chatId: target.chatId,
                     callType: requestedType,
@@ -480,7 +617,8 @@ const useWebRTC = () => {
         } catch (error) {
             stopTracks(prepared);
             if (error.name === 'AbortError') return;
-            toast.error('Could not start the call. Check your connection and devices.');
+            toast.error(error.response?.data?.error || (iceConfig?.groupServer && target?.chatId ?
+                error.message : 'Could not start the call. Check your connection and devices.'));
             resetCall();
         }
     }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
@@ -496,7 +634,13 @@ const useWebRTC = () => {
             const active = useCallStore.getState();
             if (!active.isReceivingCall || active.callId !== state.callId || active.chatId !== state.chatId) return;
             iceConfig = config;
+            renewIce();
             if (state.callMode === 'group') {
+                if (config.groupServer) {
+                    await prepareGroupMedia();
+                    const latest = useCallStore.getState();
+                    if (!latest.isReceivingCall || latest.chatId !== state.chatId) return;
+                }
                 await ensureLocalStream(state.callType);
                 useCallStore.setState({ isCalling: true, isReceivingCall: false, isInCall: true });
                 getSocket()?.emit('joinGroupCall', { chatId: state.chatId });
@@ -504,7 +648,7 @@ const useWebRTC = () => {
             }
 
             const stream = await ensureLocalStream(state.callType);
-            const pc = createPeerConnection(state.callerId);
+            const pc = createPeerConnection(state.callerId,{answering:true});
             await applyRemoteDescription(pc, state.offer);
 
             const answer = await pc.createAnswer();
@@ -519,14 +663,18 @@ const useWebRTC = () => {
 
             useCallStore.getState().upsertRemoteParticipant(buildParticipant(state.callerId, state.callerInfo));
             useCallStore.setState({ localStream: stream, isReceivingCall: false, isCalling: true, answering: false });
-            if (pc.connectionState === 'connected') useCallStore.getState().callConnected();
+            if (pc.connectionState === 'connecting') {
+                clearTimeout(graceTimers.get(pc));
+                graceTimers.set(pc,setTimeout(lost,30000));
+            } else if (pc.connectionState === 'connected') useCallStore.getState().callConnected();
         } catch (error) {
             const now = useCallStore.getState();
             if (!now.isReceivingCall || now.callId !== state.callId || now.chatId !== state.chatId) return;
             if (state.callMode === 'direct') closeConnection(state.callerId);
             stopTracks(useCallStore.getState().localStream);
             useCallStore.setState({ answering: false, localStream: null });
-            toast.error(error.response?.data?.error || 'Check your connection and device permissions, then try accepting again.');
+            toast.error(error.response?.data?.error || (state.callMode==='group' && iceConfig?.groupServer ?
+                error.message : 'Check your connection and device permissions, then try accepting again.'));
         }
     }, [bindSocketListeners, createPeerConnection, ensureLocalStream]);
 
@@ -562,222 +710,7 @@ const useWebRTC = () => {
         resetCall();
     }, []);
 
-    const toggleAudio = useCallback(() => {
-        const state = useCallStore.getState();
-        const stream = state.localStream;
-        if (!stream) return;
-
-        stream.getAudioTracks().forEach((track) => {
-            track.enabled = !track.enabled;
-        });
-        state.toggleAudio();
-
-        const enabled = stream.getAudioTracks()[0]?.enabled ?? true;
-        if (state.callMode === 'group' && state.chatId) {
-            getSocket()?.emit('toggleMedia', {
-                chatId: state.chatId,
-                type: 'audio',
-                enabled,
-            });
-            return;
-        }
-
-        const targetId = state.recipientId || state.callerId;
-        if (targetId) {
-            getSocket()?.emit('toggleMedia', {
-                callId: state.callId,
-                recipientId: targetId,
-                type: 'audio',
-                enabled,
-            });
-        }
-    }, []);
-
-    const toggleVideo = useCallback(() => {
-        const state = useCallStore.getState();
-        const stream = state.localStream;
-        if (!stream || state.callType !== 'video') return;
-
-        stream.getVideoTracks().forEach((track) => {
-            track.enabled = !track.enabled;
-        });
-        state.toggleVideo();
-
-        const enabled = stream.getVideoTracks()[0]?.enabled ?? true;
-        if (state.callMode === 'group' && state.chatId) {
-            getSocket()?.emit('toggleMedia', {
-                chatId: state.chatId,
-                type: 'video',
-                enabled,
-            });
-            return;
-        }
-
-        const targetId = state.recipientId || state.callerId;
-        if (targetId) {
-            getSocket()?.emit('toggleMedia', {
-                callId: state.callId,
-                recipientId: targetId,
-                type: 'video',
-                enabled,
-            });
-        }
-    }, []);
-
-    const switchCamera = useCallback(async () => {
-        const state = useCallStore.getState();
-        const currentStream = state.localStream;
-        if (!currentStream || state.callType !== 'video' || state.isScreenSharing) return;
-
-        const nextFacingMode = facingModeState === 'user' ? 'environment' : 'user';
-
-        try {
-            const nextStream = await getMedia(nextFacingMode, 'video');
-            const newVideoTrack = nextStream.getVideoTracks()[0];
-            const currentAudioTrack = currentStream.getAudioTracks()[0];
-
-            if (newVideoTrack) newVideoTrack.enabled = !state.isVideoOff;
-            if (!newVideoTrack || useCallStore.getState().localStream !== currentStream) {
-                stopTracks(nextStream);
-                return;
-            }
-
-            await Promise.all(
-                [...peerConnections.values()].map(async (pc) => {
-                    const sender = pc.getSenders().find((item) => item.track?.kind === 'video');
-                    if (sender) {
-                        await sender.replaceTrack(newVideoTrack);
-                    }
-                })
-            );
-
-            const mergedStream = new MediaStream([
-                ...(currentAudioTrack ? [currentAudioTrack] : []),
-                newVideoTrack,
-            ]);
-
-            useCallStore.getState().setLocalStream(mergedStream);
-            currentStream.getVideoTracks().forEach((track) => track.stop());
-            nextStream.getAudioTracks().forEach((track) => track.stop());
-
-            facingModeState = nextFacingMode;
-            setFacingMode(nextFacingMode);
-        } catch (error) {
-            console.error('Failed to switch camera:', error);
-        }
-    }, [getMedia]);
-
-    const stopScreenShare = useCallback(async () => {
-        const state = useCallStore.getState();
-        if (!state.isScreenSharing || state.callType !== 'video') return;
-
-        try {
-            const cameraStream = await getMedia(facingModeState, 'video');
-            const cameraTrack = cameraStream.getVideoTracks()[0];
-            const currentAudioTrack = state.localStream?.getAudioTracks?.()[0];
-
-            if (cameraTrack) cameraTrack.enabled = !state.isVideoOff;
-            if (!cameraTrack || useCallStore.getState().localStream !== state.localStream) {
-                stopTracks(cameraStream);
-                return;
-            }
-
-            await Promise.all(
-                [...peerConnections.values()].map(async (pc) => {
-                    const sender = pc.getSenders().find((item) => item.track?.kind === 'video');
-                    if (sender) {
-                        await sender.replaceTrack(cameraTrack);
-                    }
-                })
-            );
-
-            const mergedStream = new MediaStream([
-                ...(currentAudioTrack ? [currentAudioTrack] : []),
-                cameraTrack,
-            ]);
-
-            useCallStore.getState().setLocalStream(mergedStream);
-            useCallStore.getState().setScreenSharing(false);
-            stopScreenShareStream();
-            state.localStream?.getVideoTracks?.().forEach((track) => track.stop());
-            cameraStream.getAudioTracks().forEach((track) => track.stop());
-        } catch (error) {
-            console.error('Failed to stop screen share:', error);
-        }
-    }, [getMedia]);
-
-    const toggleScreenShare = useCallback(async () => {
-        const state = useCallStore.getState();
-        if (state.callType !== 'video' || !state.localStream) return;
-
-        if (state.isScreenSharing) {
-            await stopScreenShare();
-            return;
-        }
-
-        try {
-            if (!navigator.mediaDevices?.getDisplayMedia) {
-                toast.error('Screen sharing is not supported in this browser');
-                return;
-            }
-
-            const displayStream = await navigator.mediaDevices.getDisplayMedia({
-                video: true,
-                audio: false,
-            });
-            const screenTrack = displayStream.getVideoTracks()[0];
-            const currentAudioTrack = state.localStream.getAudioTracks()[0];
-
-            if (!screenTrack || useCallStore.getState().localStream !== state.localStream) {
-                stopTracks(displayStream);
-                return;
-            }
-
-            screenStream = displayStream;
-
-            screenTrack.onended = () => {
-                if (useCallStore.getState().isScreenSharing) {
-                    stopScreenShare();
-                }
-            };
-
-            await Promise.all(
-                [...peerConnections.values()].map(async (pc) => {
-                    const sender = pc.getSenders().find((item) => item.track?.kind === 'video');
-                    if (sender) {
-                        await sender.replaceTrack(screenTrack);
-                    }
-                })
-            );
-
-            const mergedStream = new MediaStream([
-                ...(currentAudioTrack ? [currentAudioTrack] : []),
-                screenTrack,
-            ]);
-
-            useCallStore.getState().setLocalStream(mergedStream);
-            useCallStore.getState().setScreenSharing(true);
-
-            state.localStream.getVideoTracks().forEach((track) => track.stop());
-        } catch (error) {
-            if (error?.name !== 'NotAllowedError') {
-                console.error('Failed to start screen share:', error);
-                toast.error('Failed to share your screen');
-            }
-        }
-    }, [stopScreenShare]);
-
-    return {
-        startCall,
-        answerCall,
-        rejectCall,
-        endCall,
-        toggleAudio,
-        toggleVideo,
-        toggleScreenShare,
-        switchCamera,
-        facingMode,
-    };
+    return {startCall,answerCall,rejectCall,endCall,...controls};
 };
 
 export default useWebRTC;

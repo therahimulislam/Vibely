@@ -2,7 +2,7 @@
 // Incoming call controls
 
 import { useEffect } from 'react';
-import { Phone, PhoneOff, Video, Users } from 'lucide-react';
+import { Phone, PhoneOff, Video, Users, ShieldCheck } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useWebRTC from '../../hooks/useWebRTC';
 import AvatarFallback from '../ui/AvatarFallback';
@@ -25,7 +25,7 @@ export default function IncomingCall() {
     const isVideo = callType === 'video';
 
     return (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-between animate-fade-in"
+        <div className="fixed inset-0 z-50 overflow-y-auto text-center flex flex-col items-center justify-between animate-fade-in"
             style={{ background: 'linear-gradient(180deg, #123d34 0%, #102f2c 40%, #091f1c 100%)' }}>
 
             {/* Call background */}
@@ -68,7 +68,8 @@ export default function IncomingCall() {
                 </div>
 
                 <h2 className="text-3xl font-bold text-white mb-2 tracking-tight">{title}</h2>
-                <p className="text-white/55 text-sm mb-3">{subtitle}</p>
+                <p className="text-white/75 text-sm mb-3">{answering ? 'Connecting…' : subtitle}</p>
+                <span className="inline-flex items-center gap-2 text-xs text-emerald-200"><ShieldCheck size={15}/>End-to-end encrypted</span>
 
             </div>
 

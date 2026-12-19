@@ -35,6 +35,13 @@ const getInitialState = () => ({
     isAudioMuted: false,
     isVideoOff: false,
     isScreenSharing: false,
+    sharingAudio: false,
+    cameraEffect: 'Natural',
+    cameraFacing: 'user',
+    mediaBusy: false,
+    groupRoom: null,
+    mediaServer: false,
+    securing: false,
     callStartedAt: null,
 });
 
@@ -163,6 +170,8 @@ const useCallStore = create((set, get) => ({
                     avatar: participant?.avatar || state.remoteParticipants[userId]?.avatar || '',
                     username: participant?.username || state.remoteParticipants[userId]?.username || '',
                     stream: participant?.stream ?? state.remoteParticipants[userId]?.stream ?? null,
+                    sharing: participant.sharing ?? state.remoteParticipants[userId]?.sharing ?? false,
+                    safetyCode: participant.safetyCode ?? state.remoteParticipants[userId]?.safetyCode,
                     relayed: participant?.relayed ?? state.remoteParticipants[userId]?.relayed,
                     latency: participant?.latency ?? state.remoteParticipants[userId]?.latency,
                     reconnecting: participant?.reconnecting ?? state.remoteParticipants[userId]?.reconnecting ?? false,
@@ -204,6 +213,7 @@ const useCallStore = create((set, get) => ({
                     ...state.remoteParticipants,
                     [userId]: {
                         ...existing,
+                        sharing: type === 'screen' ? enabled : existing.sharing,
                         isMuted: type === 'audio' ? !enabled : existing.isMuted,
                         isVideoOff: type === 'video' ? !enabled : existing.isVideoOff,
                     },

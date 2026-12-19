@@ -275,9 +275,9 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
     const context = await browser.newContext();
     try {
         const peer = await context.newPage();
-        await signIn(page, 'riya');
-        await signIn(peer, 'kabir');
-        await page.getByRole('button', { name: /Kabir Bose.*tickets/ }).click();
+        await signIn(page, 'cleo',/Nico Dale/);
+        await signIn(peer, 'nico',/Cleo Rose/);
+        await page.getByRole('button', { name: /Nico Dale.*tickets/ }).click();
         await page.getByTitle('Video call', { exact: true }).click();
         const setup = page.getByRole('dialog', { name: 'Before you call' });
         await expect(setup.getByLabel('Camera preview')).toBeVisible();
@@ -304,8 +304,8 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await expect(peer.getByLabel('End call', { exact: true })).toHaveCount(0);
         const log = page.getByRole('log').locator('.thread-call');
         await expect(log).toContainText(/Outgoing · .*sec/);
-        const callerRow = peer.locator('.chat-row').filter({hasText:'Riya Sen'});
-        const peerRow = page.locator('.chat-row').filter({hasText:'Kabir Bose'});
+        const callerRow = peer.locator('.chat-row').filter({hasText:'Cleo Rose'});
+        const peerRow = page.locator('.chat-row').filter({hasText:'Nico Dale'});
         await expect(callerRow).toContainText('Incoming voice call');
         await expect(peerRow).toContainText('Outgoing voice call');
         await callerRow.click();
@@ -314,10 +314,10 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await page.getByRole('button', {name: 'Calls', exact: true}).click();
         const calls = page.getByRole('region',{name:'Call history'});
         await expect(page.getByRole('dialog')).toHaveCount(0);
-        await expect(calls).toContainText('Kabir Bose');
+        await expect(calls).toContainText('Nico Dale');
         await expect(calls).toContainText('sec');
         await calls.getByText('Missed',{exact:true}).click();
-        await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
+        await expect(calls.getByLabel('Call Nico Dale again')).toHaveCount(0);
         await calls.getByText('All',{exact:true}).click();
         await calls.getByLabel('Search calls').fill('xyz123');
         await expect(calls.getByText('No matching calls')).toBeVisible();
@@ -327,12 +327,12 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         await log.getByTitle('Call again').click();
         await expect(setup.getByText('Start audio call')).toBeEnabled();
         await setup.getByLabel('Close',{exact:true}).click();
-        await calls.getByLabel('Call Kabir Bose again').first().click();
+        await calls.getByLabel('Call Nico Dale again').first().click();
         await expect(setup.getByText('Start audio call')).toBeEnabled();
         await setup.getByLabel('Close',{exact:true}).click();
-        await calls.getByLabel('Remove call with Kabir Bose').first().click();
+        await calls.getByLabel('Remove call with Nico Dale').first().click();
         await page.getByRole('button',{name:'Remove',exact:true}).click();
-        await expect(calls.getByLabel('Call Kabir Bose again')).toHaveCount(0);
+        await expect(calls.getByLabel('Call Nico Dale again')).toHaveCount(0);
         await expect(log).toHaveCount(0);
         await expect(incoming).toHaveCount(1);
         await page.getByRole('navigation',{name:'Filter chats'}).getByText('All',{exact:true}).click();
@@ -344,7 +344,8 @@ test('device preview stays local and two WebRTC clients keep audio when minimize
         const input = peer.getByRole('textbox', { name:'Message', exact:true });
         await input.fill('Thanks for calling');
         await input.press('Enter');
-        await expect(callerRow).toContainText('Thanks for calling');
+        await expect(callerRow).toContainText('Encrypted message');
+        await expect(page.getByRole('log')).toContainText('Thanks for calling');
         await expect(incoming).toHaveCount(1);
     } finally {
         await context.close();
@@ -435,6 +436,19 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await page.getByLabel('Cam on').click();
         await expect(peer.locator('video')).toHaveCount(2);
         await expect.poll(() => remote.evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        const camera = () => page.locator('video').last().evaluate(v=>v.srcObject.getVideoTracks()[0].getSettings());
+        const firstCamera = await camera();
+        expect(firstCamera.width).toBeGreaterThanOrEqual(1280);
+        await page.getByLabel('Flip',{exact:true}).click();
+        await expect.poll(async() => (await camera()).deviceId).not.toEqual(firstCamera.deviceId);
+        await page.getByLabel('Effects', {exact:true}).click();
+        for (const name of ['Warm','Lagoon','Natural']) {
+            const choice = page.getByRole('button',{name,exact:true});
+            await choice.click();
+            await expect(choice).toHaveAttribute('aria-pressed','true',{timeout:10000});
+            await expect.poll(() => remote.evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        }
+        await page.getByLabel('Close panel').click();
         const stream = await page.locator('video').last().evaluateHandle(v => v.srcObject);
         await page.getByLabel('End call', { exact: true }).click();
         await expect.poll(() => stream.evaluate(s => s.getTracks().every(t => t.readyState === 'ended'))).toBe(true);
@@ -1862,4 +1876,112 @@ test('mandatory encryption protects group plans, polls and locations for three e
         }, group);
         expect(result).toEqual([secret,'Gate '+secret,'Decision '+secret,secret,'A'+secret,12.34567]);
     } finally { await Promise.all(contexts.map(c => c.close())); }
+});
+async function simulateDisplay(peer) {
+    await peer.evaluate(()=>{
+        navigator.mediaDevices.getDisplayMedia = async ({audio})=>{
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width=640;
+            canvas.height=360;
+            const stream = canvas.captureStream(10);
+            const audioContext = new AudioContext();
+            const oscillator = audioContext.createOscillator();
+            const destination = audioContext.createMediaStreamDestination();
+            oscillator.connect(destination);
+            oscillator.start();
+            if (audio) stream.addTrack(destination.stream.getAudioTracks()[0]);
+            const draw=()=>{
+                ctx.fillRect(0,0,640,360);
+                if (stream.active) requestAnimationFrame(draw);
+                else audioContext.close();
+            };
+            draw();
+            window.presentation=stream;
+            return stream;
+        };
+    });
+}
+
+test('an answering voice caller can present video and mute shared sound independently', async ({page,browser}) => {
+    const context = await browser.newContext();
+    try {
+        const peer = await context.newPage();
+        await Promise.all([signIn(page,'riya'),signIn(peer,'tara')]);
+        await page.getByRole('button',{name:/Tara Roy/}).click();
+        await page.getByTitle('Audio call',{exact:true}).click();
+        await page.getByRole('button',{name:'Start audio call'}).click();
+        await peer.getByLabel('Accept',{exact:true}).click();
+        for (const client of [page,peer]) {
+            await expect(client.getByLabel('Connection quality')).toContainText('Direct',{timeout:10000});
+            await client.getByLabel('Connection quality').click();
+            await expect(client.locator('.vc-code code')).toBeVisible();
+        }
+        expect(await peer.locator('.vc-code code').innerText()).toBe(await page.locator('.vc-code code').innerText());
+        await peer.getByLabel('Close panel').click();
+        await page.getByLabel('Close panel').click();
+        await simulateDisplay(peer);
+        await peer.getByLabel('Share',{exact:true}).click();
+        await peer.getByText('Choose screen').click();
+        await expect.poll(()=>page.locator('.vc-tile video').evaluateAll(v=>v[0]?.videoWidth || 0)).toBeGreaterThan(0);
+        await peer.getByLabel('Mute',{exact:true}).click();
+        const sound=()=>peer.evaluate(()=>window.presentation.getAudioTracks()[0].enabled);
+        expect(await sound()).toBe(true);
+        await peer.getByText('Mute shared audio').click();
+        expect(await sound()).toBe(false);
+        await peer.getByText('Share audio').click();
+        expect(await sound()).toBe(true);
+        await peer.evaluate(()=>window.presentation.getVideoTracks()[0].dispatchEvent(new Event('ended')));
+        await expect(page.locator('.vc-tile video')).toHaveCount(0);
+        await expect(peer.getByLabel('Unmute',{exact:true})).toBeVisible();
+        expect(await peer.evaluate(()=>window.presentation.active)).toBe(false);
+        await page.getByLabel('End call',{exact:true}).click();
+    } finally { await context.close(); }
+});
+test('encrypted group video keeps decoding across joins and departures', async ({page,browser}) => {
+    test.skip(process.env.VIBELY_TEST_SFU!=='1','Needs a loopback LiveKit server and fresh key enrollment.');
+    test.setTimeout(70000);
+    const second = await browser.newContext({viewport:{width:390,height:844}});
+    const third = await browser.newContext({viewport:{width:820,height:1060}});
+    try {
+        const a = await second.newPage(), b = await third.newPage();
+        await Promise.all([signIn(page,'riya'),signIn(a,'tara'),signIn(b,'kabir')]);
+        await page.getByRole('button',{name:/Weekend Club/}).click();
+        await page.getByTitle('Start group video call').click();
+        await page.getByText('Start video call',{exact:true}).click();
+        await expect(page.getByLabel('Connection quality')).toContainText('Encrypted room');
+        const verify = async (client,count)=>{
+            await expect(client.locator('.vc-title')).toContainText(count+' in call',{timeout:15000});
+            const streams = client.locator('.vc-tile video');
+            await expect(streams).toHaveCount(count,{timeout:15000});
+            const frames = () => streams.evaluateAll(elements=>elements.map(v=>v.getVideoPlaybackQuality().totalVideoFrames));
+            const before = await frames();
+            await expect.poll(async()=> (await frames()).filter((n,i)=>n>before[i]+2).length,{timeout:15000}).toBe(count);
+        };
+        await a.getByLabel('Join',{exact:true}).click();
+        await verify(a,2);
+        await b.getByLabel('Join',{exact:true}).click();
+        await Promise.all([verify(a,3),verify(page,3),verify(b,3)]);
+        await page.getByLabel('Focus on Tara Roy').click();
+        await expect(page.locator('.vc-tile video')).toHaveCount(1);
+        await page.getByText('Show grid').click();
+        await verify(page,3);
+        await simulateDisplay(page);
+        await page.getByLabel('Cam off',{exact:true}).click();
+        await page.getByLabel('Mute',{exact:true}).click();
+        await page.getByLabel('Share',{exact:true}).click();
+        await page.getByText('Choose screen').click();
+        await expect(a.locator('.vc-tile[data-share=true] video')).toBeVisible({timeout:10000});
+        await page.getByLabel('Stop',{exact:true}).click();
+        await expect(a.locator('.vc-tile[data-share=true]')).toHaveCount(0);
+        await expect.poll(()=>page.locator('audio').count()).toBe(2);
+        await expect(page.getByLabel('Unmute',{exact:true})).toBeVisible();
+        await page.getByLabel('Cam on',{exact:true}).click();
+        await page.getByLabel('Unmute',{exact:true}).click();
+        await verify(a,3);
+        await b.getByLabel('End call',{exact:true}).click();
+        await Promise.all([verify(page,2),verify(a,2)]);
+        await page.getByLabel('End call',{exact:true}).click();
+        await expect(a.getByLabel('End call',{exact:true})).toHaveCount(0);
+    } finally { await second.close(); await third.close(); }
 });

@@ -1,19 +1,13 @@
-// client/src/components/call/VideoCall.jsx
-// Premium WhatsApp-style video/audio call screen
-// Features: draggable PiP that snaps to 4 corners, tap-to-swap main↔PiP
-
+import './calling.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    Mic, MicOff, Minimize2, MonitorUp,
-    PhoneOff, RefreshCcw, Users, Video,
-    VideoOff, Volume2, VolumeX, X,
-} from 'lucide-react';
+import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,PhoneOff,SwitchCamera,
+    Users,Video,VideoOff,Volume2,VolumeX,X,ShieldCheck,Signal,Sparkles,Maximize2,Check,Lock } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
-import useWebRTC from '../../hooks/useWebRTC';
+import useWebRTC, {setVisiblePeers} from '../../hooks/useWebRTC';
 import useAuthStore from '../../store/useAuthStore';
+import {effects} from '../../utils/cameraStudio';
 import AvatarFallback from '../ui/AvatarFallback';
 
-/* ─── Helpers ─────────────────────────────────────── */
 const fmt = (s = 0) => {
     const h = Math.floor(s / 3600);
     const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
@@ -30,14 +24,14 @@ const snapCorner = (x, y, containerW, containerH, itemW, itemH, margin = 12) => 
 
 /* ─── Draggable PiP ───────────────────────────────── */
 function DraggablePiP({
-    localVideoRef, remoteVideoRef,
-    isVideoCall, isVideoOff, isAudioMuted, isScreenSharing,
-    localStream, remoteParticipant,
+    localVideoRef,
+    isVideoCall, isVideoOff, isAudioMuted, isScreenSharing, mirror,
+    remoteParticipant,
     isSwapped,      // true = PiP shows remote, main shows local
     onSwap,         // tap → swap
     containerRef,
 }) {
-    const pipW = 112, pipH = 152;  // px
+    const pipW = 104, pipH = 136;
     const [pos, setPos] = useState({ x: 12, y: 12 });   // top-right corner
     const [isDragging, setIsDragging] = useState(false);
     const [isAnimating, setIsAnimating] = useState(false);
@@ -112,6 +106,9 @@ function DraggablePiP({
     return (
         <div
             ref={pipRef}
+            role="button" tabIndex={0} aria-label="Swap video views"
+            onKeyDown={e=>{ if (e.key==='Enter' || e.key===' ') onSwap(); }}
+            onPointerCancel={onPointerUp}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -142,7 +139,7 @@ function DraggablePiP({
             {showPipVideo ? (
                 isSwapped
                     ? <RemoteVideoEl participant={remoteParticipant} />
-                    : <video ref={localVideoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                    : <video ref={localVideoRef} autoPlay playsInline muted className={mirror ? "vc-preview-mirror w-full h-full object-cover":"w-full h-full object-cover"} />
             ) : (
                 <div className="w-full h-full flex items-center justify-center"
                     style={{ background: 'radial-gradient(circle at 50% 40%, rgba(28,181,139,0.18), transparent 70%)' }}>
@@ -213,7 +210,7 @@ function RemoteVideoEl({ participant }) {
     return <video ref={vRef} autoPlay playsInline muted className="w-full h-full object-cover" />;
 }
 
-function RemoteAudioEl({ participant, silenced }) {
+function RemoteAudioEl({ participant, silenced, blocked }) {
     const audioRef = useRef(null);
 
     useEffect(() => {
@@ -224,464 +221,209 @@ function RemoteAudioEl({ participant, silenced }) {
             return;
         }
 
-        audioRef.current.srcObject = participant.stream;
-        audioRef.current.play().catch(() => { });
-    }, [participant?.stream]);
+        const node = audioRef.current;
+        const track = participant.stream.getAudioTracks()[0];
+        // Keep sound uninterrupted when a video tile leaves the visible page.
+        if (!track) { node.srcObject = null; return; }
+        if (node.srcObject?.getAudioTracks()[0] === track) return;
+        node.srcObject = new MediaStream([track]);
+        node.play().catch(error=>{
+            if (error.name==='NotAllowedError' && node.isConnected) blocked(true);
+        });
+    }, [participant?.stream,blocked]);
 
     if (!participant?.stream) return null;
 
     return <audio ref={audioRef} muted={silenced} autoPlay playsInline className="hidden" />;
 }
 
-/* ─── Main tile (full-screen) ─────────────────────── */
-function MainTile({ participant, localVideoRef, isSwapped, isVideoCall, isVideoOff, isAudioMuted, localStream, isScreenSharing }) {
-    const remoteRef = useRef(null);
-    useEffect(() => {
-        if (remoteRef.current && participant?.stream) {
-            remoteRef.current.srcObject = participant.stream;
-            remoteRef.current.play().catch(() => { });
-        }
-    }, [participant?.stream, participant?.isVideoOff, isSwapped]);
-
-    const showRemote = !isSwapped && isVideoCall && participant?.stream && !participant?.isVideoOff;
-    const showLocal = isSwapped && isVideoCall && !isVideoOff;
-
-    return (
-        <div className="absolute inset-0 overflow-hidden">
-            {showRemote && (
-                <video ref={remoteRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
-            )}
-            {showLocal && (
-                <video ref={localVideoRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
-            )}
-            {!showRemote && !showLocal && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center"
-                    style={{ background: 'radial-gradient(circle at 50% 38%, rgba(28,181,139,0.22) 0%, transparent 65%)' }}>
-                    <div className="relative">
-                        <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(28,181,139,0.12)', transform: 'scale(1.9)', animationDuration: '2.2s' }} />
-                        <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(28,181,139,0.07)', transform: 'scale(2.6)', animationDuration: '2.2s', animationDelay: '0.65s' }} />
-                        <div className="relative w-32 h-32 rounded-full overflow-hidden"
-                            style={{ boxShadow: '0 0 0 3.5px rgba(28,181,139,0.4), 0 24px 64px rgba(0,0,0,0.6)' }}>
-                            {(isSwapped ? (participant?.avatar) : participant?.avatar)
-                                ? <img src={participant.avatar} alt={participant.name} className="w-full h-full object-cover" />
-                                : <AvatarFallback name={isSwapped ? 'You' : participant?.name} className="text-4xl" />}
-                        </div>
-                    </div>
-                    <p className="text-white text-xl font-bold mt-6 mb-1">{isSwapped ? 'You' : (participant?.name || 'Participant')}</p>
-                    {isSwapped && isVideoOff && <p className="text-white/45 text-sm">Camera off</p>}
-                </div>
-            )}
-
-            {/* Gradient overlays */}
-            <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 via-black/20 to-transparent pointer-events-none" />
-            <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-black/90 via-black/30 to-transparent pointer-events-none" />
-
-            {/* Main name bar */}
-            {participant && (
-                <div className="absolute bottom-6 left-4 right-4 flex items-end justify-between pointer-events-none">
-                    <div className="px-3.5 py-2 rounded-[16px]"
-                        style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(14px)' }}>
-                        <p className="text-[14px] font-semibold text-white">
-                            {isSwapped ? 'You' : (participant?.name || 'Participant')}
-                        </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-3 py-2 rounded-[14px]"
-                        style={{ background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(14px)' }}>
-                        {(isSwapped ? isAudioMuted : participant?.isMuted)
-                            ? <MicOff className="w-4 h-4 text-red-400" />
-                            : <Mic className="w-4 h-4 text-emerald-400" />}
-                        {isVideoCall && ((isSwapped ? isVideoOff : participant?.isVideoOff)
-                            ? <VideoOff className="w-4 h-4 text-red-400" />
-                            : <Video className="w-4 h-4 text-white/50" />)}
-                    </div>
-                </div>
-            )}
-        </div>
-    );
+function Portrait({person}) {
+    return <div className="vc-portrait">
+        {person.avatar ? <img src={person.avatar} alt=""/> : <AvatarFallback name={person.name}/>}
+    </div>;
 }
 
-/* ─── Control button ───────────────────────────────── */
-function CtrlBtn({ icon, label, active, activeRed = false, activeGreen = false, onClick, disabled, big = false }) {
-    const bg = active
-        ? activeRed
-            ? { background: 'rgba(239,68,68,0.85)', boxShadow: '0 8px 22px rgba(239,68,68,0.4)' }
-            : activeGreen
-            ? { background: 'rgba(16,185,129,0.85)', boxShadow: '0 8px 22px rgba(16,185,129,0.4)' }
-            : { background: 'rgba(239,68,68,0.75)' }
-        : { background: 'rgba(255,255,255,0.13)', backdropFilter: 'blur(12px)' };
-    return (
-        <div className="flex flex-col items-center gap-1.5">
-            <button
-                onClick={onClick}
-                aria-label={label}
-                disabled={disabled}
-                className={`${big ? 'w-16 h-16 sm:w-[68px] sm:h-[68px]' : 'w-12 h-12 sm:w-[52px] sm:h-[52px]'} rounded-full flex items-center justify-center transition-transform duration-150 active:scale-90 disabled:opacity-40`}
-                style={bg}
-            >
-                <span className="text-white">{icon}</span>
-            </button>
-            {label && <span className="text-white/55 text-[11px] font-medium">{label}</span>}
+function Tile({person, local, focus, multiple}) {
+    const ref = useRef(null);
+    const videoCall = useCallStore(state=>state.callType==='video');
+    const show = person.stream?.getVideoTracks().length && (person.sharing || (videoCall && !person.isVideoOff));
+    useEffect(()=>{
+        if (ref.current && show) ref.current.srcObject = person.stream;
+    },[person.stream,show]);
+    return <div className="vc-tile" data-live={!!show} data-share={!!person.sharing}>
+        {show ? <video ref={ref} autoPlay muted playsInline className={local && person.mirror ? 'mirror' : ''}/> :
+            <div className="vc-person"><Portrait person={person}/><strong>{person.name}</strong>
+                {person.reconnecting && <small>Reconnecting…</small>}</div>}
+        <div className="vc-tag">{person.isMuted ? <MicOff size={14}/> : <Mic size={14}/>}
+            <span>{show ? person.name : person.isMuted ? 'Muted' : 'Mic on'}</span>
+            {person.sharing && <MonitorUp size={14}/>}
         </div>
-    );
+        {multiple && <button className="vc-expand" onClick={focus} aria-label={'Focus on '+person.name}><Maximize2 size={16}/></button>}
+    </div>;
 }
 
-/* ─── Main VideoCall ───────────────────────────────── */
-// Keep remote audio elements mounted while the call changes layout.
+function Tool({icon:Icon,label,onClick,active,danger,disabled}) {
+    return <button className="vc-tool" aria-label={label} aria-pressed={active} onClick={onClick}
+        data-danger={danger} disabled={disabled}><span><Icon size={21}/></span>{label}</button>;
+}
+
 export default function VideoCall() {
-    const { isInCall, isCalling, remoteParticipants } = useCallStore();
-    const [silenced, setSilenced] = useState(false);
-    useEffect(() => { if (!isInCall && !isCalling) setSilenced(false); }, [isInCall, isCalling]);
+    const {isInCall,isCalling,remoteParticipants} = useCallStore();
+    const [silenced,setSilenced] = useState(false);
+    const [needsTap,setNeedsTap] = useState(false);
+    const player = useRef(null);
+    const play = () => {
+        setNeedsTap(false);
+        player.current?.querySelectorAll('audio').forEach(node=>{
+            node.play().catch(()=>{if(node.isConnected) setNeedsTap(true);});
+        });
+    };
+    useEffect(()=>{ if (!isInCall && !isCalling) { setSilenced(false); setNeedsTap(false); } },[isInCall,isCalling]);
     if (!isInCall && !isCalling) return null;
     return <>
-        {Object.values(remoteParticipants).map(p =>
-            <RemoteAudioEl key={p.userId} participant={p} silenced={silenced} />)}
-        <CallView silenced={silenced} toggleSound={() => setSilenced(v => !v)} />
+        <div ref={player} style={{display:"contents"}}>
+            {Object.values(remoteParticipants).map(p=><RemoteAudioEl key={p.userId} participant={p} silenced={silenced} blocked={setNeedsTap}/>)}
+            {needsTap && !silenced && <button className="vc-play" onClick={play}><Volume2 size={18}/>Tap to hear the call</button>}
+        </div>
+        <CallView silenced={silenced} toggleSound={()=>setSilenced(s=>!s)}/>
     </>;
 }
 
-function CallView({ silenced, toggleSound }) {
-    const {
-        isInCall, isCalling, localStream, remoteParticipants,
-        isAudioMuted, isVideoOff, isScreenSharing,
-        callerInfo, callType, callMode, chatName, chatAvatar,
-        isMinimized, showParticipants, callStartedAt,
-        setMinimized, setShowParticipants,
-    } = useCallStore();
-    const { user } = useAuthStore();
-    const { endCall, toggleAudio, toggleVideo, toggleScreenShare, switchCamera } = useWebRTC();
-    const localVideoRef = useRef(null);
-    const containerRef = useRef(null);
-    const [durationSeconds, setDurationSeconds] = useState(0);
-    const [showControls, setShowControls] = useState(true);
-    const [isSwapped, setIsSwapped] = useState(false);   // PiP ↔ main swap
-    const hideTimer = useRef(null);
+function CallView({silenced,toggleSound}) {
+    const call = useCallStore();
+    const {isInCall,callType,localStream,remoteParticipants,callStartedAt,isVideoOff,isAudioMuted,
+        isScreenSharing,mediaBusy,mediaServer,securing,callerInfo,isMinimized,setMinimized} = call;
+    const me = useAuthStore(s=>s.user);
+    const {toggleAudio,toggleVideo,toggleScreenShare,switchCamera,selectCamera,toggleSharedAudio,hasDisplayAudio,endCall} = useWebRTC();
+    const [seconds,setSeconds] = useState(0);
+    const [panel,setPanel] = useState('');
+    const [page,setPage] = useState(0);
+    const [focus,setFocus] = useState('');
+    const [swapped,setSwapped] = useState(false);
+    const [compact,setCompact] = useState(window.innerWidth<680);
+    const stage = useRef(null);
+    const preview = useRef(null);
+    const peers = useMemo(()=>Object.values(remoteParticipants),[remoteParticipants]);
+    const peer = peers[0];
+    const group = call.callMode==='group';
+    const video = callType==='video';
+    const title = group ? call.chatName : callerInfo?.name || 'Call';
+    const status = securing ? 'Securing call…' : peers.some(p=>p.reconnecting) ? 'Reconnecting…' :
+        !isInCall ? 'Calling…' : (group ? (peers.length+1)+' in call · ' : '')+fmt(seconds);
+    const self = {userId:'self',name:'You',avatar:me?.avatar,isMuted:isAudioMuted,
+        isVideoOff:!isScreenSharing && (!video||isVideoOff),sharing:isScreenSharing,stream:localStream,
+        mirror:!isScreenSharing && call.cameraFacing==='user'};
+    const people = [...peers,self];
+    const selected = group && people.find(p=>p.userId===focus);
+    const size = compact ? 4 : 9;
+    const pages = Math.ceil(people.length/size);
+    const currentPage = Math.min(page,pages-1);
+    const tiles = selected ? [selected] : people.slice(currentPage*size,(currentPage+1)*size);
+    const visible = tiles.map(p=>p.userId).join(',');
+    const open = name => setPanel(panel===name?'':name);
+    const blocked = mediaBusy || securing || !isInCall || (group && !call.groupRoom);
+    const sharing = peers.find(p=>p.sharing)?.userId;
+    const main = swapped ? self : peer || {name:title,avatar:callerInfo?.avatar,isMuted:true};
+    const pip = !group && (video || isScreenSharing || (swapped && peer?.sharing));
+    useEffect(()=>{
+        const resize = ()=>setCompact(window.innerWidth<680);
+        const escape = e=>{if(e.key==='Escape') setPanel('');};
+        window.addEventListener('resize',resize);
+        window.addEventListener('keydown',escape);
+        return ()=>{window.removeEventListener('resize',resize);window.removeEventListener('keydown',escape);};
+    },[]);
+    useEffect(()=>{
+        if (group) setFocus(sharing||'');
+        else if (sharing || !video) setSwapped(false);
+    },[sharing,group,video,isScreenSharing]);
+    useEffect(()=>{
+        if (mediaServer) setVisiblePeers(isMinimized ? [] : visible.split(','));
+    },[visible,mediaServer,isMinimized,securing,remoteParticipants]);
+    useEffect(()=>{
+        if (preview.current && localStream) preview.current.srcObject = localStream;
+    },[localStream,swapped,isMinimized,isVideoOff,pip]);
+    useEffect(()=>{
+        if (!callStartedAt) return;
+        const tick = ()=>setSeconds(Math.max(0,Math.floor((Date.now()-callStartedAt)/1000)));
+        tick();
+        const timer = setInterval(tick,1000);
+        return ()=>clearInterval(timer);
+    },[callStartedAt]);
 
-    const participantList = useMemo(() => Object.values(remoteParticipants || {}), [remoteParticipants]);
-    const primaryParticipant = participantList[0] || null;
-    const title = callMode === 'group' ? (chatName || 'Group Call') : (callerInfo?.name || 'Call');
-    const avatar = callMode === 'group' ? chatAvatar : callerInfo?.avatar;
-    const isVideoCall = callType === 'video';
-    const isConnected = isInCall;
-    const statusLabel = participantList.some(p => p.reconnecting) ? 'Reconnecting…' : isConnected
-        ? (callMode === 'group' ? `${participantList.length + 1} in call • ${fmt(durationSeconds)}` : fmt(durationSeconds))
-        : (primaryParticipant?.stream ? 'Connecting…' : 'Calling…');
+    if (isMinimized) return <div className="mini-call spring-in">
+        <button onClick={()=>setMinimized(false)} aria-label="Restore call">
+            <span className="truncate">{title}</span><small>{isScreenSharing?'Sharing · ':''}{status}</small>
+        </button>
+        {isScreenSharing && <button aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button>}
+        <button aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff size={18}/>:<Mic size={18}/>}</button>
+        <button aria-label="End call" onClick={endCall}><PhoneOff size={17}/></button>
+    </div>;
 
-    // Bind local video for non-swapped case
-    useEffect(() => {
-        if (localVideoRef.current && localStream) {
-            localVideoRef.current.srcObject = localStream;
-            localVideoRef.current.play().catch(() => { });
-        }
-    }, [localStream, isSwapped, isMinimized, isVideoOff, participantList.length]);
-
-    // Duration timer
-    useEffect(() => {
-        if (!callStartedAt) { setDurationSeconds(0); return; }
-        const upd = () => setDurationSeconds(Math.max(0, Math.floor((Date.now() - callStartedAt) / 1000)));
-        upd();
-        const t = setInterval(upd, 1000);
-        return () => clearInterval(t);
-    }, [callStartedAt]);
-
-    // Auto-hide controls
-    const resetHide = useCallback(() => {
-        setShowControls(true);
-        clearTimeout(hideTimer.current);
-        if (isVideoCall && isConnected && participantList.length > 0) {
-            hideTimer.current = setTimeout(() => setShowControls(false), 4500);
-        }
-    }, [isVideoCall, isConnected, participantList.length]);
-    useEffect(() => { resetHide(); return () => clearTimeout(hideTimer.current); }, [resetHide]);
-
-    if (!isInCall && !isCalling) return null;
-
-    if (isMinimized) {
-        return <div className="mini-call spring-in">
-            <button onClick={() => setMinimized(false)} aria-label="Restore call">
-                <span className="truncate">{title}</span>
-                <small>{statusLabel}</small>
+    return <section className="vc-room" role="dialog" aria-modal="true" aria-label="Active call">
+        <header className="vc-head">
+            <button autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
+            <div className="vc-title"><strong>{title}</strong><small><i data-live={isInCall && !securing}/>{status}</small></div>
+            <button className="vc-route" aria-label="Connection quality" onClick={()=>open('Security')}>
+                <Signal size={16}/><span>{mediaServer?'Encrypted room':peer?.relayed?'Relay':peer?.relayed===false?'Direct':'Connecting'}
+                    {Number.isFinite(peer?.latency)?' · '+peer.latency+' ms':''}</span>
             </button>
-            <button aria-label={isAudioMuted ? 'Unmute' : 'Mute'} onClick={toggleAudio}>
-                {isAudioMuted ? <MicOff size={18} /> : <Mic size={18} />}
-            </button>
-            <button aria-label="End call" onClick={endCall}><PhoneOff size={17} /></button>
-        </div>;
-    }
-
-    // ── Full-screen ─────────────────────────────────
-    return (
-        <div
-            ref={containerRef}
-            className="fixed inset-0 z-50 flex flex-col select-none animate-fade-in overflow-hidden"
-            style={{ background: 'linear-gradient(180deg, #113832 0%, #0a2320 50%, #071c1a 100%)' }}
-            onClick={resetHide} onFocus={resetHide} onMouseMove={resetHide}
-        >
-            {/* Aurora atmosphere */}
-            <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[500px] h-[500px] rounded-full blur-[130px] opacity-20"
-                    style={{ background: 'radial-gradient(circle, #20a980, transparent)' }} />
-                <div className="absolute bottom-0 right-0 w-[300px] h-[300px] rounded-full blur-[100px] opacity-12"
-                    style={{ background: 'radial-gradient(circle, #e8b55a, transparent)' }} />
-            </div>
-
-            {/* ── Main video area (fills screen) ── */}
-            {(participantList.length > 0 || isVideoCall) ? (
-                /* Show main tile with swap logic */
-                <div className="absolute inset-0">
-                    {participantList.length > 1 ? (
-                        /* Multi-person grid (no PiP swap on group) */
-                        <div className={`h-full p-2 grid gap-2 ${participantList.length === 2 ? 'grid-cols-1 grid-rows-2' : 'grid-cols-2 grid-rows-2'}`}>
-                            {participantList.map(p => (
-                                <div key={p.userId} className="relative overflow-hidden rounded-[24px]">
-                                    <RemoteMultiTile participant={p} isVideoCall={isVideoCall} />
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        /* 1-on-1: swappable main tile */
-                        <MainTile
-                            participant={primaryParticipant}
-                            localVideoRef={localVideoRef}
-                            isSwapped={isSwapped}
-                            isVideoCall={isVideoCall}
-                            isVideoOff={isVideoOff}
-                            isAudioMuted={isAudioMuted}
-                            localStream={localStream}
-                        />
-                    )}
-                </div>
-            ) : (
-                /* Ringing / waiting */
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <div className="relative mb-6">
-                        <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(28,181,139,0.12)', transform: 'scale(1.8)', animationDuration: '2.2s' }} />
-                        <div className="absolute inset-0 rounded-full animate-ping"
-                            style={{ background: 'rgba(28,181,139,0.07)', transform: 'scale(2.5)', animationDuration: '2.2s', animationDelay: '0.6s' }} />
-                        <div className="relative w-32 h-32 rounded-full overflow-hidden"
-                            style={{ boxShadow: '0 0 0 3px rgba(28,181,139,0.4), 0 20px 60px rgba(0,0,0,0.6)' }}>
-                            {avatar
-                                ? <img src={avatar} alt={title} className="w-full h-full object-cover" />
-                                : <AvatarFallback name={title} className="text-4xl" variant={callMode === 'group' ? 'group' : 'person'} icon={callMode === 'group' ? <Users className="w-12 h-12" /> : null} />}
-                        </div>
-                    </div>
-                    <p className="text-white text-2xl font-bold mb-1">{title}</p>
-                    <p className="text-white/50 text-sm">{statusLabel}</p>
-                    {!isVideoCall && isConnected && (
-                        <div className="flex items-end gap-1 mt-5 h-8">
-                            {[...Array(7)].map((_, i) => (
-                                <div key={i} className="w-1 rounded-full bg-primary-400/60 waveform-bar"
-                                    style={{ animationDelay: `${i * 0.12}s` }} />
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* ── Draggable PiP (1-on-1 only) ── */}
-            {participantList.length === 1 && isVideoCall && (
-                <DraggablePiP
-                    localVideoRef={isSwapped ? undefined : localVideoRef}
-                    remoteParticipant={primaryParticipant}
-                    isVideoCall={isVideoCall}
-                    isVideoOff={isVideoOff}
-                    isAudioMuted={isAudioMuted}
-                    isScreenSharing={isScreenSharing}
-                    localStream={localStream}
-                    isSwapped={isSwapped}
-                    onSwap={() => setIsSwapped(s => !s)}
-                    containerRef={containerRef}
-                />
-            )}
-
-            {/* ── Top bar ── */}
-            <div className={`absolute top-0 left-0 right-0 z-20 transition-all duration-500 ${showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
-                <div className="flex items-center justify-between px-4 pt-12 pb-4">
-                    <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-full overflow-hidden ring-[1.5px] ring-white/15 flex-shrink-0">
-                            {avatar
-                                ? <img src={avatar} alt={title} className="w-full h-full object-cover" />
-                                : <AvatarFallback name={title} className="text-sm" variant={callMode === 'group' ? 'group' : 'person'} icon={callMode === 'group' ? <Users className="w-4 h-4" /> : null} />}
-                        </div>
-                        <div className="min-w-0">
-                            <p className="text-white font-semibold text-sm truncate">{title}</p>
-                            <div className="flex items-center gap-1.5">
-                                <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                                <span className="text-white/80 text-xs">{statusLabel}</span>
-                                {callMode==='direct' && isConnected && primaryParticipant?.relayed != null &&
-                                    <span className="text-white/70 text-xs" aria-label="Connection quality">
-                                        · {primaryParticipant.relayed?'Relay':'Direct'}{primaryParticipant.latency!=null && ' · '+primaryParticipant.latency+' ms'}
-                                    </span>}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        {callMode === 'group' && (
-                            <button aria-label="Call participants" onClick={() => setShowParticipants(!showParticipants)}
-                                className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
-                                style={{ background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(12px)' }}>
-                                <Users className="w-4 h-4 text-white/75" />
-                            </button>
-                        )}
-                        <button aria-label="Minimize call" onClick={() => setMinimized(true)}
-                            className="w-9 h-9 rounded-full flex items-center justify-center active:scale-90"
-                            style={{ background: 'rgba(255,255,255,0.12)', backdropFilter: 'blur(12px)' }}>
-                            <Minimize2 className="w-4 h-4 text-white/75" />
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* ── Participants panel ── */}
-            {showParticipants && (
-                <div className="absolute inset-y-0 right-0 z-40 w-full sm:max-w-[280px] flex flex-col animate-slide-in-right"
-                    style={{ background: 'rgba(8,10,20,0.92)', backdropFilter: 'blur(24px)', borderLeft: '1px solid rgba(255,255,255,0.08)' }}>
-                    <div className="flex items-center justify-between px-5 pt-14 pb-4 border-b border-white/8">
-                        <div>
-                            <p className="text-sm font-semibold text-white">Participants</p>
-                            <p className="text-xs text-white/40 mt-0.5">{participantList.length + 1} in call</p>
-                        </div>
-                        <button onClick={() => setShowParticipants(false)} className="w-8 h-8 rounded-xl flex items-center justify-center hover:bg-white/5">
-                            <X className="w-4 h-4 text-white/60" />
-                        </button>
-                    </div>
-                    <div className="flex-1 overflow-y-auto p-4 space-y-2">
-                        <ParticipantRow name="You" avatar={user?.avatar} isMuted={isAudioMuted} isVideoOff={isVideoOff} isVideoCall={isVideoCall} />
-                        {participantList.map(p => (
-                            <ParticipantRow key={p.userId} name={p.name} avatar={p.avatar} isMuted={p.isMuted} isVideoOff={p.isVideoOff} isVideoCall={isVideoCall} />
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {/* ── Bottom controls ── */}
-            <div className={`absolute bottom-0 left-0 right-0 z-20 transition-all duration-500 ${(showControls || !isVideoCall) ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6 pointer-events-none'}`}>
-                <div className="px-5 pb-10 pt-4 flex flex-col items-center gap-3">
-                    {/* Swap hint */}
-                    {participantList.length === 1 && isVideoCall && isConnected && (
-                        <p className="text-white/30 text-[11px] mb-1">Tap the small box to swap views</p>
-                    )}
-
-                    <div className="call-dock flex items-center justify-center gap-2 sm:gap-5 px-3 sm:px-5 py-4 rounded-[36px]"
-                        style={{
-                            background: 'rgba(8,32,28,0.88)',
-                            backdropFilter: 'blur(28px)',
-                            border: '1px solid rgba(255,255,255,0.1)',
-                            boxShadow: '0 -4px 40px rgba(0,0,0,0.5), 0 8px 32px rgba(0,0,0,0.4)',
-                        }}>
-
-                        <CtrlBtn
-                            icon={isAudioMuted ? <MicOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Mic className="w-5 h-5 sm:w-6 sm:h-6" />}
-                            label={isAudioMuted ? 'Unmute' : 'Mute'}
-                            active={isAudioMuted} activeRed
-                            onClick={toggleAudio}
-                        />
-
-                        {isVideoCall && (
-                            <CtrlBtn
-                                icon={isVideoOff ? <VideoOff className="w-5 h-5 sm:w-6 sm:h-6" /> : <Video className="w-5 h-5 sm:w-6 sm:h-6" />}
-                                label={isVideoOff ? 'Cam on' : 'Cam off'}
-                                disabled={isScreenSharing}
-                                active={isVideoOff} activeRed
-                                onClick={toggleVideo}
-                            />
-                        )}
-
-                        {!isVideoCall && (
-                            <CtrlBtn
-                                icon={silenced ? <VolumeX size={21} /> : <Volume2 size={21} />}
-                                label={silenced ? 'Listen' : 'Silence'}
-                                active={silenced}
-                                onClick={toggleSound}
-                            />
-                        )}
-
-                        {/* END CALL — always center, big */}
-                        <div className="flex flex-col items-center gap-1.5">
-                            <button
-                                aria-label="End call" onClick={endCall}
-                                className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center active:scale-90 transition-transform"
-                                style={{
-                                    background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                                    boxShadow: '0 10px 30px rgba(239,68,68,0.55)',
-                                }}
-                            >
-                                <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
-                            </button>
-                            <span className="text-white/50 text-[11px] font-medium">End</span>
-                        </div>
-
-                        {isVideoCall && (
-                            <CtrlBtn
-                                icon={<MonitorUp className="w-5 h-5 sm:w-6 sm:h-6" />}
-                                label={isScreenSharing ? 'Stop' : 'Share'}
-                                disabled={isVideoOff && !isScreenSharing}
-                                active={isScreenSharing} activeGreen
-                                onClick={toggleScreenShare}
-                            />
-                        )}
-
-                        {isVideoCall && (
-                            <CtrlBtn
-                                icon={<RefreshCcw className="w-5 h-5 sm:w-6 sm:h-6" />}
-                                label="Flip"
-                                active={false}
-                                onClick={switchCamera}
-                                disabled={isScreenSharing}
-                            />
-                        )}
-                    </div>
-                </div>
-            </div>
+            <button aria-label="Participants" onClick={()=>open('Participants')}><Users size={19}/></button>
+        </header>
+        <div className="vc-stage" ref={stage} onClick={()=>setPanel('')}>
+            {group ? <div className="vc-grid" style={{'--cols':tiles.length===1 || (compact && tiles.length===2) ? 1 : tiles.length<=4 ? 2 : 3}}>
+                {tiles.map(p=><Tile key={p.userId} person={p} local={p===self}
+                    multiple={tiles.length>1} focus={()=>setFocus(p.userId)}/>)}
+            </div> : <Tile person={main} local={swapped}/>}
+            {pip && <DraggablePiP localVideoRef={preview} remoteParticipant={peer} isVideoCall={video||isScreenSharing}
+                isVideoOff={self.isVideoOff} isAudioMuted={isAudioMuted} isScreenSharing={isScreenSharing} mirror={self.mirror}
+                isSwapped={swapped} onSwap={()=>peer && setSwapped(s=>!s)} containerRef={stage}/>}
+            {selected ? <button className="vc-page" onClick={()=>setFocus('')}>Show grid</button> : group && pages>1 &&
+                <div className="vc-page"><button aria-label="Previous page" onClick={()=>setPage((currentPage+pages-1)%pages)}><ChevronLeft/></button>
+                    {currentPage+1} / {pages}<button aria-label="Next page" onClick={()=>setPage((currentPage+1)%pages)}><ChevronRight/></button></div>}
         </div>
-    );
-}
-
-/* ─── Helpers ─────────────────────────────────────── */
-function ParticipantRow({ name, avatar, isMuted, isVideoOff, isVideoCall }) {
-    return (
-        <div className="flex items-center gap-3 rounded-2xl px-3 py-2.5"
-            style={{ background: 'rgba(255,255,255,0.04)' }}>
-            <div className="w-10 h-10 rounded-full overflow-hidden ring-1 ring-white/10 flex-shrink-0">
-                {avatar ? <img src={avatar} alt={name} className="w-full h-full object-cover" /> : <AvatarFallback name={name} className="text-sm" />}
+        <footer className="vc-footer">
+            <div className="vc-note">
+                {isScreenSharing ? <><MonitorUp size={15}/>Sharing screen
+                    {hasDisplayAudio() ? <button onClick={toggleSharedAudio}>{call.sharingAudio?'Mute shared audio':'Share audio'}</button> : ' · No system audio'}</> :
+                    <button onClick={()=>open('Security')}><ShieldCheck size={15}/>{securing?'Securing call…':'End-to-end encrypted'}</button>}
             </div>
-            <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-white truncate">{name}</p>
-                <p className="text-xs text-white/40">{isMuted ? 'Muted' : 'Mic on'}</p>
+            <div className="vc-dock">
+                <Tool icon={isAudioMuted?MicOff:Mic} label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio} active={isAudioMuted}/>
+                {video ? <Tool icon={isVideoOff?VideoOff:Video} label={isVideoOff?'Cam on':'Cam off'} onClick={toggleVideo}
+                    disabled={mediaBusy||securing||isScreenSharing} active={isVideoOff}/> :
+                    <Tool icon={silenced?VolumeX:Volume2} label={silenced?'Listen':'Silence'} onClick={toggleSound} active={silenced}/>}
+                {video && <Tool icon={SwitchCamera} label="Flip" disabled={blocked||isScreenSharing} onClick={switchCamera}/>}
+                {video && <Tool icon={Sparkles} label="Effects" active={panel==='Effects'||call.cameraEffect!=='Natural'}
+                    disabled={blocked||isScreenSharing||isVideoOff} onClick={()=>open('Effects')}/>}
+                <Tool icon={isScreenSharing?MonitorOff:MonitorUp} label={isScreenSharing?'Stop':'Share'} active={isScreenSharing}
+                    onClick={isScreenSharing?toggleScreenShare:()=>open('Share screen')} disabled={mediaBusy||(!isScreenSharing&&blocked)}/>
+                <Tool icon={PhoneOff} label="End call" danger onClick={endCall}/>
             </div>
-            <div className="flex gap-1.5">
-                {isMuted ? <MicOff className="w-3.5 h-3.5 text-red-400" /> : <Mic className="w-3.5 h-3.5 text-emerald-400" />}
-                {isVideoCall && (isVideoOff ? <VideoOff className="w-3.5 h-3.5 text-red-400" /> : <Video className="w-3.5 h-3.5 text-white/35" />)}
-            </div>
-        </div>
-    );
-}
-
-function RemoteMultiTile({ participant, isVideoCall }) {
-    const vRef = useRef(null);
-    useEffect(() => {
-        if (vRef.current && participant?.stream) {
-            vRef.current.srcObject = participant.stream;
-            vRef.current.play().catch(() => { });
-        }
-    }, [participant?.stream, participant?.isVideoOff]);
-
-    const show = isVideoCall && participant?.stream && !participant?.isVideoOff;
-    return (
-        <div className="absolute inset-0 overflow-hidden bg-black/40">
-            {show
-                ? <video ref={vRef} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
-                : <div className="absolute inset-0 flex items-center justify-center"
-                    style={{ background: 'radial-gradient(circle at 50% 40%, rgba(28,181,139,0.18), transparent 70%)' }}>
-                    <AvatarFallback name={participant?.name} className="text-2xl" />
-                  </div>}
-            <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 to-transparent pointer-events-none" />
-            <div className="absolute bottom-2 left-2 px-2.5 py-1 rounded-[10px] text-[11px] text-white font-medium"
-                style={{ background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(10px)' }}>
-                {participant?.name}
-            </div>
-        </div>
-    );
+        </footer>
+        {panel && <aside className="vc-panel spring-in" aria-label={panel}>
+            <header><h3>{panel}</h3><button aria-label="Close panel" onClick={()=>setPanel('')}><X size={18}/></button></header>
+            {panel==='Share screen' && (navigator.mediaDevices?.getDisplayMedia ? <>
+                <p>Choose a tab, window or screen. Turn on audio in the browser picker to share sound when available.</p>
+                <button className="vc-primary" onClick={()=>{setPanel('');toggleScreenShare();}}><MonitorUp size={17}/>Choose screen</button>
+            </> : <p>Screen sharing is unavailable in this browser. You can still watch another person’s presentation.</p>)}
+            {panel==='Effects' && <>
+                <p>Processed on this device and visible to everyone on the call.</p>
+                <div className="vc-effects">{effects.map(effect=>
+                    <button key={effect} disabled={blocked} aria-pressed={call.cameraEffect===effect}
+                        onClick={()=>selectCamera(effect)}><i data-effect={effect}>{call.cameraEffect===effect&&<Check size={20}/>}</i>{effect}</button>)}</div>
+                {mediaBusy && <p role="status">Preparing camera…</p>}
+            </>}
+            {panel==='Participants' && people.map(p=>
+                <button key={p.userId} className="vc-row" onClick={()=>{if(group)setFocus(p.userId);else setSwapped(p===self&&video);setPanel('');}}>
+                    <Portrait person={p}/><span>{p.name}</span>{p.sharing&&<MonitorUp size={15}/>}{p.isMuted?<MicOff size={16}/>:<Mic size={16}/>}
+                </button>)}
+            {panel==='Security' && <>
+                <strong className="vc-secure"><Lock size={16}/>End-to-end encrypted</strong>
+                <p>{mediaServer?'Your devices encrypt media before it reaches the group server. The host refreshes the key whenever people join or leave.':
+                    'Your browser encrypts media for each participant. Compare the matching code with each person over a trusted channel.'}</p>
+                {!mediaServer && peers.map(p=>p.safetyCode&&<div className="vc-code" key={p.userId}>{p.name}<code>{p.safetyCode}</code></div>)}
+                {!mediaServer && <p>Direct connections may reveal your IP address to other participants.</p>}
+            </>}
+        </aside>}
+    </section>;
 }
