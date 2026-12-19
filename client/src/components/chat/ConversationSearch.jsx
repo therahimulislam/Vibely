@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Image, FileText, Mic, Link2, BarChart3, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, ChevronUp, ChevronDown, Search, Image, FileText, Mic, Link2, BarChart3, SlidersHorizontal, X } from 'lucide-react';
 import { getSocket } from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
+import usePrivacy from '../../store/usePrivacy';
+import { peekChat, readChat } from '../../utils/privateChat';
+import { resolveAttachmentMime } from '../../utils/media';
 import { dateBoundary, splitMatch } from '../../utils/conversation';
 import api from '../../api/axios';
 import VoicePlayer from './VoicePlayer';
@@ -14,6 +17,7 @@ const defaults = { text: '', filter: 'all', senderId: '', from: '', to: '' };
 
 function preview(message) {
     if (message.isDeleted) return 'Deleted message';
+    if (message.snippet) return message.snippet;
     if (message.type === 'sealed') return 'Encrypted message';
     if (message.viewOnce?.enabled) return 'View once ' + (message.type === 'video' ? 'video' : 'photo');
     if (message.type === 'poll') return message.poll?.question;
@@ -79,78 +83,157 @@ export function Context({ chatId, id }) {
     </div>;
 }
 
-export default function ConversationSearch({ chat, title, close, jump, contextId }) {
-    const dialog = useRef(null);
+// Search the same messages that can be opened in this thread. Keep only
+// searchable fields in memory for the lifetime of the search, never file bytes.
+function searchFields(message, body) {
+    const { text, file } = body;
+    const type = message.type === 'poll' ? 'poll' : !file ? 'text'
+        : file.asDocument ? 'document' : resolveAttachmentMime(file).kind;
+    return { type, snippet: [file?.name, text].filter(Boolean).join(' · ') };
+}
+
+function useSearchRows(messages, enabled) {
+    const ready = usePrivacy(s => s.mode === 'ready' || !!s.identity);
+    const keyId = usePrivacy(s => s.keyId);
+    const cache = useRef(new Map());
+    const [loading, setLoading] = useState(false);
+    const [fields, setFields] = useState(new Map());
+    useEffect(() => {
+        cache.current = new Map();
+        setFields(cache.current);
+    }, [keyId, ready]);
+    useEffect(() => {
+        if (!enabled || !ready) return;
+        const controller = new AbortController();
+        const next = new Map();
+        const missing = [];
+        for (const message of messages) {
+            if (!message.inlineEncrypted || message.isDeleted || message.viewOnce?.enabled) continue;
+            const id = message._id;
+            const body = peekChat(message);
+            if (body) next.set(id, searchFields(message, body));
+            else if (cache.current.has(id)) next.set(id, cache.current.get(id));
+            else missing.push(message);
+        }
+        cache.current = next;
+        setFields(next);
+        setLoading(!!missing.length);
+        if (!missing.length) return;
+        // Reuse decryption already in progress in the visible bubbles.
+        Promise.all(missing.map(async message => {
+            try {
+                const body = await readChat(message, controller.signal);
+                return [message._id, searchFields(message, body)];
+            } catch {
+                // Locked or unavailable messages have no searchable content.
+                return null;
+            }
+        })).then(entries => {
+            if (controller.signal.aborted) return;
+            cache.current = new Map([...next, ...entries.filter(Boolean)]);
+            setFields(cache.current);
+            setLoading(false);
+        });
+        return () => controller.abort();
+    }, [messages, enabled, ready, keyId]);
+    const rows = useMemo(() => {
+        const result = [];
+        for (const message of messages) {
+            if (message.isDeleted || message.viewOnce?.enabled || Date.parse(message.expiresAt) <= Date.now()) continue;
+            if (!message.inlineEncrypted) {
+                if (message.type !== 'sealed') result.push(message);
+            } else if (ready && fields.has(message._id)) {
+                result.push({ ...message, ...fields.get(message._id) });
+            }
+        }
+        return result.reverse();
+    }, [messages, fields, ready]);
+    return { rows, loading: ready && loading };
+}
+
+function matches(row, { filter, senderId, from, to, query }) {
+    if (senderId && (row.senderId?._id || row.senderId) !== senderId) return false;
+    const time = Date.parse(row.createdAt);
+    if (time < from || time > to) return false;
+    const value = preview(row) || '';
+    if (query && !value.toLowerCase().includes(query)) return false;
+    switch (filter) {
+        case 'media': return row.type === 'image' || row.type === 'video';
+        case 'documents': return row.type === 'document';
+        case 'audio': return row.type === 'audio';
+        case 'links': return /https?:\/\/|www\./i.test(value);
+        case 'polls': return row.type === 'poll';
+        default: return true;
+    }
+}
+
+export default function ConversationSearch({ chat, title, close, jump, contextId, loadOlder }) {
     const input = useRef(null);
+    const hits = useRef(null);
     const [criteria, setCriteria] = useState(defaults);
     const [advanced, setAdvanced] = useState(false);
-    const [index, setIndex] = useState(0);
-    const [waiting, setWaiting] = useState(false);
-    const [failed, setFailed] = useState(false);
+    const [selected, setSelected] = useState(0);
     const { text, filter, senderId, from, to } = criteria;
-    const { searchChatMessages, clearChatSearch, messageSearchResults: rows, isSearchingChatMessages, searchCursor } = useChatStore();
-    const params = useMemo(() => ({
-        query: text.trim(), filter, senderId, dateFrom: dateBoundary(from), dateTo: dateBoundary(to, true), limit: 20,
-    }), [criteria]);
-    const active = !!(text.trim() || filter !== 'all' || from || to || senderId);
+    const query = text.trim();
+    const active = !!(query || filter !== 'all' || from || to || senderId);
     const invalid = from && to && from > to;
-    const loading = waiting || isSearchingChatMessages;
+    const messages = useChatStore(s => s.messages);
+    const hasMore = useChatStore(s => s.hasMoreMessages);
+    const loadingOlder = useChatStore(s => s.isLoadingMessages);
+    const { rows: history, loading } = useSearchRows(messages, active && !invalid && !contextId);
+    const rows = useMemo(() => {
+        if (!active || invalid) return [];
+        const params = {
+            query: query.toLowerCase(), filter, senderId,
+            from: Date.parse(dateBoundary(from)), to: Date.parse(dateBoundary(to, true)),
+        };
+        return history.filter(row => matches(row, params));
+    }, [active, invalid, query, filter, senderId, from, to, history]);
+    const index = Math.min(selected, Math.max(0, rows.length - 1));
 
-    useEffect(() => {
-        const el = dialog.current;
-        el.showModal();
-        input.current?.focus();
-        return () => { el.close(); clearChatSearch(); };
-    }, [clearChatSearch]);
-
-    useEffect(() => {
-        clearChatSearch();
-        setFailed(false);
-        setIndex(0);
-        if (!active || invalid || contextId) { setWaiting(false); return; }
-        setWaiting(true);
-        const timer = setTimeout(() => {
-            setWaiting(false);
-            searchChatMessages(chat._id, params).catch(() => setFailed(true));
-        }, 200);
-        return () => clearTimeout(timer);
-    }, [chat._id, params, active, invalid, contextId, searchChatMessages, clearChatSearch]);
-
+    useEffect(() => { input.current?.focus(); }, [contextId]);
+    const update = next => {
+        setSelected(0);
+        setCriteria(next);
+        if (hits.current) hits.current.scrollTop = 0;
+    };
     const field = key => ({
-        value: criteria[key], onChange: e => setCriteria({ ...criteria, [key]: e.target.value }),
+        value: criteria[key], onChange: e => update({ ...criteria, [key]: e.target.value }),
     });
+    const move = step => {
+        const next = (index + step + rows.length) % rows.length;
+        setSelected(next);
+        hits.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+    };
     const onKey = e => {
         if (e.nativeEvent.isComposing || !rows.length) return;
-        if (e.key === 'Enter' && rows[index]) { e.preventDefault(); jump(rows[index]); }
+        if (e.key === 'Enter') { e.preventDefault(); jump(rows[index]); }
         if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
             e.preventDefault();
-            const next = (index + (e.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length;
-            setIndex(next);
-            document.getElementById('hit-' + next)?.scrollIntoView({ block: 'nearest' });
+            move(e.key === 'ArrowUp' ? -1 : 1);
         }
     };
-    return <dialog className="conversation-search" ref={dialog} aria-label="Search conversation" onCancel={close}
-        onClick={e => { if (e.target === dialog.current) close(); }}>
-        <div className="search-panel">
-            <header className="flex items-center gap-2">
-                <h3 className="truncate">{contextId ? 'Around this message' : 'Search in ' + title}</h3>
-                <button className="icon-button ml-auto" onClick={close} aria-label="Close search"><X size={19} /></button>
-            </header>
+    return <section className="conversation-search" role="search" aria-label="Search conversation">
+        <div className="search-field">
+            <button className="icon-button" onClick={close} aria-label="Close search"><ArrowLeft size={20} /></button>
+            {contextId ? <h3>Around this message</h3> : <>
+                <input ref={input} type="search" placeholder={'Search in ' + title} aria-label="Search messages"
+                    maxLength={256} {...field('text')} onKeyDown={onKey} />
+                {active && <button className="icon-button" aria-label="Clear search"
+                    onClick={() => { update(defaults); input.current.focus(); }}><X size={17} /></button>}
+                <button className="icon-button" aria-label="Sender and dates" aria-expanded={advanced}
+                    onClick={() => setAdvanced(v => !v)}><SlidersHorizontal size={18} /></button>
+            </>}
+        </div>
+        <div className="search-panel spring-in">
             {contextId ? <Context chatId={chat._id} id={contextId} /> : <>
-                <div className="search-field">
-                    <Search size={18} />
-                    <input ref={input} type="search" placeholder="Find a message or file" aria-label="Search messages"
-                        maxLength={256} {...field('text')} onKeyDown={onKey} />
-                    <button className="icon-button" aria-label="Sender and dates" aria-expanded={advanced}
-                        onClick={() => setAdvanced(v => !v)}><SlidersHorizontal size={18} /></button>
-                </div>
                 <div className="search-filters">
                     {filters.map(([key, label, Icon]) =>
-                        <button key={key} aria-pressed={filter === key} onClick={() => setCriteria({ ...criteria, filter: key })}>
+                        <button key={key} aria-pressed={filter === key} onClick={() => update({ ...criteria, filter: key })}>
                             <Icon size={15} /> {label}
                         </button>)}
                 </div>
-                {advanced && <div className="advanced-filters spring-in">
+                {advanced && <div className="advanced-filters">
                     {chat.isGroup && <label>Sender<select {...field('senderId')}>
                         <option value="">Anyone</option>
                         {chat.participants.filter(Boolean).map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
@@ -158,23 +241,24 @@ export default function ConversationSearch({ chat, title, close, jump, contextId
                     <label>From<input type="date" {...field('from')} /></label>
                     <label>Through<input type="date" {...field('to')} /></label>
                 </div>}
-                <div className="flex items-center text-sm muted gap-2">
-                    <span role="status">{invalid ? 'Choose an end date after the start date.' : failed ? 'Search unavailable. Try again.' :
-                        !active ? 'Choose a filter or type to search.' : loading ? 'Searching…' :
-                        rows.length ? rows.length + (searchCursor ? '+' : '') + (rows.length === 1 ? ' match' : ' matches') : 'No matches. Try another search.'}</span>
-                    {active && <button className="ml-auto font-semibold" onClick={() => { setCriteria(defaults); input.current.focus(); }}>Clear</button>}
-                </div>
-                {!!rows.length && <div className="search-hits">
-                    {rows.map((row, i) => <button key={row._id} id={'hit-' + i} aria-current={i === index}
-                        onMouseMove={() => setIndex(i)} onClick={() => jump(row)}>
-                        <Result row={row} query={params.query} />
-                    </button>)}
-                    {searchCursor && <button disabled={loading} onClick={() =>
-                        searchChatMessages(chat._id, { ...params, before: searchCursor }).catch(() => setFailed(true))}>
-                        Load more results
-                    </button>}
+                {active && <div className="search-count">
+                    <span role="status">{invalid ? 'Choose an end date after the start date.' :
+                        loading || loadingOlder ? 'Searching…' : rows.length ?
+                            rows.length + (rows.length === 1 ? ' match' : ' matches') : 'No matches'}</span>
+                    {rows.length > 1 && <>
+                        <small>{index + 1} / {rows.length}</small>
+                        <button className="icon-button" aria-label="Previous match" onClick={() => move(-1)}><ChevronUp size={18}/></button>
+                        <button className="icon-button" aria-label="Next match" onClick={() => move(1)}><ChevronDown size={18}/></button>
+                    </>}
                 </div>}
+                {!!rows.length && <div className="search-hits" ref={hits}>
+                    {rows.map((row, i) => <button key={row._id} aria-current={i === index} onClick={() => jump(row)}>
+                        <Result row={row} query={query} />
+                    </button>)}
+                </div>}
+                {active && !invalid && hasMore && <button className="search-older" disabled={loadingOlder}
+                    onClick={loadOlder}>Search older messages</button>}
             </>}
         </div>
-    </dialog>;
+    </section>;
 }

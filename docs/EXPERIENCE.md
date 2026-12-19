@@ -28,6 +28,12 @@ To start a group, select **Create group**, enter a name and choose at least two 
 
 [See group creation on a phone](screens/create-group.png)
 
+## Search a conversation
+
+Select the magnifying glass at the top of a chat or press **Ctrl+F** or **⌘F**. Search runs on this device across loaded messages, including readable encrypted text, captions and filenames. It skips view-once content. Choose **Search older messages** to include another page.
+
+Filter results by type or open **Sender and dates** to set a date range or choose a group member. Use the arrows to move between matches. Press Enter or select a result to jump to the message. Escape closes search.
+
 ## Group and contact details
 
 Select the name or avatar at the top of a conversation. **Voice** and **Video** open the existing device preview before a call starts. Use **Search** to find a message or **Alerts** to mute the conversation, change sounds or enable desktop notifications. Choose **Pinned messages** to jump to the original message. The chat library groups shared photos and videos, files, links and voice notes.

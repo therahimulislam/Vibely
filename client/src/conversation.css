@@ -106,20 +106,39 @@
 .voice-line i { display: block; background: currentColor; height: 100%; border-radius: inherit; }
 .voice-speed { width: 44px; padding: 7px 0; border-radius: 30px; font-size: 12px; font-weight: 700;
   background: color-mix(in srgb, currentColor 12%, transparent); }
-.conversation-search {
-  margin: min(12dvh, 92px) auto auto; width: min(560px, calc(100% - 24px)); max-width: none; max-height: 84dvh;
-  color: var(--ink); border: 1px solid var(--line); border-radius: 26px; background: var(--pane); box-shadow: var(--card-shadow);
+.conversation-search { position: relative; container-type: inline-size; }
+.search-field {
+  display: flex; align-items: center; gap: 4px; padding: 6px 8px; min-height: 58px; color: var(--muted);
 }
-.conversation-search::backdrop { background: #06251e55; backdrop-filter: blur(4px); }
-.search-panel { display: flex; flex-direction: column; padding: 14px 20px 20px; gap: 13px; max-height: 82dvh; }
+.search-field h3 { font: 700 16px/1.35 var(--font-display); color: var(--ink); }
+.search-field input {
+  flex: 1; min-width: 0; font-size: 16px; color: var(--ink); outline: none; background: transparent;
+}
+.search-field input::-webkit-search-cancel-button { display: none; }
+.search-field button[aria-expanded=true] { color: var(--green); background: var(--soft); }
+.thread-top .search-field:focus-within { border-color: color-mix(in srgb, var(--green) 46%, var(--line)); }
+.search-panel {
+  position: absolute; inset: calc(100% + 8px) 0 auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: min(62dvh, 520px);
+  overflow-y: auto; overscroll-behavior: contain; color: var(--ink); border: 1px solid var(--line);
+  border-radius: 24px; background: var(--pane); box-shadow: var(--card-shadow);
+}
 .search-panel > :not(.search-hits) { flex-shrink: 0; }
-.search-panel h3 { font: 700 18px/1.4 var(--font-display); letter-spacing: -.025em; }
-.search-field { display: flex; gap: 11px; padding: 4px 6px 4px 16px; border-radius: 16px;
-  align-items: center; color: var(--muted); background: var(--chip); }
-.search-field input { flex: 1; min-width: 0; font-size: 16px; color: var(--ink); outline: none; background: transparent; }
-.search-field:focus-within { box-shadow: inset 0 0 0 1px var(--green); }
-.search-filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
-.search-filters button { padding: 6px 10px; }
+.search-count { display: flex; align-items: center; font-size: 13px; color: var(--muted); padding-left: 10px; }
+.search-count small { margin-left: auto; padding-inline: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.search-count .icon-button { width: 36px; height: 36px; color: var(--green); }
+.search-panel .search-older { font-size: 13px; padding: 8px; color: var(--green); font-weight: 600; }
+.search-panel .search-hits button:hover { box-shadow: inset 0 0 0 1px var(--line); }
+.search-filters { display: grid; gap: 6px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.search-filters button { padding: 8px 2px; }
+@container (max-width: 535px) {
+  .search-filters { gap: 2px; }
+  .search-filters button {
+    flex-direction: column; gap: 4px; font-size: 11px; border-radius: 14px;
+    background: transparent; padding-block: 6px;
+  }
+  .search-filters button svg { width: 17px; height: 17px; }
+}
 .search-filters button:focus-visible { outline-offset: -3px; }
 .advanced-filters { display: flex; gap: 10px; flex-wrap: wrap; }
 .advanced-filters label, .call-setup label { flex: 1; min-width: 125px; font-size: 12px; color: var(--muted); }
@@ -155,8 +174,8 @@
 .mini-call button:first-child { display: grid; text-align: left; width: min(42vw, 190px); font-weight: 600; font-size: 14px; }
 .mini-call small { color: #bcf4de; font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 500px) {
-  .conversation-search { width: 100%; margin: auto 0 0; max-height: 94dvh; border-radius: 26px 26px 0 0; }
-  .search-panel { max-height: 93dvh; padding: 12px 14px max(20px, env(safe-area-inset-bottom)); }
+  .search-field { min-height: 54px; padding: 4px 6px; }
+  .search-panel { padding: 10px; }
   .advanced-filters label { min-width: 112px; }
   .advanced-filters label:has(select) { flex-basis: 100%; }
   .attachment-preview, .recording-strip { padding: 7px 9px; gap: 5px; }

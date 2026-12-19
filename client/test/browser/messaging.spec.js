@@ -177,8 +177,8 @@ test('revocation signs out both open tabs without revoking the second device', a
     expect((await request.get(fixture + '/api/auth/me', { headers })).ok()).toBeTruthy();
 });
 
-test('mentions and keyboard search keep the surrounding conversation visible', async ({ page }) => {
-    await signIn(page, 'ayaan');
+test('mentions and keyboard search keep the surrounding conversation visible', async ({ page, browser }) => {
+    await Promise.all([signIn(page, 'ayaan'), ...['riya','mira','ira','kabir','tara'].map(name => enrollRecipient(browser, name))]);
     await page.getByRole('button', { name: /Weekend Club/ }).click();
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
     await composer.fill('Thanks @mi');
@@ -204,8 +204,10 @@ test('mentions and keyboard search keep the surrounding conversation visible', a
     await page.getByRole('button', { name: 'Sender and dates' }).click();
     await page.getByRole('combobox', { name: 'Sender' }).selectOption({ label: 'Ayaan Ali' });
     await expect(page.locator('.search-hits')).toContainText('Thanks');
+    await expect(page.locator('.search-filters button').last()).toBeInViewport({ratio:1});
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(search).toHaveCount(0);
+    await expect(page.getByRole('button', {name: 'Search conversation'})).toBeVisible();
 });
 
 test('composer switches actions and previews camera photos without sending', async ({page}) => {
@@ -1368,6 +1370,14 @@ test('floating composer lets history scroll underneath and keeps the latest row 
                 el.lastElementChild.getBoundingClientRect().bottom <= bar.top;
         })).toBe(true);
         await expect(bar).toBeInViewport({ratio:1});
+        const top = page.locator('.thread-top');
+        await expect(top).toBeInViewport({ratio:1});
+        await expect(log).toHaveCSS('padding-top', await top.evaluate(el => el.offsetHeight + 'px'));
+        await expect(page.locator('.thread-header')).toHaveCSS('backdrop-filter', /blur/);
+        await expect.poll(() => log.evaluate(el => {
+            const bar = document.querySelector('.thread-header').getBoundingClientRect();
+            return el.getBoundingClientRect().top < bar.top && el.firstElementChild.getBoundingClientRect().top < bar.bottom;
+        })).toBe(true);
         await field.fill('');
         await expect.poll(() => log.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
         await log.evaluate(async el => {

@@ -7,7 +7,7 @@ import usePlanning from '../plans/usePlanning';
 import PlanCard, { PlanStrip } from '../plans/PlanCard';
 import { PlanningPanel } from '../plans/Planning';
 import usePrivacy from '../../store/usePrivacy';
-import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Ban, Flag, UserRoundCheck, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
+import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreHorizontal, Ban, Flag, UserRoundCheck, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import ContactEditor from '../user/ContactEditor';
@@ -59,6 +59,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const callScroll = useRef(null);
     const messagesContainerRef = useRef(null);
     const messageRefs = useRef({});
+    const headerRef = useRef(null);
+    const menuRef = useRef(null);
     const messageInputWrapperRef = useRef(null);
     const previousChatIdRef = useRef(null);
     const previousMessagesLengthRef = useRef(0);
@@ -189,6 +191,15 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
     const closeSearch = useCallback(() => { setShowSearch(false); setContextId(null); }, []);
     useEffect(() => {
+        if (!showMenu && !showSearch) return;
+        const dismiss = event => {
+            if (showMenu && !menuRef.current?.contains(event.target)) setShowMenu(false);
+            if (showSearch && !headerRef.current?.contains(event.target)) closeSearch();
+        };
+        document.addEventListener('pointerdown', dismiss);
+        return () => document.removeEventListener('pointerdown', dismiss);
+    }, [showMenu, showSearch, closeSearch]);
+    useEffect(() => {
         if (!callBusy) return;
         setCallSetup(null);
         setDetails(null);
@@ -223,7 +234,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
             if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f' &&
                 !document.querySelector('dialog[open]') && !callBusy) {
                 e.preventDefault();
+                setShowMenu(false);
+                setContextId(null);
                 setShowSearch(true);
+                headerRef.current?.querySelector('input[type=search]')?.focus();
             }
         };
         window.addEventListener('keydown', shortcut);
@@ -332,13 +346,20 @@ export default function MessageArea({ onBack, onProfileClick }) {
         }
     }, [isLoadingMessages, messages.length]);
 
-    // Let messages travel behind the floating field. Reserve exactly its
-    // measured height at the end of the list, including attachments and replies.
+    // Keep the first and last messages readable at rest while the history
+    // scrolls under both floating controls. Group strips and replies can resize.
     useLayoutEffect(() => {
         const wrapper = messageInputWrapperRef.current;
-        if (!wrapper) return;
+        const header = headerRef.current;
+        if (!wrapper || !header) return;
         const thread = wrapper.parentElement;
+        let height = header.offsetHeight;
         const measure = () => {
+            const list = messagesContainerRef.current;
+            const delta = header.offsetHeight - height;
+            height += delta;
+            thread.style.setProperty('--header-space', height + 'px');
+            if (delta && list?.scrollTop && !shouldStickToBottomRef.current) list.scrollTop += delta;
             const space = wrapper.classList.contains('composer-layer') ? wrapper.offsetHeight : 0;
             thread.style.setProperty('--composer-space', space + 'px');
             if (shouldStickToBottomRef.current) scrollToBottom('auto');
@@ -346,6 +367,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(wrapper);
+        observer.observe(header);
         return () => observer.disconnect();
     }, [scrollToBottom, blocked, isPendingRequest]);
 
@@ -375,8 +397,9 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 !latest?.getClientRects().length || document.querySelector('dialog[open]')) return;
             const bottom = latest.getBoundingClientRect().bottom;
             const bounds = container.getBoundingClientRect();
+            const visibleTop = headerRef.current?.getBoundingClientRect().bottom ?? bounds.top;
             const visibleBottom = messageInputWrapperRef.current?.getBoundingClientRect().top ?? bounds.bottom;
-            if (bottom <= Math.min(bounds.bottom, visibleBottom) + 1 && bottom > bounds.top) {
+            if (bottom <= Math.min(bounds.bottom, visibleBottom) + 1 && bottom > Math.max(bounds.top, visibleTop)) {
                 sent = true;
                 markAsSeen(activeChat._id);
             }
@@ -428,166 +451,151 @@ export default function MessageArea({ onBack, onProfileClick }) {
     if (!chatInfo.name && !otherUser && !activeChat.isGroup && !isSavedMessagesChat) return null;
 
     return (
-        <div onKeyDown={e => { if (e.key === 'Escape') setShowMenu(false); }} className="thread flex-1 min-h-0 flex flex-col h-full relative overflow-hidden">
-            {/* Chat Header */}
-            <div className="thread-header flex items-center justify-between flex-shrink-0 relative z-10">
-                <div className="flex items-center gap-3 min-w-0 flex-1 mr-2">
-                    <button aria-label="Back to chats" onClick={onBack} className="md:hidden icon-button !w-10 !h-10 flex-shrink-0">
-                        <ArrowLeft className="w-5 h-5" />
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={openChatDetails}
-                        className="min-w-0 flex-1 flex items-center gap-3 rounded-2xl px-1.5 py-1.5 -ml-1.5 text-left transition-colors hover:bg-white/5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400/40"
-                    >
-                        <div className={`thread-avatar w-11 h-11 rounded-full overflow-hidden cursor-pointer flex-shrink-0 ${
-                            isOnline ? 'ring-[2.5px] ring-emerald-400/70 animate-pulse-online' : 'ring-1 ring-white/10'
-                        }`}>
-                            {chatInfo.avatar ? (
-                                <img src={chatInfo.avatar} alt={chatInfo.name} className="w-full h-full object-cover" />
-                            ) : (
-                                <AvatarFallback
-                                    name={chatInfo.name}
-                                    className="text-sm"
-                                    variant={chatInfo.isGroup ? 'group' : chatInfo.isSavedMessages ? 'saved' : 'person'}
-                                    icon={chatInfo.isSavedMessages ? <Bookmark className="w-5 h-5" /> : chatInfo.isGroup ? <Users className="w-5 h-5" /> : null}
-                                />
-                            )}
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                                <h3 className="font-bold text-base truncate">{chatInfo.name || 'Chat'}</h3>
-
-                            </div>
-                            <p className="text-xs muted truncate mt-0.5">
-                                {isTyping
-                                    ? 'typing...'
-                                    : chatInfo.onlineStatus}
-                            </p>
-                        </div>
-                    </button>
-                </div>
-
-                <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
-                    <button
-                        aria-label="Search conversation" onClick={() => setShowSearch(!showSearch)}
-                        className="hidden md:inline-flex icon-button"
-                    >
-                        <Search className="w-4 h-4 opacity-65" />
-                    </button>
-                    {!isSavedMessagesChat && !blocked && !isPendingRequest && <>
-                        {['audio', 'video'].map(type => {
-                            const label = type === 'audio' ? 'Audio' : 'Video';
-                            return <button key={type} disabled={callBusy}
-                                onClick={() => setCallSetup(type)}
-                                className="icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px]"
-                                title={chatInfo.isGroup ? 'Start group ' + type + ' call' : label + ' call'}>
-                                {type === 'audio' ? <Phone /> : <Video />}
-                            </button>;
-                        })}
-                    </>}
-                    <div className="relative">
-                        <button
-                            aria-label="Conversation options" aria-expanded={showMenu} onClick={() => setShowMenu(!showMenu)}
-                            className="icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px]"
-                        >
-                            <MoreVertical className="w-4 h-4 opacity-65" />
+        <div onKeyDown={e => { if (e.key === 'Escape') { setShowMenu(false); closeSearch(); } }} className="thread flex-1 min-h-0 flex flex-col h-full relative overflow-hidden">
+            <div ref={headerRef} className="thread-top">
+                {showSearch ? <ConversationSearch chat={activeChat} title={chatInfo.name} contextId={contextId}
+                    close={closeSearch} jump={jumpToMessage} loadOlder={requestOlderMessages} /> : <>
+                    <div className="thread-header">
+                        <button aria-label="Back to chats" onClick={onBack} className="md:hidden icon-button">
+                            <ArrowLeft />
                         </button>
-                        {showMenu && (
-                            <div className="pop-menu absolute right-0 top-full mt-1 glass-card p-1 w-52 z-20 animate-slide-up">
-                                <button className="md:hidden" onClick={() => { setShowSearch(!showSearch); setShowMenu(false); }}>
-                                    <Search size={16} /> Search
-                                </button>
-                                {!blocked && !isPendingRequest && participants.length <= MAX_MEMBERS &&
-                                    <button onClick={()=>{ setShowMenu(false); usePrivacy.getState().open({tab:'letter',chatId:activeChat._id}); }}>
-                                        <Lock size={16}/> Encrypted message
-                                    </button>}
-                                {isCurrentUserGroupAdmin && <button onClick={() => { setShowMenu(false); planning.open('settings'); }}>
-                                    <CalendarDays size={16} /> {activeChat.plansEnabled ? 'Planning settings' : 'Enable planning'}
-                                </button>}
-                                {direct && [[blocked ? 'Unblock' : 'Block', blocked ? UserRoundCheck : Ban], ['Report', Flag]].map(([action, Icon]) => (
-                                    <button key={action} onClick={() => { setShowMenu(false); setSafetyAction(action); }}>
-                                        <Icon size={16} className={action === 'Block' ? 'text-red-400' : undefined} /> {action}
-                                    </button>
-                                ))}
-                                <button
-                                    onClick={() => { togglePin(activeChat._id); setShowMenu(false); }}
-                                    className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
-                                >
-                                    <Pin className="w-4 h-4" />
-                                    {isPinned ? 'Unpin Chat' : 'Pin Chat'}
-                                </button>
-                                <button
-                                    onClick={async () => {
-                                        await toggleArchiveChat(activeChat._id);
-                                        setShowMenu(false);
-                                    }}
-                                    className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
-                                >
-                                    {isArchived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
-                                    {isArchived ? 'Move to Inbox' : 'Archive Chat'}
-                                </button>
-                                {chatInfo.isGroup && isCurrentUserGroupAdmin && (
-                                    <button
-                                        onClick={() => {
-                                            setDetails({ addMembers:true });
-                                            setShowMenu(false);
-                                        }}
-                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
-                                    >
-                                        <UserPlus className="w-4 h-4" />
-                                        Add Members
-                                    </button>
-                                )}
-                                {direct && (
-                                    <button onClick={() => { setShowMenu(false); setEditingContact(true); }}>
-                                        {savedContact ? <UserRoundMinus size={16}/> : <UserPlus size={16}/>}
-                                        {savedContact ? 'Remove contact' : 'Add to contacts'}
-                                    </button>
-                                )}
-                                <button onClick={()=>{setShowMenu(false);setManage('clear');}}>
-                                    <Eraser size={16}/> Clear chat
-                                </button>
-                                <button className="text-red-400" onClick={()=>{setShowMenu(false);setManage('delete');}}>
-                                    <Trash2 size={16}/> Delete chat
-                                </button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </div>
-
-            {groupPolicyBadges.length > 0 && (
-                <div className="px-3.5 sm:px-5 pt-3 animate-slide-up">
-                    <div className="flex gap-2 overflow-x-auto no-scrollbar">
-                        {groupPolicyBadges.map(({ key, icon: Icon, label, tone }) => (
-                            <span
-                                key={key}
-                                className={`badge-pill whitespace-nowrap ${
-                                    tone === 'primary'
-                                        ? '!bg-primary-500/12 !text-primary-200'
-                                        : tone === 'warning'
-                                            ? '!bg-amber-500/10 !text-amber-200'
-                                            : ''
-                                }`}
-                            >
-                                <Icon className="w-3.5 h-3.5" />
-                                {label}
+                        <button type="button" onClick={openChatDetails} className="thread-identity">
+                            <span className="thread-portrait" data-online={isOnline && !blocked}>
+                                <span className="thread-avatar">
+                                    {chatInfo.avatar ? (
+                                        <img src={chatInfo.avatar} alt={chatInfo.name} className="w-full h-full object-cover" />
+                                    ) : (
+                                        <AvatarFallback
+                                            name={chatInfo.name}
+                                            className="text-sm"
+                                            variant={chatInfo.isGroup ? 'group' : chatInfo.isSavedMessages ? 'saved' : 'person'}
+                                            icon={chatInfo.isSavedMessages ? <Bookmark className="w-5 h-5" /> : chatInfo.isGroup ? <Users className="w-5 h-5" /> : null}
+                                        />
+                                    )}
+                                </span>
                             </span>
-                        ))}
+                            <div className="min-w-0">
+                                <h3 className="truncate">{chatInfo.name || 'Chat'}</h3>
+                                <p className="truncate" data-active={!blocked && (isTyping || isOnline)}>
+                                    {blocked ? 'Blocked' : isTyping ? 'typing…' : chatInfo.onlineStatus}
+                                </p>
+                            </div>
+                        </button>
+                        <div className="thread-actions">
+                            <button aria-label="Search conversation" onClick={() => setShowSearch(true)} className="icon-button">
+                                <Search />
+                            </button>
+                            {!isSavedMessagesChat && !blocked && !isPendingRequest && <>
+                                {['audio', 'video'].map(type => {
+                                    const label = type === 'audio' ? 'Audio' : 'Video';
+                                    return <button key={type} disabled={callBusy}
+                                        onClick={() => setCallSetup(type)}
+                                        className="icon-button"
+                                        title={chatInfo.isGroup ? 'Start group ' + type + ' call' : label + ' call'}>
+                                        {type === 'audio' ? <Phone /> : <Video />}
+                                    </button>;
+                                })}
+                            </>}
+                            <div className="relative" ref={menuRef}>
+                                <button
+                                    aria-label="Conversation options" aria-expanded={showMenu} onClick={() => setShowMenu(!showMenu)}
+                                    className="icon-button"
+                                >
+                                    <MoreHorizontal />
+                                </button>
+                                {showMenu && (
+                                    <div className="pop-menu absolute right-0 top-full mt-1 glass-card p-1 w-52 z-20 animate-slide-up">
+                                        <button className="md:hidden" onClick={() => { setShowSearch(true); setShowMenu(false); }}>
+                                            <Search size={16} /> Search
+                                        </button>
+                                        {!blocked && !isPendingRequest && participants.length <= MAX_MEMBERS &&
+                                            <button onClick={()=>{ setShowMenu(false); usePrivacy.getState().open({tab:'letter',chatId:activeChat._id}); }}>
+                                                <Lock size={16}/> Encrypted message
+                                            </button>}
+                                        {isCurrentUserGroupAdmin && <button onClick={() => { setShowMenu(false); planning.open('settings'); }}>
+                                            <CalendarDays size={16} /> {activeChat.plansEnabled ? 'Planning settings' : 'Enable planning'}
+                                        </button>}
+                                        {direct && [[blocked ? 'Unblock' : 'Block', blocked ? UserRoundCheck : Ban], ['Report', Flag]].map(([action, Icon]) => (
+                                            <button key={action} onClick={() => { setShowMenu(false); setSafetyAction(action); }}>
+                                                <Icon size={16} className={action === 'Block' ? 'text-red-400' : undefined} /> {action}
+                                            </button>
+                                        ))}
+                                        <button
+                                            onClick={() => { togglePin(activeChat._id); setShowMenu(false); }}
+                                            className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
+                                        >
+                                            <Pin className="w-4 h-4" />
+                                            {isPinned ? 'Unpin Chat' : 'Pin Chat'}
+                                        </button>
+                                        <button
+                                            onClick={async () => {
+                                                await toggleArchiveChat(activeChat._id);
+                                                setShowMenu(false);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
+                                        >
+                                            {isArchived ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                                            {isArchived ? 'Move to Inbox' : 'Archive Chat'}
+                                        </button>
+                                        {chatInfo.isGroup && isCurrentUserGroupAdmin && (
+                                            <button
+                                                onClick={() => {
+                                                    setDetails({ addMembers:true });
+                                                    setShowMenu(false);
+                                                }}
+                                                className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-white/5 transition-colors"
+                                            >
+                                                <UserPlus className="w-4 h-4" />
+                                                Add Members
+                                            </button>
+                                        )}
+                                        {direct && (
+                                            <button onClick={() => { setShowMenu(false); setEditingContact(true); }}>
+                                                {savedContact ? <UserRoundMinus size={16}/> : <UserPlus size={16}/>}
+                                                {savedContact ? 'Remove contact' : 'Add to contacts'}
+                                            </button>
+                                        )}
+                                        <button onClick={()=>{setShowMenu(false);setManage('clear');}}>
+                                            <Eraser size={16}/> Clear chat
+                                        </button>
+                                        <button className="text-red-400" onClick={()=>{setShowMenu(false);setManage('delete');}}>
+                                            <Trash2 size={16}/> Delete chat
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     </div>
-                </div>
-            )}
 
-            <PinnedStrip messages={pinnedMessages} summary={getPinnedPreview} jump={jumpToMessage}
-                canPin={!activeChat.isGroup || isCurrentUserGroupAdmin}/>
+                    {groupPolicyBadges.length > 0 && (
+                        <div className="px-3.5 sm:px-5 pt-3 animate-slide-up">
+                            <div className="flex gap-2 overflow-x-auto no-scrollbar">
+                                {groupPolicyBadges.map(({ key, icon: Icon, label, tone }) => (
+                                    <span
+                                        key={key}
+                                        className={`badge-pill whitespace-nowrap ${
+                                            tone === 'primary'
+                                                ? '!bg-primary-500/12 !text-primary-200'
+                                                : tone === 'warning'
+                                                    ? '!bg-amber-500/10 !text-amber-200'
+                                                    : ''
+                                        }`}
+                                    >
+                                        <Icon className="w-3.5 h-3.5" />
+                                        {label}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
-            {activeChat.plansEnabled && <PlanStrip model={planning} />}
+                    <PinnedStrip messages={pinnedMessages} summary={getPinnedPreview} jump={jumpToMessage}
+                        canPin={!activeChat.isGroup || isCurrentUserGroupAdmin}/>
+
+                    {activeChat.plansEnabled && <PlanStrip model={planning} />}
+                </>}
+            </div>
             <PlanningPanel model={planning} />
-            {showSearch && <ConversationSearch chat={activeChat} title={chatInfo.name} contextId={contextId}
-                close={closeSearch} jump={jumpToMessage} />}
             {callSetup && !callBusy && !blocked && <CallSetup type={callSetup} name={chatInfo.name}
                 target={chatInfo.isGroup ? { chatId: activeChat._id, chatName: chatInfo.name, chatAvatar: chatInfo.avatar } : otherUser?._id}
                 person={chatInfo.isGroup ? null : otherUser} onClose={() => setCallSetup(null)} />}
