@@ -9,7 +9,11 @@ async function start(port = 0, clustered = false) {
     Object.assign(process.env, {
         NODE_ENV: 'test', CLIENT_URL: 'http://127.0.0.1:5180',
         JWT_SECRET: randomBytes(32).toString('hex'), REFRESH_SECRET: randomBytes(32).toString('hex'),
-        SOCKET_CLUSTER:'', TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'', VAPID_PUBLIC_KEY:'', VAPID_PRIVATE_KEY:'', VAPID_SUBJECT:'',
+        // Only the explicitly selected loopback test server can receive test media.
+        ...((port && process.env.VIBELY_TEST_SFU==='1') ? {
+            LIVEKIT_URL:'ws://127.0.0.1:7880', LIVEKIT_API_KEY:'devkey', LIVEKIT_API_SECRET:'secret',
+        } : {LIVEKIT_URL:'', LIVEKIT_API_KEY:'', LIVEKIT_API_SECRET:''}),
+        STUN_URL:'', SOCKET_CLUSTER:'', TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'', VAPID_PUBLIC_KEY:'', VAPID_PRIVATE_KEY:'', VAPID_SUBJECT:'',
         REVIEWER_IDS: '', EMAIL_SCRIPT_URL: '', GOOGLE_CLIENT_ID: '',
     });
     const codes = new Map();
@@ -103,7 +107,7 @@ if (require.main === module) {
         }
         // Zoe and Alex start without a direct chat so the request flow works in the demo.
         const names = process.env.VIBELY_BROWSER_TEST === '1'
-            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee']
+            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee','Cleo Rose','Nico Dale']
             : ['Zoe Lane','Alex Soto'];
         const people = await Promise.all(names.map(name => {
             const username = name.split(' ')[0].toLowerCase();
@@ -112,7 +116,12 @@ if (require.main === module) {
         if (process.env.VIBELY_BROWSER_TEST === '1') {
             await Chat.create({participants:people.slice(0,2).map(person=>person._id)});
             await Chat.create({participants:people.slice(5,7).map(person=>person._id)});
-            await Chat.create({participants:people.slice(7).map(person=>person._id),isGroup:true,groupName:'Test club'});
+            await Chat.create({participants:people.slice(7,10).map(person=>person._id),isGroup:true,groupName:'Test club'});
+            // Use fresh account keys for the encrypted follow-up after hangup.
+            const pair = await Chat.create({participants:people.slice(10,12).map(person=>person._id)});
+            const initial = await Message.create({senderId:people[11]._id,chatId:pair._id,text:'Did you get the tickets?'});
+            pair.lastMessage = initial._id;
+            await pair.save();
         }
         const {dispatchDueScheduledMessages} = require('../src/services/cronService');
         setInterval(()=>dispatchDueScheduledMessages(fixture.io).catch(console.error), 5000).unref();

@@ -53,14 +53,23 @@ test('production preflight rejects insecure origins, weak secrets and broken pro
     const config = {
         NODE_ENV:'production', CLIENT_URL:'https://app.example.com', CLIENT_URLS:'',
         JWT_SECRET:randomBytes(32).toString('hex'), REFRESH_SECRET:randomBytes(32).toString('hex'),
-        TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'0',
+        TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'0', STUN_URL:'',
+        LIVEKIT_URL:'', LIVEKIT_API_KEY:'', LIVEKIT_API_SECRET:'',
         VAPID_PRIVATE_KEY:'', VAPID_PUBLIC_KEY:'', VAPID_SUBJECT:'',
     };
     const previous = Object.fromEntries(Object.keys(config).map(key => [key,process.env[key]]));
     try {
         Object.assign(process.env,config);
         assert.doesNotThrow(validateDeployment);
+        const {iceConfiguration} = require('../src/services/relay');
+        assert.equal(iceConfiguration().iceTransportPolicy,'all');
+        assert.match(iceConfiguration().iceServers[0].urls,/^stun:/);
+        assert.throws(()=>iceConfiguration(true),{statusCode:503});
+        process.env.STUN_URL='off';
+        assert.deepEqual(iceConfiguration().iceServers,[]);
         for (const overrides of [
+            {LIVEKIT_URL:'wss://video.example.com'},
+            {LIVEKIT_URL:'ws://video.example.com',LIVEKIT_API_KEY:'key',LIVEKIT_API_SECRET:'secret'},
             {CLIENT_URL:''}, {CLIENT_URL:'https://*.example.com'}, {CLIENT_URL:'http://app.example.com'},
             {JWT_SECRET:'short'}, {JWT_SECRET:config.REFRESH_SECRET}, {TURN_RELAY_ONLY:'1'},
             {VAPID_SUBJECT:'mailto:ops@example.com'},
@@ -589,4 +598,124 @@ test('11,000 includes the owner and large plan fields are stored outside group h
     assert.match(decisions[0].title,/^plan:/);
     const field = await request(path+'/fields/'+decisions[0].title.slice(5),bob);
     assert.equal(field.value===title,true);
+});
+test('32 group seats including host, renewable lease and a concurrent final seat',async()=>{
+    const {generateAccessToken} = require('../src/services/tokenService');
+    const Call = require('../src/models/Call');
+    const users = Array.from({length:33},(_,i)=>({
+        _id:new mongoose.Types.ObjectId(),name:'Guest '+i,username:'guest'+i,
+        email:'guest'+i+'@example.com',sessions:[{_id:new mongoose.Types.ObjectId()}],hidePresence:true,
+        blockedUsers:[],
+    }));
+    await User.collection.insertMany(users);
+    const ids = users.map(u=>String(u._id));
+    const group = await Chat.create({participants:ids,groupOwner:ids[0],isGroup:true,groupName:'32 seats'});
+    const clients = users.map((u,i)=>io(app.url,{transports:['websocket'],reconnection:false,autoConnect:false,
+        auth:{token:generateAccessToken(ids[i],String(u.sessions[0]._id))}}));
+    const payload = {chatId:group.id,callType:'video'};
+    const roomId = 'group:'+group.id;
+    try {
+        await Promise.all(clients.map(s=>{const ready=wait(s,'connect'); s.connect(); return ready;}));
+        const start = wait(clients[0],'groupCallJoined');
+        clients[0].emit('startGroupCall',payload);
+        const host = await start;
+        assert.equal(host.hostId,ids[0]);
+        const join = async s=>{
+            const success = wait(s,'groupCallJoined');
+            s.emit('joinGroupCall',payload);
+            return success;
+        };
+        await Promise.all(clients.slice(1,31).map(join));
+        const race = await Promise.all(clients.slice(31).map(s=>new Promise((resolve,reject)=>{
+            const timer = setTimeout(()=>reject(Error('No admission decision')),6000);
+            s.once('callError',()=>{clearTimeout(timer); resolve(false);});
+            s.once('groupCallJoined',()=>{clearTimeout(timer); resolve(true);});
+            s.emit('joinGroupCall',payload);
+        })));
+        assert.equal(race.filter(Boolean).length,1);
+        const full = await Call.findById(roomId);
+        assert.equal(full.peers.length,32);
+        assert.equal(new Set(full.peers.map(p=>p.id)).size,32);
+        const waiting = clients[31+race.indexOf(false)];
+        const denied = wait(waiting,'callError');
+        waiting.emit('joinGroupCall',payload);
+        assert.match((await denied).error,/32 participants/);
+        await Call.updateOne({_id:roomId},{$set:{expiresAt:new Date(Date.now()+10000)}});
+        await require('../src/sockets/callHandler').renew(app.io);
+        assert.ok((await Call.findById(roomId)).expiresAt.getTime() > Date.now()+60000);
+        const left = wait(clients[0],'groupParticipantLeft');
+        clients[1].emit('leaveGroupCall',payload);
+        await left;
+        assert.equal((await join(waiting)).participants.length,32);
+        const ended = wait(waiting,'groupCallEnded');
+        clients[0].emit('leaveGroupCall',payload);
+        await ended;
+        assert.equal(await Call.findById(roomId),null);
+    } finally {clients.forEach(s=>s.disconnect());}
+});
+test('encrypted group admission scopes tokens and routes only current host envelopes',async t=>{
+    const {TokenVerifier} = require('livekit-server-sdk');
+    const {seal,unseal} = await import('../../client/src/utils/vault.js');
+    const media = require('../src/services/mediaRoom');
+    t.mock.method(media,'remove',async()=>{});
+    const group = await Chat.create({participants:[alice.user._id,bob.user._id],
+        groupOwner:alice.user._id,isGroup:true,groupName:'Encrypted room'});
+    const connect = account=>io(app.url,{transports:['websocket'],reconnection:false,
+        auth:{token:account.accessToken},autoConnect:false});
+    const host = connect(alice), guest = connect(bob);
+    const key = randomUUID(), secret = randomBytes(32).toString('hex');
+    Object.assign(process.env,{LIVEKIT_URL:'wss://video.example.com',LIVEKIT_API_KEY:key,LIVEKIT_API_SECRET:secret});
+    const payload = {chatId:group.id,callType:'audio'};
+    try {
+        const ready = Promise.all([wait(host,'connect'),wait(guest,'connect')]);
+        host.connect();
+        guest.connect();
+        await ready;
+        const invited = wait(guest,'incomingCall');
+        const initial = wait(host,'callRoster');
+        host.emit('startGroupCall',payload);
+        assert.equal((await invited).server,undefined);
+        assert.equal((await initial).members.length,1);
+        const welcomed = wait(guest,'groupCallJoined');
+        const changed = wait(guest,'callRoster');
+        guest.emit('joinGroupCall',payload);
+        const {server,room} = await welcomed;
+        const claims = await new TokenVerifier(key,secret).verify(server.token);
+        assert.equal(claims.sub,bob.user._id);
+        assert.equal(claims.video.room,room);
+        assert.equal(claims.video.canPublishData,false);
+        assert.equal(claims.video.roomAdmin,undefined);
+        assert.ok(claims.exp-Math.floor(Date.now()/1000)<=120);
+        const {revision,members} = await changed;
+        assert.equal(members.length,2);
+        const context = 'call:'+room+':'+revision;
+        const material = randomBytes(32).toString('base64');
+        const envelope = await seal(signingKey,context,members,material);
+        const message = {...payload,room,revision,envelope};
+        const received = wait(guest,'callKey');
+        const unexpected = [];
+        host.on('callKey',data=>unexpected.push(data));
+        guest.emit('callKey',message);
+        host.emit('callKey',{...message,revision:revision-1});
+        host.emit('callKey',message);
+        const delivered = await received;
+        assert.equal(delivered.revision,revision);
+        const author = members.find(m=>m.id===alice.user._id);
+        const opened = await unseal(readingKey,{...delivered.envelope,chatId:context,author},
+            {chatId:context,clientMessageId:envelope.clientMessageId,senderId:alice.user._id});
+        assert.equal(opened.text,material);
+        const next = wait(host,'callRoster');
+        guest.emit('leaveGroupCall',payload);
+        const remaining = await next;
+        assert.ok(remaining.revision>revision);
+        assert.deepEqual(remaining.members.map(m=>m.id),[alice.user._id]);
+        assert.deepEqual(unexpected,[]);
+        const done = wait(host,'groupCallEnded');
+        host.emit('leaveGroupCall',payload);
+        await done;
+    } finally {
+        host.disconnect();
+        guest.disconnect();
+        Object.assign(process.env,{LIVEKIT_URL:'',LIVEKIT_API_KEY:'',LIVEKIT_API_SECRET:''});
+    }
 });

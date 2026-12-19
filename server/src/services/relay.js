@@ -10,8 +10,8 @@ function relayConfigured() {
 function iceConfiguration(relayOnly = false) {
     const urls = relayConfigured();
     const required = relayOnly || process.env.TURN_RELAY_ONLY === '1';
-    if (!urls && (required || process.env.NODE_ENV === 'production' || process.env.TURN_URLS || process.env.TURN_SECRET)) {
-        throw Object.assign(new Error('Calling needs a configured relay. Please try again later.'), { statusCode: 503 });
+    if (!urls && (required || process.env.TURN_URLS || process.env.TURN_SECRET)) {
+        throw Object.assign(new Error('Private relay unavailable. Ask the server administrator to configure TURN.'), { statusCode: 503 });
     }
     const iceServers = [];
     const expiresAt = Math.floor(Date.now() / 1000) + 3600;
@@ -20,7 +20,10 @@ function iceConfiguration(relayOnly = false) {
         const username = expiresAt + ':' + randomBytes(16).toString('hex');
         const credential = createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
         iceServers.push({ urls, username, credential });
-        if (!required && process.env.STUN_URL) iceServers.push({urls:process.env.STUN_URL});
+    }
+    const stun = process.env.STUN_URL || (!urls && process.env.NODE_ENV === 'production' ? 'stun:stun.l.google.com:19302' : '');
+    if (!required && /^stuns?:[\w.-]+(:\d{1,5})?$/.test(stun)) {
+        iceServers.push({urls:stun});
     }
     return { iceServers, iceTransportPolicy: required ? 'relay' : 'all', expiresAt };
 }

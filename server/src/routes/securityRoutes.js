@@ -4,6 +4,7 @@ const { authenticate } = require('../middleware/auth');
 const { Subscription } = require('../models/Push');
 const { vapid, subscriptionData } = require('../services/push');
 const { iceConfiguration, relayConfigured } = require('../services/relay');
+const mediaRoom = require('../services/mediaRoom');
 const User = require('../models/User');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
@@ -50,7 +51,10 @@ router.patch('/', route(async (req,res) => {
     req.app.get('io')?.to('user:'+req.userId).emit('privacyChanged',settings(user));
     res.json(settings(user));
 }));
-router.get('/ice', route(async (req,res) => res.json(iceConfiguration(req.user.relayOnly))));
+router.get('/ice', route(async (req,res) => {
+    res.set('Cache-Control','private, no-store');
+    res.json({...iceConfiguration(req.user.relayOnly),groupServer:mediaRoom.configured()});
+}));
 router.put('/push', route(async (req,res) => {
     check(vapid(),503,'Push notifications are not configured.');
     const data = subscriptionData(req.body);

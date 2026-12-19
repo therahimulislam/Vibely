@@ -34,6 +34,7 @@ function limiterStore(namespace, enabled = process.env.SOCKET_CLUSTER === '1') {
 }
 
 function validateDeployment() {
+    require('./mediaRoom').configured();
     if (process.env.NODE_ENV !== 'production') return;
     const {JWT_SECRET:a, REFRESH_SECRET:b, CLIENT_URL, CLIENT_URLS} = process.env;
     if (!a || !b || a===b || Math.min(a.length,b.length)<32) throw Error('Use separate JWT secrets of at least 32 characters.');

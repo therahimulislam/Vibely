@@ -74,7 +74,7 @@ function bindDirectCalls(io,socket,on,profile) {
             const caller = call.socket === socket.id;
             const peer = io.to(caller ? call.answerer : call.socket);
             if (event==='iceCandidate') peer.emit(event,{callId,candidate,senderId:from});
-            else if (event==='toggleMedia' && ['audio','video'].includes(type)) peer.emit('mediaToggled',{callId,type,enabled:!!enabled,userId:from});
+            else if (event==='toggleMedia' && ['audio','video','screen'].includes(type)) peer.emit('mediaToggled',{callId,type,enabled:!!enabled,userId:from});
             else if ((caller && event==='restartOffer' && validDescription(description,'offer')) ||
                 (!caller && event==='restartAnswer' && validDescription(description,'answer')) ||
                 (!caller && event==='restartRequest')) peer.emit(event,{callId,senderId:from,description});
