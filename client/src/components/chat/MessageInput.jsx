@@ -3,16 +3,16 @@ import { encryptChat, primeChat, stageSentContent, unstageSentContent } from '..
 import ShareMenu from './ShareMenu';
 import { LocationPanel } from './LocationSharing';
 import VoiceRecorder from './VoiceRecorder';
+import PhotoCamera from './PhotoCamera';
+import ActionIcon from '../ui/ActionIcon';
 import AttachmentPreview from './AttachmentPreview';
 import GifPicker from './GifPicker';
 import { mentionAt } from '../../utils/conversation';
 import useCallStore from '../../store/useCallStore';
 import PendingMessages from './PendingMessages';
-// client/src/components/chat/MessageInput.jsx
-// Message input with emoji picker, image upload, and floating send button
 
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
-import { ArrowUp, Smile, X, Paperclip, Plus, Minus, Mic, Reply } from 'lucide-react';
+import { X, Plus, Minus, Reply } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
@@ -57,6 +57,7 @@ export default function MessageInput({
     const [pollQuestion, setPollQuestion] = useState('');
     const [pollOptions, setPollOptions] = useState(['', '']);
     const [isRecording, setIsRecording] = useState(false);
+    const [showCamera, setShowCamera] = useState(false);
     const [voice, setVoice] = useState(null);
     const [uploadError, setUploadError] = useState('');
     const [dragging, setDragging] = useState(false);
@@ -103,6 +104,17 @@ export default function MessageInput({
     const mediaBlocked = isGroup && groupSettings?.allowMemberMedia === false && !isGroupAdmin;
     const pollBlocked = isGroup && groupSettings?.allowMemberPolls === false && !isGroupAdmin;
     const composerDisabled = disabled || adminOnlyMessages;
+    const canCapture = !composerDisabled && !busy && !isSending && !mediaBlocked && !media;
+    const showSend = Boolean(text.trim() || media || isSending);
+    const startCapture = mode => {
+        if (!canCapture) return;
+        setShowAttach(false);
+        setShowEmoji(false);
+        setShowGif(false);
+        setMention(null);
+        if (mode === 'photo') setShowCamera(true);
+        else setIsRecording(true);
+    };
     const formatDisappearingLabel = (hours) => {
         if (!hours) return 'Off';
         if (hours === 24) return '24h';
@@ -183,21 +195,35 @@ export default function MessageInput({
         };
     }, [chatId, text, savedDraftText, persistDraft]);
 
-    // Auto-resize textarea based on content
+    const fitDraft = useCallback(() => {
+        const field = inputRef.current;
+        if (!field || !field.clientWidth) return;
+        field.style.height = 'auto';
+        field.style.height = field.scrollHeight + 'px';
+    }, []);
+    useLayoutEffect(fitDraft, [fitDraft, text, isRecording]);
+    // Rotation and attachment previews can change the wrap width without a keystroke.
     useLayoutEffect(() => {
-        const el = inputRef.current;
-        if (!el) return;
-        el.style.height = 'auto';
-        const maxHeight = 128; // max-h-32 = 8rem = 128px
-        el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`;
-    }, [text, chatId]);
+        const field = inputRef.current;
+        let width = field.clientWidth;
+        const observer = new ResizeObserver(() => {
+            if (width === field.clientWidth) return;
+            width = field.clientWidth;
+            fitDraft();
+        });
+        observer.observe(field);
+        return () => observer.disconnect();
+    }, [fitDraft]);
 
     useEffect(() => () => {
         if (mediaPreview?.startsWith('blob:')) URL.revokeObjectURL(mediaPreview);
     }, [mediaPreview]);
 
     useEffect(() => {
-        if (busy || composerDisabled || mediaBlocked) setIsRecording(false);
+        if (busy || composerDisabled || mediaBlocked) {
+            setIsRecording(false);
+            setShowCamera(false);
+        }
     }, [busy, composerDisabled, mediaBlocked]);
 
     useEffect(() => {
@@ -313,7 +339,7 @@ export default function MessageInput({
         }
         const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
         if (uploadId.current?.intent !== intent || uploadId.current?.file !== file) {
-            const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled});
+            const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled, voice});
             uploadId.current = { intent, file, envelope };
         }
         return {...uploadId.current.envelope, replyTo:replyingTo?._id || null};
@@ -334,7 +360,7 @@ export default function MessageInput({
                 const sentFile = uploadId.current?.file || media;
                 const stagedBody = !viewOnceEnabled ? {
                     text: text.trim(),
-                    file: sentFile ? { mime: sentFile.type, name: sentFile.name, blob: sentFile } : undefined,
+                    file: sentFile ? { mime: sentFile.type, name: sentFile.name, blob: sentFile, voice } : undefined,
                     inline: true,
                     once: false,
                 } : null;
@@ -683,33 +709,11 @@ export default function MessageInput({
                     <strong className="truncate">{member.name}</strong><span className="muted truncate">@{member.username}</span>
                 </button>)}
             </div>}
+            {showCamera && canCapture && <PhotoCamera close={() => setShowCamera(false)}
+                choose={() => { setShowCamera(false); pick(false); }}
+                capture={file => { setShowCamera(false); selectFile(file); }}/>}
             {isRecording && <VoiceRecorder onDiscard={() => setIsRecording(false)} onReady={finishVoice} />}
             <div className="composer-bar" hidden={isRecording}>
-                <div className="flex items-end gap-0.5 sm:gap-1">
-                {/* Emoji toggle */}
-                <button
-                    aria-label="Emoji" onClick={() => { setShowEmoji(!showEmoji); setShowAttach(false); setShowGif(false); setMention(null); }}
-                    className={`icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px] flex-shrink-0 ${showEmoji ? 'bg-primary-500/20 text-primary-400' : ''}`}
-                    disabled={composerDisabled || isSending}
-                >
-                    <Smile className="w-4 h-4 opacity-70" />
-                </button>
-
-                {/* Attach Menu */}
-                <div className="relative">
-                    {showAttach && <ShareMenu close={() => setShowAttach(false)}
-                        pick={pick} mediaDisabled={!!media || mediaBlocked} schedule={startSchedule}
-                        location={() => setShowLocation(true)} gif={() => setShowGif(true)}
-                        poll={isGroup ? () => setShowPollComposer(true) : null} pollBlocked={pollBlocked}/>}
-                    <button
-                        onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); setShowGif(false); setMention(null); }}
-                        className={`icon-button !w-10 !h-10 sm:!w-[42px] sm:!h-[42px] flex-shrink-0 ${showAttach ? 'bg-primary-500/20 text-primary-400' : ''}`}
-                        title="Attach file" aria-expanded={showAttach}
-                        disabled={composerDisabled || isSending}
-                    >
-                        <Paperclip className="w-4 h-4 opacity-70" />
-                    </button>
-                </div>
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -718,8 +722,12 @@ export default function MessageInput({
                     className="hidden"
                 />
 
-                {/* Text input */}
-                <div className="flex-1 min-w-0">
+                <div className="composer-field">
+                    <button type="button" aria-label="Emoji" aria-expanded={showEmoji} className="composer-tool"
+                        onClick={() => { setShowEmoji(!showEmoji); setShowAttach(false); setShowGif(false); setMention(null); }}
+                        disabled={composerDisabled || isSending}>
+                        <ActionIcon name="smile" size={23}/>
+                    </button>
                     <textarea
                         aria-label="Message"
                         maxLength={16000}
@@ -746,36 +754,35 @@ export default function MessageInput({
                                 ? 'Accept this request to reply'
                                 : adminOnlyMessages
                                     ? 'Only admins can send messages right now'
-                                    : media ? 'Add a caption…' : 'Write a message...'
+                                    : media ? 'Add a caption…' : 'Message'
                         }
                         rows={1}
-                        className="input-glass py-2.5 sm:py-3 text-sm resize-none max-h-32 min-h-[44px] sm:min-h-[48px] overflow-y-auto"
-                        style={{ height: 'auto' }}
+                        className="composer-text"
                         disabled={composerDisabled || isRecording || isSending}
                     />
+                    <button type="button" title="Attach file" aria-label="Attach file" aria-expanded={showAttach}
+                        className="composer-tool" disabled={composerDisabled || isSending}
+                        onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); setShowGif(false); setMention(null); }}>
+                        <ActionIcon name="clip" size={23}/>
+                    </button>
+                    {!media && !mediaBlocked && <button type="button" className="composer-tool"
+                        aria-label="Open camera" aria-haspopup="dialog" disabled={!canCapture} onClick={() => startCapture('photo')}>
+                        <ActionIcon name="camera" size={23}/>
+                    </button>}
                 </div>
-
-                {!media && <button className="icon-button flex-shrink-0" aria-label="Record a voice message"
-                    disabled={composerDisabled || mediaBlocked || isSending || busy}
-                    onClick={() => {
-                        setShowAttach(false); setShowEmoji(false); setShowGif(false);
-                        setMention(null); setIsRecording(true);
-                    }}>
-                    <Mic size={19} />
+                {showSend ? <button type="button" className="send-button" aria-label="Send message"
+                    disabled={composerDisabled || isSending || isRecording || (media && mediaBlocked)} onClick={handleSend}>
+                    {isSending ? <span className="composer-spinner" role="status" aria-label="Sending"/> :
+                        <ActionIcon key="send" name="send" size={23}/>}
+                </button> : <button type="button" className="send-button" aria-label="Record a voice message"
+                    disabled={!canCapture} onClick={() => startCapture('voice')}>
+                    <ActionIcon key="mic" name="mic"/>
                 </button>}
-                <button
-                    aria-label="Send message"
-                    onClick={handleSend}
-                    disabled={composerDisabled || isSending || isRecording || (media && mediaBlocked) || (!text.trim() && !media)}
-                    className="send-button flex-shrink-0"
-                >
-                    {isSending ? (
-                        <span className="w-4.5 h-4.5 border-2 border-white/30 border-t-white rounded-full animate-spin block" style={{width:'18px',height:'18px'}} />
-                    ) : (
-                        <ArrowUp size={21} />
-                    )}
-                </button>
-            </div>
+                {showAttach && <ShareMenu close={() => setShowAttach(false)}
+                    pick={pick} mediaDisabled={!!media || mediaBlocked} schedule={startSchedule}
+                    location={() => setShowLocation(true)} gif={() => setShowGif(true)}
+                    record={showSend && canCapture ? () => startCapture('voice') : null}
+                    poll={isGroup ? () => setShowPollComposer(true) : null} pollBlocked={pollBlocked}/>}
             </div>
         </div>
     );

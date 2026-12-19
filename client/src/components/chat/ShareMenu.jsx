@@ -1,6 +1,7 @@
 import { BarChart3, CalendarClock, FileText, Image, MapPin, Sparkles, X } from 'lucide-react';
+import ActionIcon from '../ui/ActionIcon';
 
-export default function ShareMenu({ close, pick, schedule, location, gif, poll, mediaDisabled, pollBlocked }) {
+export default function ShareMenu({ close, pick, schedule, location, gif, record, poll, mediaDisabled, pollBlocked }) {
     const tools = [
         [Image, 'Gallery', 'mint', () => pick(false), mediaDisabled],
         [FileText, 'Document', 'blue', () => pick(true), mediaDisabled],
@@ -21,5 +22,8 @@ export default function ShareMenu({ close, pick, schedule, location, gif, poll, 
                     {label}
                 </button>)}
         </div>
+        {record && <button type="button" className="share-record" onClick={() => { close(); record(); }}>
+            <ActionIcon name="mic" size={18}/> Voice note
+        </button>}
     </div>;
 }

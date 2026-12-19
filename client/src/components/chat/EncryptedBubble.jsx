@@ -1,6 +1,7 @@
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import ImagePreview from './ImagePreview';
+import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import toast from 'react-hot-toast';
@@ -11,7 +12,7 @@ import { peekChat, readChat } from '../../utils/privateChat';
 import { downloadAttachment, resolveAttachmentMime } from '../../utils/media';
 import { unpack } from '../../utils/vault';
 
-function Attachment({ file, isOwn }) {
+function Attachment({ file, isOwn, messageId }) {
     const [url, setUrl] = useState('');
     const [showImage, setShowImage] = useState(false);
     const [imgFailed, setImgFailed] = useState(false);
@@ -60,6 +61,11 @@ function Attachment({ file, isOwn }) {
         downloadAttachment(url, file.name || 'attachment', blob);
     };
 
+    // Only render bounded recorder metadata from an encrypted attachment.
+    const {voice} = file;
+    const isNote = info.kind === 'audio' && Number.isFinite(voice?.duration) &&
+        voice.duration > 0 && voice.duration <= 3600 && Array.isArray(voice.peaks) &&
+        voice.peaks.length <= 48 && voice.peaks.every(n => Number.isFinite(n) && n >= 0 && n <= 100);
     const isVisualMedia = info.kind === 'image' || info.kind === 'video';
 
     return (
@@ -84,8 +90,9 @@ function Attachment({ file, isOwn }) {
                     <video className="block w-full max-h-[min(44dvh,360px)] object-contain" playsInline controls preload="metadata" src={url} />
                 </div>
             )}
-            {info.kind === 'audio' && (
-                <audio className="max-w-full mb-1" controls src={url} />
+            {info.kind === 'audio' && (isNote
+                ? <VoicePlayer src={url} voice={voice} id={messageId}/>
+                : <audio className="max-w-full mb-1" controls src={url} />
             )}
             <button
                 type="button"
@@ -93,7 +100,7 @@ function Attachment({ file, isOwn }) {
                 onClick={handleDownload}
                 aria-label={`Download ${file.name || 'file'}`}
             >
-                <span className="truncate flex-1 text-left">{file.name || 'Download'}</span>
+                <span className="truncate flex-1 text-left">{isNote ? 'Voice note' : file.name || 'Download'}</span>
                 <Download size={14} className="flex-shrink-0 opacity-90" />
             </button>
             {showImage && (
@@ -207,7 +214,7 @@ export default function EncryptedBubble({ message, isOwn = false, children }) {
     if (!content) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
     return <>
-        {content.file && <Attachment file={content.file} isOwn={isOwn} />}
+        {content.file && <Attachment file={content.file} isOwn={isOwn} messageId={_id} />}
         {content.text && <p dir="auto" className="msg-encrypted-caption text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
         <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>
     </>;

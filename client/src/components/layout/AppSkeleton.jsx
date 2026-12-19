@@ -120,11 +120,9 @@ export default function AppSkeleton() {
                 </div>
 
                 <div className="composer">
-                    <div className="composer-bar flex items-center gap-2">
-                        <span className="skeleton w-9 h-9 rounded-full flex-shrink-0" />
-                        <span className="skeleton w-9 h-9 rounded-full flex-shrink-0" />
-                        <span className="skeleton h-9 flex-1 rounded-full" />
-                        <span className="skeleton w-10 h-10 rounded-full flex-shrink-0" />
+                    <div className="composer-bar">
+                        <span className="skeleton h-12 flex-1 rounded-full" />
+                        <span className="skeleton w-12 h-12 rounded-full" />
                     </div>
                 </div>
             </div>

@@ -52,19 +52,21 @@ test('resizing keeps the active group open, preserves its draft and supports dar
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(history).toBeVisible();
     await expect(page.getByRole('searchbox')).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Send message' })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Record a voice message' })).toBeInViewport();
     await capture(page, 'mobile-dark');
     const input = page.getByRole('textbox', { name: 'Message', exact: true });
     await input.fill('I can bring one');
-    const write = page.waitForResponse(response => response.url().endsWith('/users/chat-draft') && response.request().method() === 'PUT');
+    await expect(page.getByLabel('Send message', {exact:true})).toBeInViewport();
+    const draft = () => page.evaluate(() => sessionStorage.getItem('vibely:drafts:v1'));
     await page.getByRole('button', { name: 'Back to chats' }).click();
-    expect((await write).ok()).toBeTruthy();
+    await expect.poll(draft).toBeTruthy();
     await page.reload();
     await page.getByRole('button', { name: /Weekend Club/ }).click();
     await expect(input).toHaveValue('I can bring one');
-    const cleared = page.waitForResponse(r => r.url().endsWith('/users/chat-draft') && r.request().method() === 'PUT');
+    const before = await draft();
     await input.fill('');
-    expect((await cleared).ok()).toBeTruthy();
+    await expect.poll(draft).not.toBe(before);
+    await expect(page.getByLabel('Record a voice message')).toBeInViewport();
 });
 
 test('two browser sessions recover one queued text and keep it in the right thread', async ({ browser, page, baseURL }) => {
@@ -206,9 +208,88 @@ test('mentions and keyboard search keep the surrounding conversation visible', a
     await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
-test('recording can be paused, discarded, previewed, sent and played in the thread', async ({ page }) => {
+test('composer switches actions and previews camera photos without sending', async ({page}) => {
+    await signIn(page,'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    const field = page.getByRole('textbox',{name:'Message',exact:true});
+    const button = name => page.getByRole('button',{name,exact:true});
+    const bar = page.locator('.composer-bar');
+    for (const width of [1280, 768, 320, 390]) {
+        await page.setViewportSize({width,height:800});
+        await expect(bar).toBeInViewport({ratio:1});
+        await expect(button('Record a voice message')).toBeInViewport({ratio:1});
+        const boxes = await Promise.all([button('Emoji'),field,button('Attach file'),button('Open camera'),
+            button('Record a voice message')].map(el=>el.boundingBox()));
+        boxes.slice(1).forEach((box,i)=>expect(box.x).toBeGreaterThanOrEqual(boxes[i].x+boxes[i].width-1));
+    }
+    await expect(button('Send message')).toHaveCount(0);
+    await field.fill('A double\nline caption');
+    await expect(button('Send message')).toBeVisible();
+    await expect(button('Record a voice message')).toHaveCount(0);
+
+    await button('Attach file').click();
+    await expect(button('Voice note')).toBeInViewport();
+    await expect(page.getByRole('group',{name:'Share and create'})).toBeInViewport({ratio:1});
+
+    await page.keyboard.press('Escape');
+    await button('Open camera').click();
+    const preview = page.getByRole('dialog',{name:'Camera'}).locator('video');
+    await expect(button('Take photo')).toBeEnabled();
+    const stream = await preview.evaluateHandle(video=>video.srcObject);
+    expect(await stream.evaluate(s=>s.getAudioTracks().length)).toBe(0);
+    await button('Switch camera').click();
+    await expect.poll(()=>stream.evaluate(s=>s.active)).toBe(false);
+    await expect(button('Take photo')).toBeEnabled();
+    const second = await preview.evaluateHandle(video=>video.srcObject);
+    await button('Take photo').click();
+    await expect.poll(()=>second.evaluate(s=>s.active)).toBe(false);
+    await expect(page.getByLabel('Attachment preview')).toContainText('Photo.jpg');
+    await expect(field).toHaveValue('A double\nline caption');
+    await expect(page.getByRole('log')).not.toContainText('line caption');
+    await button('Remove attachment').click();
+    await field.fill('');
+    await expect(button('Record a voice message')).toBeEnabled();
+    await button('Open camera').click();
+    await expect(button('Take photo')).toBeEnabled();
+    const third = await preview.evaluateHandle(video=>video.srcObject);
+    await page.keyboard.press('Escape');
+    await expect.poll(()=>third.evaluate(s=>s.active)).toBe(false);
+    await expect(page.getByLabel('Attachment preview')).toHaveCount(0);
+});
+
+test('camera access denied leaves the gallery and the draft available', async ({page}) => {
     await signIn(page, 'riya');
-    await page.getByRole('button', { name: /Weekend Club/ }).click();
+    await page.getByRole('button', {name:/Weekend Club/}).click();
+    await page.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied','NotAllowedError'); };
+    });
+    const field = page.getByRole('textbox',{name:'Message', exact:true});
+    await field.fill('Keep my draft');
+    await page.getByLabel('Open camera',{exact:true}).click();
+    await expect(page.getByText(/Allow camera access in your browser/)).toBeVisible();
+    await expect(page.getByLabel('Take photo')).toBeDisabled();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByLabel('Choose from gallery').click();
+    await (await chooser).setFiles('client/public/icons/vibely.svg');
+    await expect(page.getByLabel('Attachment preview')).toContainText('vibely.svg');
+    await expect(field).toHaveValue('Keep my draft');
+});
+
+// These flows send encrypted content. Provision the other participant's key
+// through a normal sign-in before exercising the sender's composer.
+async function enrollRecipient(browser, username) {
+    const peer = await browser.newPage();
+    try {
+        await Promise.all([
+            peer.waitForResponse(r=>r.url().endsWith('/security/key') && r.request().method()==='POST' && r.ok()),
+            signIn(peer, username),
+        ]);
+    } finally { await peer.close(); }
+}
+
+test('recording can be paused, discarded, previewed, sent and played in the thread', async ({ page, browser }) => {
+    await Promise.all([signIn(page, 'riya'), enrollRecipient(browser, 'mira')]);
+    await page.getByRole('button', { name: /Mira Shah/ }).click();
     const button = name => page.getByRole('button', { name, exact: true });
     await button('Record a voice message').click();
     await button('Discard recording').click();
@@ -236,8 +317,12 @@ test('recording can be paused, discarded, previewed, sent and played in the thre
     await expect(sent).toBeInViewport();
     await capture(page, 'voice-note');
     await page.getByLabel('Back to chats').click();
-    await page.getByRole('button', { name: /Weekend Club/ }).click();
+    await page.getByRole('button', { name: /Mira Shah/ }).click();
     await expect.poll(() => sent.locator('audio').evaluate(a => a.currentTime)).toBeGreaterThan(0.1);
+    // Reload to verify the waveform also comes from the encrypted attachment.
+    await page.reload();
+    await page.getByRole('button', { name: /Mira Shah/ }).click();
+    await expect(sent.locator('.wave-bars > i')).toHaveCount(48);
 });
 
 test('a lost upload response can be retried once, then the image can be zoomed', async ({ page }) => {
@@ -372,30 +457,31 @@ test('an invite survives login, waits for confirmation and supports browser Back
     await expect(page.getByRole('log')).toContainText('Lodhi Garden');
 });
 
-test('an unsynced text draft survives reload and retries after reconnect', async ({ page }) => {
+test('a private draft survives reload only in this tab without uploading its text', async ({ page }) => {
     await signIn(page, 'riya');
     const chat = page.getByRole('button', { name: /Tara Roy/ });
     await chat.click();
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-    await page.route('**/users/chat-draft', route => route.abort('failed'));
+    const draftWrites = [];
+    page.on('request', req => {
+        if (req.url().endsWith('/users/chat-draft')) draftWrites.push(req.method());
+    });
     const privateDraft = 'Meet at the library tomorrow';
     await composer.fill(privateDraft);
-    await expect(page.getByText('Draft waiting to sync')).toBeVisible();
     const encrypted = () => page.evaluate(() => sessionStorage.getItem('vibely:drafts:v1'));
     await expect.poll(encrypted).toBeTruthy();
     expect(await encrypted()).not.toContain(privateDraft);
-    await page.unroute('**/users/chat-draft');
-    const write = page.waitForResponse(r => r.url().endsWith('/users/chat-draft') && r.request().method() === 'PUT');
     await page.reload();
-    expect((await write).ok()).toBeTruthy();
     await chat.click();
     await expect(composer).toHaveValue(privateDraft);
-    await expect.poll(encrypted).toBeNull();
+    const stored = await encrypted();
     await composer.fill('');
+    await expect.poll(encrypted).not.toBe(stored);
+    expect(draftWrites).toEqual([]);
 });
 
-test('touch reply ignores vertical scrolling and links back to the source at 320 px', async ({ page }) => {
-    await signIn(page, 'riya');
+test('touch reply ignores vertical scrolling and links back to the source at 320 px', async ({ page, browser }) => {
+    await Promise.all([signIn(page, 'riya'), enrollRecipient(browser, 'ayaan')]);
     await page.setViewportSize({ width: 320, height: 700 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.getByRole('button', { name: /Ayaan Ali.*Sunday/ }).click();
@@ -415,7 +501,7 @@ test('touch reply ignores vertical scrolling and links back to the source at 320
     await field.press('Enter');
     await page.getByRole('log').getByRole('button', { name: /See you on Sunday/ }).click();
     await expect(page.locator('.jump-highlight')).toContainText('See you on Sunday');
-    await expect(page.getByLabel('Send message')).toBeInViewport();
+    await expect(page.getByLabel('Record a voice message')).toBeInViewport();
 });
 
 test('video streams resume after a camera toggle and release after hangup', async ({ page, browser }) => {
@@ -931,10 +1017,10 @@ test('two fresh tabs publish the same automatic key and reuse it without a secon
     }
 });
 
-test('emoji search and local scheduling support editing and cancelling on a phone',async({page})=>{
+test('emoji search and encrypted scheduling support composing and cancelling on a phone',async({page,browser})=>{
     await page.setViewportSize({width:390,height:844});
-    await signIn(page,'riya');
-    await page.getByRole('button',{name:/Weekend Club/}).click();
+    await Promise.all([signIn(page,'riya'), enrollRecipient(browser, 'ira')]);
+    await page.getByRole('button',{name:/Ira Kapoor/}).click();
     const message=page.getByRole('textbox',{name:'Message',exact:true});
     await message.fill('Meet for ');
     await page.getByRole('button',{name:'Emoji',exact:true}).click();
@@ -948,14 +1034,14 @@ test('emoji search and local scheduling support editing and cancelling on a phon
     await schedule.getByRole('button',{name:/Tomorrow/}).click();
     await expect(schedule.locator('input[type=time]')).toHaveValue('09:00');
     await capture(page,'schedule-mobile');
+    await expect(schedule.getByLabel('Scheduled text')).toHaveValue(/Meet for ☕/);
+    await schedule.getByLabel('Scheduled text').fill('Tomorrow morning');
     await schedule.getByText('Schedule it').click();
     const queue=page.getByRole('button',{name:/Scheduled \(1\)/});
     await queue.click();
-    await page.getByLabel('Edit scheduled message',{exact:true}).click();
-    await page.getByLabel('Scheduled text').fill('Tomorrow morning');
-    await page.getByText('Save changes',{exact:true}).click();
-    await queue.click();
-    await expect(page.getByText('Tomorrow morning',{exact:true})).toBeVisible();
+    const scheduled = page.getByRole('dialog',{name:'Scheduled messages'});
+    await expect(scheduled).toContainText('Encrypted message');
+    await expect(scheduled).not.toContainText('Tomorrow morning');
     await page.getByLabel('Remove scheduled message').click();
     await page.getByRole('button',{name:'Remove',exact:true}).click();
     await expect(queue).toHaveCount(0);
@@ -1825,7 +1911,7 @@ test('mandatory encryption waits for enrollment and keeps normal text and drafts
         page.on('websocket', ws => ws.on('framesent', frame => requests.push(String(frame.payload))));
         await signIn(page, 'dina', /Isla Park/);
         await page.getByRole('button',{name:/Isla Park/}).first().click();
-        const composer = page.getByPlaceholder('Write a message...');
+        const composer = page.getByRole('textbox',{name:'Message',exact:true});
         await composer.fill(secret);
         await page.waitForTimeout(900);
         await composer.press('Enter');
@@ -2134,7 +2220,7 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
 
         // 2. Sending encrypted text displays immediately without "Decrypting…".
         const note = 'Instant note ' + randomUUID();
-        const composer = page.getByPlaceholder('Write a message...');
+        const composer = page.getByRole('textbox',{name:'Message',exact:true});
         await composer.fill(note);
         await composer.press('Enter');
         await expect(page.getByRole('log').getByText(note, { exact: true })).toBeVisible();
@@ -2284,7 +2370,7 @@ test('offline call rings when callee comes online with ringtone, and second brow
         await expect.poll(() => second.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
         await second.getByRole('button', { name: /Alex Soto/ }).first().click();
         const multiMsg = 'From second browser ' + randomUUID();
-        const composer = second.getByPlaceholder('Write a message...');
+        const composer = second.getByRole('textbox',{name:'Message',exact:true});
         await composer.fill(multiMsg);
         await composer.press('Enter');
         await expect(second.getByText(/Open Privacy & recovery/)).toHaveCount(0);

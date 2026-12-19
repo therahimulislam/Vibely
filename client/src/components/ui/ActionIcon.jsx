@@ -1,5 +1,17 @@
 // Shared silhouettes for the controls in the conversation and the call dock.
 const icons = {
+    smile: <>
+        <circle cx="12" cy="12" r="9.55"/>
+        <path d="M8 14.1a4.9 4.9 0 0 0 8 0"/>
+        <path d="M8.7 9.4v.2m6.6-.2v.2" strokeWidth="2.35"/>
+    </>,
+    clip: <path d="m20.4 11.2-8.5 8.5a5.8 5.8 0 0 1-8.2-8.2l8.4-8.3a4 4 0 1 1 5.6 5.6l-8.3 8.3a2.2 2.2 0 1 1-3.1-3.2l7.6-7.5"/>,
+    camera: <>
+        <path d="M2 10q0-3.4 3.4-3.4h1.4L8 4.8Q8.5 4 9.6 4h4.8q1.1 0 1.6.8l1.2 1.8h1.4Q22 6.6 22 10v6.5q0 3.5-3.5 3.5h-13Q2 20 2 16.5Z"/>
+        <circle cx="12" cy="13" r="3.65"/>
+        <circle cx="18.6" cy="9.8" r=".94" fill="currentColor" stroke="none"/>
+    </>,
+    send: <path fill="currentColor" stroke="none" d="M21.8 4.1c.4-1.5-.6-2.4-2-1.9L2.9 8.9c-1.4.6-1.4 1.9.1 2.5l5.3 1.9 8.4-6.4c.4-.3.7.1.4.5l-6.6 8.1 2.4 5.2c.7 1.5 2.1 1.4 2.6-.1Z"/>,
     mic: <>
         <rect x="8.4" y="2" width="7.2" height="12.6" rx="3.6" fill="currentColor" stroke="none"/>
         <path d="M5.1 10.8v.6a6.9 6.9 0 0 0 13.8 0v-.6M12 18.3v3.1"/>
