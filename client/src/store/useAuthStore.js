@@ -4,7 +4,7 @@ import { getDeviceId, getDeviceInfo } from '../utils/deviceUtils';
 
 import { seal, readSealed } from '../utils/tabStorage';
 
-let draftWrites = Promise.resolve();
+
 let draftVersion = 0;
 const unsynced = new Map();
 const draftKey = 'vibely:drafts:v1';
@@ -33,25 +33,6 @@ async function recoverDrafts(user) {
         user.preferences = { ...user.preferences, chatDrafts: Array.from(drafts.values()) };
     } catch { /* Another login cannot restore these drafts. */ }
 }
-
-function queueDraft(owner, entry) {
-    const write = async () => {
-        const current = () => useAuthStore.getState().user?._id === owner && unsynced.get(entry.chatId) === entry;
-        if (!current()) return;
-        try {
-            await api.put('/users/chat-draft', { chatId: entry.chatId, text: entry.text }, { timeout: 10000 });
-        } catch (error) {
-            if (![400, 403, 404].includes(error.response?.status)) throw error;
-        }
-        if (current()) {
-            unsynced.delete(entry.chatId);
-            savePending(owner);
-        }
-    };
-    draftWrites = draftWrites.then(write, write);
-    return draftWrites;
-}
-
 
 const useAuthStore = create((set, get) => ({
     user: null,
@@ -255,6 +236,7 @@ const useAuthStore = create((set, get) => ({
                     preferences: {
                         ...(state.user?.preferences || {}),
                         ...(data.user?.preferences || {}),
+                        chatDrafts:state.user?.preferences?.chatDrafts || [],
                         chatFolders: data.chatFolders || data.user?.preferences?.chatFolders || [],
                     },
                 },
@@ -275,6 +257,7 @@ const useAuthStore = create((set, get) => ({
                     preferences: {
                         ...(state.user?.preferences || {}),
                         ...(data.user?.preferences || {}),
+                        chatDrafts:state.user?.preferences?.chatDrafts || [],
                         chatNotifications: data.user?.preferences?.chatNotifications || [],
                     },
                 },
@@ -288,20 +271,14 @@ const useAuthStore = create((set, get) => ({
     saveChatDraft: async (chatId, text) => {
         const owner = get().user?._id;
         if (!owner) return;
-        // Update the local preview immediately, including a switch before the request resolves.
+        // This tab owns the draft. Never send draft text to the service.
         const drafts = (get().user.preferences?.chatDrafts || []).filter(item => item.chatId !== chatId);
         if (text.trim()) drafts.push({ chatId, text });
         get().updateUser({ preferences: { chatDrafts: drafts } });
         const entry = { chatId, text, savedAt: Date.now() };
         unsynced.set(chatId, entry);
-        savePending(owner);
-        await queueDraft(owner, entry);
+        await savePending(owner);
         return drafts;
-    },
-
-    retryDrafts: () => {
-        const owner = get().user?._id;
-        if (owner) for (const entry of unsynced.values()) queueDraft(owner, entry).catch(() => {});
     },
 
     addContact: async (userId, preferredName = '') => {
@@ -343,7 +320,6 @@ const useAuthStore = create((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') {
-    window.addEventListener('online', () => useAuthStore.getState().retryDrafts());
     window.addEventListener('vibely:logout', () => {
         unsynced.clear();
         savePending(null);

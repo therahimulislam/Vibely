@@ -1,3 +1,5 @@
+const opaque = require('./opaque');
+let signingKey, readingKey;
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
@@ -31,6 +33,14 @@ before(async()=>{
     }
     alice=await login('alice');
     bob=await login('bobby');
+    const {generateIdentity,unlockIdentity} = await import('../../client/src/utils/vault.js');
+    const secret='local recovery phrase for testing';
+    const [a,b]=await Promise.all([generateIdentity(alice.user._id,secret),generateIdentity(bob.user._id,secret)]);
+    await request('security/key',alice,'POST',{publicKey:a.publicKey});
+    await request('security/key',bob,'POST',{publicKey:b.publicKey});
+    await request('security/key',alice,'POST',{publicKey:b.publicKey},409);
+    signingKey = await unlockIdentity(alice.user._id,secret,a.backup,a.keyId);
+    readingKey = await unlockIdentity(bob.user._id,secret,b.backup,b.keyId);
     chat=await Chat.create({participants:[alice.user._id,bob.user._id]});
 });
 after(async()=>{
@@ -96,13 +106,8 @@ test('relay credentials are scoped, time limited and never downgrade a relay-onl
 });
 
 test('sealed delivery keeps envelopes out of history, checks membership and rejects forwarding',async()=>{
-    const {generateIdentity,unlockIdentity,seal,unseal} = await import('../../client/src/utils/vault.js');
-    const secret='local recovery phrase for testing';
-    const [a,b]=await Promise.all([generateIdentity(alice.user._id,secret),generateIdentity(bob.user._id,secret)]);
-    await request('security/key',alice,'POST',{publicKey:a.publicKey});
-    await request('security/key',bob,'POST',{publicKey:b.publicKey});
-    await request('security/key',alice,'POST',{publicKey:b.publicKey},409);
-    const id = await unlockIdentity(alice.user._id,secret,a.backup,a.keyId);
+    const {seal,unseal} = await import('../../client/src/utils/vault.js');
+    const id = signingKey;
     const api = 'security/letters/';
     const {members} = await request('security/keys/'+chat.id,alice);
     const payload = await seal(id,chat.id,members,'highly private',null);
@@ -113,11 +118,23 @@ test('sealed delivery keeps envelopes out of history, checks membership and reje
     const history = await request('messages/'+chat.id,bob);
     assert.equal(JSON.stringify(history).includes(payload.ciphertext),false);
     const letter=await request(api+message._id,bob);
-    const recipient=await unlockIdentity(bob.user._id,secret,b.backup,b.keyId);
+    const recipient=readingKey;
     assert.equal((await unseal(recipient,letter,message)).text,'highly private');
     await assert.rejects(unseal(recipient,{...letter,chatId:randomUUID()},message));
     await assert.rejects(unseal(recipient,{...letter,ciphertext:letter.ciphertext.slice(0,-32)},message));
     await request('messages/'+message._id+'/forward',bob,'POST',{chatId:chat.id},400);
+    const once = await seal(id,chat.id,members,'caption',new File(['photo'],'photo.png',{type:'image/png'}),{inline:true,once:true});
+    const response = await request(api+chat.id,alice,'POST',{...once,inline:true,once:true},201);
+    const url = api+response.message._id;
+    await request(url,bob,'GET',null,403);
+    await request(url+'/open',alice,'POST',{},403);
+    const attempts = await Promise.all([1,2].map(()=>fetch(app.url+'/api/'+url+'/open',{
+        method:'POST',headers:{Authorization:'Bearer '+bob.accessToken},
+    })));
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,410]);
+    const opened = await attempts.find(r=>r.ok).json();
+    assert.equal((await unseal(recipient,opened,response.message)).text,'caption');
+    await request('messages/'+response.message._id+'?type=everyone',alice,'DELETE');
     await Chat.updateOne({_id:chat.id},{$pull:{participants:bob.user._id}});
     try { await request(api+message._id,bob,'GET',null,404); }
     finally { await Chat.updateOne({_id:chat.id},{$push:{participants:bob.user._id}}); }
@@ -185,8 +202,8 @@ test('two Socket.IO servers share delivery, call signaling, rate limits and sess
         caller.emit('typing',{chatId:chat.id});
         caller.emit('stopTyping',{chatId:chat.id});
         const message=wait(peer,'receiveMessage');
-        caller.emit('sendMessage',{chatId:chat.id,clientMessageId:randomUUID(),text:'Across replicas'});
-        assert.equal((await message).message.text,'Across replicas');
+        caller.emit('sendMessage',{chatId:chat.id,...await opaque(chat)});
+        assert.equal((await message).message.type,'sealed');
         const receipts = new Set();
         const receive = ({message})=>receipts.add(message._id);
         peer.on('receiveMessage',receive);
@@ -195,7 +212,7 @@ test('two Socket.IO servers share delivery, call signaling, rate limits and sess
         for (let batch=0;batch<8;batch++) await Promise.all(Array.from({length:4},async()=>{
             const start = performance.now();
             const ack = await caller.timeout(8000).emitWithAck('sendMessage',{
-                chatId:chat.id,clientMessageId:randomUUID(),text:'Replica delivery check',
+                chatId:chat.id,...await opaque(chat),
             });
             assert.ok(ack.message?._id);
             sent.push(ack.message._id);
@@ -285,6 +302,10 @@ test('encrypted database snapshot restores to empty storage, excluding live sess
     const file=path.join(tmp,'test.vibelydb');
     const key=randomBytes(32);
     await Message.create({chatId:chat.id,senderId:bob.user._id,text:'archive evidence'});
+    const {store} = require('../src/services/cipherParts');
+    const ref = await store(chat._id,'message','a'.repeat(4194305));
+    const abandoned = await store(chat._id,'plan','b'.repeat(12001));
+    await Message.create({chatId:chat._id,senderId:bob.user._id,type:'sealed',privateEnvelope:{ciphertext:ref}});
     const share = await Message.create({chatId:chat.id,senderId:bob.user._id,type:'location',
         liveUntil:new Date(Date.now()+600000),locationPoint:{latitude:10,longitude:20}});
     await Message.create({chatId:chat.id,senderId:bob.user._id,text:'expired',expiresAt:new Date(0)});
@@ -299,6 +320,8 @@ test('encrypted database snapshot restores to empty storage, excluding live sess
         await assert.rejects(restore(target,damaged,key));
         assert.equal((await target.listCollections().toArray()).length,0);
         await restore(target,file,key);
+        assert.equal(await target.collection('cipherparts').countDocuments({ref}),2);
+        assert.equal(await target.collection('cipherparts').countDocuments({ref:abandoned}),0);
         assert.equal(await target.collection('messages').countDocuments({text:'expired'}),0);
         assert.equal(await target.collection('messages').countDocuments({text:'archive evidence'}),1);
         assert.equal((await target.collection('messages').findOne({_id:share._id})).locationPoint,undefined);
@@ -367,22 +390,27 @@ test('new direct chats require recipient approval across every send path, includ
     const path='chats/'+chatId+'/request';
     await request(path,alice,'PATCH',{action:'accept'},403);
     for(const account of [alice,peer]){
-        await request('messages/send',account,'POST',{chatId,text:'test'},403);
+        await request('messages/send',account,'POST',{chatId,text:'test'},400);
         await request('messages/location',account,'POST',{chatId,latitude:1,longitude:2,accuracy:3,minutes:0},403);
-        await request('messages/scheduled',account,'POST',{chatId,text:'test',scheduledFor:new Date(Date.now()+60000)},403);
+        await request('security/letters/'+chatId,account,'POST',{},404);
+        await request('messages/scheduled',account,'POST',{chatId,text:'test',scheduledFor:new Date(Date.now()+60000)},400);
     }
     const upload=new FormData();
     upload.append('chatId',chatId);
     upload.append('media',new Blob(['test'],{type:'text/plain'}),'test.txt');
     const denied=await fetch(app.url+'/api/messages/send',{method:'POST',body:upload,headers:{Authorization:'Bearer '+alice.accessToken}});
-    assert.equal(denied.status,403);
+    assert.equal(denied.status,400);
     const source=await Message.create({chatId:chat.id,senderId:alice.user._id,text:'source'});
-    await request('messages/'+source.id+'/forward',alice,'POST',{chatId},403);
+    await request('messages/'+source.id+'/forward',alice,'POST',{chatId},400);
     assert.equal(await Message.countDocuments({chatId}),0);
     const accepted=await request(path,peer,'PATCH',{action:'accept'});
     assert.equal(accepted.chat.acceptedBy,person.id);
     assert.ok(accepted.chat.acceptedAt);
-    const {message}=await request('messages/send',alice,'POST',{chatId,text:'hello'},201);
+    const {generateIdentity} = await import('../../client/src/utils/vault.js');
+    const {publicKey} = await generateIdentity(peer.user._id,'local fixture passphrase');
+    await request('security/key',peer,'POST',{publicKey});
+    const thread = await Chat.findById(chatId);
+    const {message}=await request('security/letters/'+chatId,alice,'POST',await opaque(thread),201);
     await Promise.all([alice,peer].map(user=>request('messages/'+message._id+'/react',user,'POST',{emoji:'❤️'})));
     assert.equal((await Message.findById(message._id)).reactions.length,2);
     await request('messages/'+message._id+'/react',alice,'POST',{emoji:'❤️'});
@@ -399,7 +427,7 @@ test('new direct chats require recipient approval across every send path, includ
     assert.equal((await request('messages/pins/'+chatId,alice)).pinnedMessages.length,0);
     assert.equal((await request('chats',alice)).chats.find(row=>row._id===chatId).lastMessage,null);
     assert.equal((await request('messages/'+chatId,peer)).messages.length,1);
-    await request('messages/send',peer,'POST',{chatId,text:'new message'},201);
+    await request('security/letters/'+chatId,peer,'POST',await opaque(thread),201);
     assert.equal((await request('messages/'+chatId,alice)).messages.length,1);
 });
 
@@ -436,15 +464,14 @@ test('location access, fixed pins, live updates and revocation stay inside the o
     const group = await Chat.create({isGroup:true,groupName:'Walk',groupOwner:alice.user._id,
         participants:[alice.user._id,bob.user._id]});
     const point = { latitude:28.5945, longitude:77.22, accuracy:12 };
-    const send = (minutes,extra={},status=201) => request('messages/location',alice,'POST',
-        {chatId:group.id,...point, minutes, ...extra},status);
-    await send(11,{},400);
-    await send(10,{latitude:100},400);
-    await send(0,{longitude:null},400);
+    const send = async minutes => request('messages/location',alice,'POST',
+        {chatId:group.id,envelope:await opaque(await Chat.findById(group.id)),minutes},201);
+    await request('messages/location',alice,'POST',{chatId:group.id,minutes:0,...point},400);
+    await request('messages/location',alice,'POST',{chatId:group.id,minutes:11,envelope:await opaque(group)},400);
     const fixed = (await send(0)).message;
     const path = id => 'messages/'+id+'/location';
     assert.equal(fixed.locationPoint,undefined);
-    assert.equal((await request(path(fixed._id),bob)).latitude,point.latitude);
+    assert.ok((await request(path(fixed._id),bob)).envelope.ciphertext);
     await request(path(fixed._id),alice,'PATCH',point,400);
     await request('messages/'+fixed._id+'/forward',bob,'POST',{chatId:chat.id},400);
     const {message} = await send(10);
@@ -454,9 +481,11 @@ test('location access, fixed pins, live updates and revocation stay inside the o
     assert.ok(Math.abs(Date.parse(message.liveUntil)-Date.now()-600000)<5000);
     await request(location,bob,'PATCH',point,403);
     await request(location,bob,'DELETE',null,404);
-    await request(location,alice,'PATCH',{...point,longitude:-73.529});
+    const update = await opaque(group);
+    await request(location,alice,'PATCH',{envelope:update});
     const current=await request(location,bob);
-    assert.equal(current.longitude,-73.529);
+    assert.deepEqual(current.envelope,update);
+    assert.equal(current.longitude,undefined);
     assert.equal(current.audience,undefined);
     const history=await request('messages/'+group.id,bob);
     assert.equal(JSON.stringify(history).includes('latitude'),false);
@@ -474,7 +503,7 @@ test('location access, fixed pins, live updates and revocation stay inside the o
     const joined = await login('walker');
     await Chat.updateOne({_id:group.id},{$push:{participants:newcomer._id}});
     await request(path(fixed._id),joined,'GET',null,403);
-    await Chat.updateOne({_id:group.id},{$set:{'groupSettings.adminOnlyMessages':true}});
+    await Chat.updateOne({_id:group.id},{$pull:{participants:newcomer._id},$set:{'groupSettings.adminOnlyMessages':true}});
     await request('messages/location',bob,'POST',{...point,chatId:group.id,minutes:10},403);
 
     for (const minutes of [30,60,480,720]) {
@@ -493,30 +522,71 @@ test('location access, fixed pins, live updates and revocation stay inside the o
     await request('messages/'+fixed._id+'?type=everyone',alice,'DELETE');
     assert.equal((await Message.findById(fixed._id).select('+locationPoint')).locationPoint,undefined);
 });
-test('scheduled media keeps its original upload mode and caption through delivery', async () => {
-    const { dispatchDueScheduledMessages } = require('../src/services/cronService');
-    const thread = await Chat.create({ participants:[alice.user._id,bob.user._id] });
-    for (const [mime, name, mode, expected] of [
-        ['image/png','photo.png','auto','image'], ['video/mp4','video.mp4','auto','video'],
-        ['video/mp4','original.mp4','document','document'], ['audio/mpeg','song.mp3','document','document'],
-    ]) {
-        const body = new FormData();
-        body.append('chatId',thread.id);
-        body.append('text','Scheduled '+name);
-        body.append('scheduledFor',new Date(Date.now()+3600000).toISOString());
-        body.append('type',mode);
-        body.append('media',new Blob([name],{type:mime}),name);
-        const response = await fetch(app.url+'/api/messages/scheduled',{method:'POST',body,
-            headers:{Authorization:'Bearer '+alice.accessToken}});
-        assert.equal(response.status,201);
-        const { scheduledMessage } = await response.json();
-        assert.equal(scheduledMessage.type,expected);
-        assert.equal(scheduledMessage.mediaResourceType,mode==='document'?'raw':expected);
+test('scheduled media protects its name, bytes and caption through delivery', async () => {
+    const {dispatchDueScheduledMessages} = require('../src/services/cronService');
+    const {seal,unseal,unpack} = await import('../../client/src/utils/vault.js');
+    const thread = await Chat.create({participants:[alice.user._id,bob.user._id]});
+    const {members} = await request('security/keys/'+thread.id,alice);
+    for (const [type,name] of [['image/png','photo.png'],['video/mp4','video.mp4'],['audio/mpeg','song.mp3']]) {
+        const payload = await seal(signingKey,thread.id,members,'Scheduled '+name,new File([name],name,{type}));
+        const {scheduledMessage} = await request('security/letters/'+thread.id,alice,'POST',
+            {...payload,scheduledFor:new Date(Date.now()+3600000)},201);
+        assert.equal(scheduledMessage.type,'sealed');
+        assert.equal(JSON.stringify(scheduledMessage).includes(name),false);
         await mongoose.models.ScheduledMessage.updateOne({_id:scheduledMessage._id},{$set:{scheduledFor:new Date(0)}});
         await dispatchDueScheduledMessages(app.io);
-        const row = await Message.findOne({chatId:thread.id,fileName:name});
-        assert.equal(row.type,expected);
-        assert.equal(row.text,'Scheduled '+name);
-        assert.ok(row.protectedMedia);
+        const row = await Message.findOne({clientMessageId:payload.clientMessageId});
+        assert.equal(row.type,'sealed');
+        assert.equal(row.text,'');
+        const envelope = await request('security/letters/'+row.id,bob);
+        const body = await unseal(readingKey,envelope,{chatId:thread.id,senderId:alice.user._id,clientMessageId:payload.clientMessageId});
+        assert.equal(body.text,'Scheduled '+name);
+        assert.equal(body.file.name,name);
+        assert.equal(body.file.mime,type);
+        assert.equal(Buffer.from(unpack(body.file.bytes)).toString(),name);
     }
+});
+
+test('25 MiB encrypted attachment survives upload, storage and verified download', async () => {
+    const {seal,unseal,unpack,MAX_FILE_BYTES} = await import('../../client/src/utils/vault.js');
+    assert.equal(MAX_FILE_BYTES,25 * 1024 ** 2);
+    const thread = await Chat.create({participants:[alice.user._id,bob.user._id]});
+    const {members} = await request('security/keys/'+thread.id,alice);
+    await assert.rejects(seal(signingKey,thread.id,members,'',{size:MAX_FILE_BYTES+1}), /25 MB/);
+    const bytes = randomBytes(MAX_FILE_BYTES);
+    const payload = await seal(signingKey,thread.id,members,'',new File([bytes],'exact.bin'));
+    const {message} = await request('security/letters/'+thread.id,alice,'POST',payload,201);
+    const row = await Message.findById(message._id).select('+privateEnvelope');
+    assert.match(row.privateEnvelope.ciphertext,/^message:/);
+    const envelope = await request('security/letters/'+message._id,bob);
+    const body = await unseal(readingKey,envelope,message);
+    assert.ok(bytes.equals(unpack(body.file.bytes)));
+    await request('messages/'+message._id+'?type=everyone',alice,'DELETE');
+    const Part = mongoose.model('CipherPart');
+    await Part.updateMany({chatId:thread.id},{$set:{checkedAt:new Date(0)}});
+    await require('../src/services/cipherParts').collect();
+    assert.equal(await Part.countDocuments({chatId:thread.id}),0);
+});
+
+test('11,000 includes the owner and large plan fields are stored outside group history', async () => {
+    const {validEnvelope,MAX_MEMBERS} = require('../src/services/encryptedContent');
+    assert.equal(MAX_MEMBERS,11000);
+    const members = Array.from({length:11000},()=>({id:new mongoose.Types.ObjectId().toString(),keyId:randomBytes(32).toString('hex')}));
+    const value = {clientMessageId:randomUUID(),ciphertext:randomBytes(3000000).toString('base64'),
+        recipients:members.map(m=>[m.id,m.keyId])};
+    assert.equal(validEnvelope(value,members),true);
+    const extra = {id:alice.user._id,keyId:'x'};
+    assert.equal(validEnvelope({...value,recipients:[...value.recipients,[extra.id,extra.keyId]]},[...members,extra]),false);
+    await request('chats/group',alice,'POST',{name:'Too many',participants:members.map(m=>m.id)},409);
+    const group = await Chat.create({isGroup:true, groupName:'At capacity',groupOwner:alice.user._id,
+        participants:[alice.user._id,...members.slice(1).map(m=>m.id)]});
+    await request('chats/group/add',alice,'PUT',{chatId:group.id,userId:bob.user._id},409);
+    const small = await Chat.create({isGroup:true,groupName:'Encoded',groupOwner:alice.user._id,
+        participants:[alice.user._id,bob.user._id],plansEnabled:true});
+    const path = 'planning/'+small.id;
+    const title = 'vibely-plan-v1:'+JSON.stringify({...await opaque(small),ciphertext:value.ciphertext,sender:alice.user._id});
+    const {decisions} = await request(path,alice,'POST',{action:'decide',title});
+    assert.match(decisions[0].title,/^plan:/);
+    const field = await request(path+'/fields/'+decisions[0].title.slice(5),bob);
+    assert.equal(field.value===title,true);
 });

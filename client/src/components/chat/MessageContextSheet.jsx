@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {
-    CalendarDays, ListChecks, Bookmark, Clock3, Edit3, Forward, Info, Pin, PinOff,
+    CalendarDays, ListChecks, Bookmark, Clock3, Info, Pin, PinOff,
     Reply, SmilePlus, Star, Trash2,
 } from 'lucide-react';
 import Sheet from '../ui/Sheet';
@@ -22,10 +22,8 @@ export default function MessageContextSheet({
         [Info,'Message details',onInfo],
         [isPinned?PinOff:Pin,isPinned?'Unpin':'Pin',onPin],
         [Star,isStarred?'Unstar':'Star',onStar],
-        [Forward,'Forward',!message.viewOnce?.enabled && message.type!=='sealed' && onForward],
         [Bookmark,'Bookmark',onBookmark],
         [Clock3,'Remind me',onRemind],
-        [Edit3,'Edit',isOwn && canEdit && onEdit],
         [CalendarDays,'Make a plan',onPlan],
         [CalendarDays,'Update plan',onEditPlan],
         [ListChecks,'Record decision',onDecision],

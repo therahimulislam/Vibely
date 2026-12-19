@@ -146,7 +146,6 @@ const bindSocketListeners = () => {
     };
     renewTimer = setInterval(renew, 12 * 60 * 1000);
     socket.on('connect', async () => {
-        useAuthStore.getState().retryDrafts();
         useOutbox.getState().connect(socket);
         if (connectedBefore) {
             const chatId = useChatStore.getState().activeChat?._id;
@@ -357,8 +356,8 @@ const useSocket = () => {
         socketInstance.emit('deleteMessage', { messageId, chatId, recipientId, type });
     }, []);
 
-    const emitEditMessage = useCallback((messageId, text, recipientId) => {
-        socketInstance?.emit('editMessage', { messageId, text, recipientId });
+    const emitEditMessage = useCallback(() => {
+        toast.error('Legacy messages cannot be edited. Send a new encrypted message.');
     }, []);
 
     return {

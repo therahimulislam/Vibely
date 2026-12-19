@@ -22,11 +22,10 @@ function handler(action) {
     };
 }
 
-function coordinates({ latitude, longitude, accuracy }) {
-    if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
-        !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
-        !Number.isFinite(accuracy) || accuracy < 0) fail(400, 'Invalid location');
-    return { latitude, longitude, accuracy: Math.round(accuracy), sampledAt: new Date() };
+async function coordinates(chat, body) {
+    const {validEnvelope, directory, envelopeFields} = require('../services/encryptedContent');
+    if (!validEnvelope(body.envelope, await directory(chat), 6 * 1024 ** 2)) fail(400, 'Encrypted coordinates required');
+    return {envelope:envelopeFields(body.envelope), sampledAt:new Date()};
 }
 
 function validUntil(end) {
@@ -38,7 +37,9 @@ exports.share = handler(async (req, res) => {
     if (!validId(chatId) || (minutes !== 0 && !durations.has(minutes))) fail(400, 'Invalid sharing options');
     const chat = await Chat.findOne({ _id: chatId, participants: req.userId });
     if (!chat) fail(403, 'Conversation unavailable');
-    const locationPoint = { ...coordinates(req.body), audience: chat.participants };
+    await assertDirectAccess(chat);
+    await require('../utils/chatRules').ensureCanPostInGroup(chat,req.userId,{messageType:'location'});
+    const locationPoint = { ...await coordinates(chat, req.body), audience: chat.participants };
     const liveUntil = minutes ? new Date(Date.now() + minutes * 60000) : undefined;
     if (liveUntil) locationPoint.validUntil = validUntil(liveUntil);
     const payload = { type: 'location', text: minutes ? 'Live location' : 'Shared location', liveUntil, locationPoint };
@@ -74,7 +75,7 @@ exports.read = handler(async (req, res) => {
         return res.json({ ended: true });
     }
     const { latitude, longitude, accuracy, sampledAt, validUntil } = point;
-    res.json({ latitude, longitude, accuracy, sampledAt, validUntil, liveUntil: message.liveUntil });
+    res.json({ envelope:point.envelope, latitude, longitude, accuracy, sampledAt, validUntil, liveUntil: message.liveUntil });
 });
 
 // The event is just an invalidation. Every reader must still pass access() on refresh.
@@ -91,7 +92,9 @@ exports.update = handler(async (req, res) => {
     const { chat, message } = await access(req);
     if (String(message.senderId) !== String(req.userId)) fail(403, 'Only the sender can update a location');
     if (!message.liveUntil) fail(400, 'A fixed location cannot be changed');
-    const point = { ...coordinates(req.body), audience: message.locationPoint?.audience,
+    if (!(message.locationPoint?.validUntil > new Date()) || !(message.liveUntil > new Date())) fail(410, 'Location sharing ended');
+    if (chat.participants.some(id => !message.locationPoint.audience.includes(id))) fail(409, 'The location audience changed.');
+    const point = { ...await coordinates(chat, req.body), audience: message.locationPoint?.audience,
         validUntil: validUntil(message.liveUntil) };
     const now = new Date();
     // Compare at write time as a stop or deletion can race the last GPS fix.

@@ -99,17 +99,22 @@ const dispatchDueScheduledMessages = async (io) => {
     const now = new Date();
     for (let batch = 0; batch < 50; batch++) {
         const scheduledMessage = await ScheduledMessage.findOneAndUpdate({
-            scheduledFor: { $lte: now },
+            type: 'sealed', scheduledFor: { $lte: now },
             $or: [{ leaseUntil: null }, { leaseUntil: { $lt: now } }],
         }, { $set: { leaseUntil: new Date(Date.now() + 120000) }, $inc: { __v: 1 } },
-        { sort: { scheduledFor: 1, createdAt: 1 }, new: true });
+        { sort: { scheduledFor: 1, createdAt: 1 }, new: true }).select('+privateEnvelope');
         if (!scheduledMessage) break;
         try {
             const chat = await Chat.findById(scheduledMessage.chatId);
             const replyValid = !scheduledMessage.replyTo || await Message.exists({
                 _id: scheduledMessage.replyTo, chatId: scheduledMessage.chatId, ...visible(scheduledMessage.senderId),
             });
-            if (!replyValid || !(await canDeliverScheduledMessage(chat, scheduledMessage.senderId, scheduledMessage.type))) {
+            const {directory, validEnvelope} = require('./encryptedContent');
+            const current = chat && validEnvelope({
+                ...scheduledMessage.privateEnvelope?.toObject(), clientMessageId:scheduledMessage.clientMessageId,
+                ciphertext:await require('./cipherParts').load(chat._id,scheduledMessage.privateEnvelope?.ciphertext)
+            }, await directory(chat));
+            if (!current || !replyValid || !(await canDeliverScheduledMessage(chat, scheduledMessage.senderId, 'document'))) {
                 if (scheduledMessage.publicId) {
                     await deleteImage(
                         scheduledMessage.publicId,
@@ -121,12 +126,10 @@ const dispatchDueScheduledMessages = async (io) => {
             }
 
             const scheduledMessageId = String(scheduledMessage._id);
-            const { senderId, text, replyTo, type, fileUrl, fileName, fileSize, voice, publicId,
-                mediaResourceType, mediaFormat, protectedMedia, viewOnce } = scheduledMessage;
-            const payload = { text, replyTo, type, fileUrl, fileName, fileSize, voice, publicId,
-                mediaResourceType, mediaFormat, protectedMedia, viewOnce };
+            const { senderId, replyTo, privateEnvelope, inlineEncrypted, clientMessageId } = scheduledMessage;
+            const payload = { type:'sealed', replyTo, inlineEncrypted, viewOnce:scheduledMessage.viewOnce, privateEnvelope:privateEnvelope.toObject() };
             await commit({ io, chat, senderId, payload, scheduledMessageId,
-                clientMessageId: 'scheduled:' + scheduledMessageId, fingerprint: fingerprint(payload) });
+                clientMessageId, fingerprint: fingerprint(payload) });
             await ScheduledMessage.findByIdAndDelete(scheduledMessage._id);
         } catch (error) {
             console.error('❌ Scheduled message delivery error:', error);

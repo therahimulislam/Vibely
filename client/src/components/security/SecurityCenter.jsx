@@ -30,7 +30,7 @@ function Switch({ icon:Icon, title, note, checked, toggle, disabled }) {
     </button>;
 }
 
-function Privacy({ settings, setSettings, run, busy, navigate, user, mode }) {
+function Privacy({ settings, setSettings, run, busy, navigate, mode }) {
     const update = async field => {
         const path = field === 'hidePresence' ? '/users/privacy/presence' : '/security';
         const {data} = await api({method:field === 'hidePresence' ? 'put':'patch',url:path,data:{[field]:!settings[field]}});
@@ -70,7 +70,7 @@ function Privacy({ settings, setSettings, run, busy, navigate, user, mode }) {
                     setSettings(last=>({...last,subscribed:!subscribed}));
                 })}/>
         </div>
-        <p className="safe-note">Signed in as @{user.username}. Only messages sent through the encrypted composer use your private key. Regular chats, drafts and plans remain readable by the service.</p>
+        <div className="safe-verified encryption-badge"><ShieldCheck aria-hidden="true" size={16}/>End-to-end encrypted</div>
     </>;
 }
 
@@ -241,7 +241,7 @@ function Letter({view,identity,run,busy,close}) {
             const payload = lastAttempt.current || await seal(identity,view.chatId,data.members,text,file);
             lastAttempt.current = payload;
             if (usePrivacy.getState().identity !== identity || usePrivacy.getState().view !== view) return;
-            const response = await api.post('/security/letters/'+view.chatId,payload,{timeout:20000});
+            const response = await api.post('/security/letters/'+view.chatId,payload,{timeout:180000});
             useChatStore.getState().addMessage(response.data.message);
             if (usePrivacy.getState().view===view) close();
             toast.success('Encrypted message sent');
@@ -260,9 +260,9 @@ function Letter({view,identity,run,busy,close}) {
         <div className="safe-verified"><ShieldCheck size={17}/> {data.members.map(row=>row.id===identity.uid?'You':row.name).join(', ')}</div>
         <label>Private message<textarea rows={5} maxLength={16000} autoFocus autoComplete="off" spellCheck={false} value={text}
             placeholder="Write an encrypted message…" onChange={e=>{setText(e.target.value);lastAttempt.current=null;}}/></label>
-        <label className="safe-file"><Paperclip size={16}/>{file?.name || 'Attach a file · up to 1 MB'}
+        <label className="safe-file"><Paperclip size={16}/>{file?.name || 'Attach a file · up to 25 MB'}
             <input type="file" aria-label="Encrypted attachment" onChange={e=>{setFile(e.target.files[0]);lastAttempt.current=null;}}/></label>
-        <p className="safe-note">Vibely can see participants, size and timing. This composer never syncs a draft. Other messages use regular chat.</p>
+        <p className="safe-note">Vibely can see participants, size and timing. This composer never syncs a draft. Use this option to verify keys before sending.</p>
         <button disabled={busy || (!text.trim() && !file)} className="safe-primary"><Send size={17}/> Send encrypted</button>
         <button type="button" className="safe-secondary" onClick={()=>setTrusted(false)}><Fingerprint size={16}/> Review fingerprints</button>
     </form>;

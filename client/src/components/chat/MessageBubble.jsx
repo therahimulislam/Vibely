@@ -1,3 +1,4 @@
+import EncryptedBubble from './EncryptedBubble';
 // client/src/components/chat/MessageBubble.jsx
 
 
@@ -330,7 +331,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                         {message.type === 'audio' && <VoicePlayer src={message.fileUrl} id={message._id} voice={message.voice} />}
 
                         {/* Poll */}
-                        {message.type === 'poll' && message.poll?.question && (
+                        {message.type === 'poll' && !message.inlineEncrypted && message.poll?.question && (
                             <div className="mb-1.5 min-w-[220px] sm:min-w-[260px]">
                                 <p className="text-sm font-bold mb-3 leading-snug">{message.poll.question}</p>
                                 <div className="space-y-1.5">
@@ -361,12 +362,12 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                         )}
 
                         {message.type === 'location' && <LocationCard message={message} isOwn={isOwn}/>}
-                        {message.type === 'sealed' &&
+                        {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble key={message._id} message={message}>
                             <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
                                 onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
                                 <Lock size={19}/><span><b className="block text-sm">Encrypted message</b>
                                     <span className="text-xs opacity-80">Open privately</span></span>
-                            </button>}
+                            </button></EncryptedBubble>}
                         {/* Text / editing */}
                         {isEditing ? (
                             <div className="flex items-center gap-2 mt-1">

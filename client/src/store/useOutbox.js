@@ -1,3 +1,5 @@
+import api from '../api/axios';
+import { encryptChat } from '../utils/privateChat';
 import { seal, readSealed } from '../utils/tabStorage';
 import { create } from 'zustand';
 import useChatStore from './useChatStore';
@@ -51,7 +53,11 @@ async function flush() {
     const id = next.payload.clientMessageId;
     change(id, { state: 'sending' });
     try {
-        const result = await socket.timeout(10000).emitWithAck('sendMessage', next.payload);
+        const {chatId, text, replyTo} = next.payload;
+        const envelope = next.envelope || await encryptChat(chatId, text, null, id);
+        if (attempt !== connection || transport !== socket) return;
+        change(id, {envelope});
+        const {data:result} = await api.post('/security/letters/' + chatId, {...envelope, replyTo}, {timeout:20000});
         if (attempt !== connection || transport !== socket) return;
         if (result?.message) {
             useChatStore.getState().addMessage(result.message);
@@ -59,9 +65,9 @@ async function flush() {
         } else {
             change(id, { state: 'failed', error: result?.error || 'Send failed' });
         }
-    } catch {
+    } catch (error) {
         if (attempt !== connection || socket !== transport) return;
-        change(id, { state: socket.connected ? 'failed' : 'queued', error: 'No confirmation' });
+        change(id, { state: socket.connected ? 'failed' : 'queued', error: error.response?.data?.error || error.message || 'No confirmation', ...(error.response?.status === 409 && {envelope:null}) });
     }
     flush();
 }

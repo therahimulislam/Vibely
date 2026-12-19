@@ -1,3 +1,4 @@
+import { MAX_MEMBERS } from '../../utils/vault';
 // client/src/components/layout/Sidebar.jsx
 // Left sidebar with header, search, chat list, and status shortcuts
 
@@ -300,6 +301,7 @@ export default function Sidebar({
         if (selectedUsers.find(u => u._id === user._id)) {
             setSelectedUsers(prev => prev.filter(u => u._id !== user._id));
         } else {
+            if (selectedUsers.length >= MAX_MEMBERS - 1) return toast.error('Groups support up to 11,000 members.');
             setSelectedUsers(prev => [...prev, user]);
         }
     };
@@ -684,7 +686,7 @@ export default function Sidebar({
                             {selectedUsers.length?<div className="people-chips">
                                 {selectedUsers.map(person=><button key={person._id} aria-label={'Remove '+person.name} onClick={()=>toggleUserSelection(person)}>
                                     <span>{getDisplayName(person,user)}</span><X size={14}/></button>)}
-                            </div>:<p>Choose at least two people to get started.</p>}
+                            </div>:<p>Choose at least two people. Groups can have up to 11,000 members.</p>}
                         </div>}
                         <div className="v-search"><Search size={18}/>
                             <input autoFocus={showNewChat && matchMedia('(pointer:fine)').matches} type="search" aria-label="Find people" maxLength={80} value={userSearchQuery}

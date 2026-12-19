@@ -42,7 +42,7 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
                     <EyeOff size={16}/> {viewOnce ? 'Once · 10s' : 'View once'}
                 </button>
             </div>
-            {viewOnce && <p className="muted text-xs">Each recipient gets one 10-second view. Captions stay visible. Screenshots are possible.</p>}
+            {viewOnce && <p className="muted text-xs">Each recipient gets one 10-second view. Captions open with the media. Screenshots are possible.</p>}
             {crop && <AvatarCropModal file={file} src={src} flexible title="Crop photo"
                 onCancel={()=>setCrop(false)} onConfirm={next=>{replace(next);setCrop(false);}}/>}
         </>}

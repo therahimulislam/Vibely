@@ -12,7 +12,7 @@ Vibely is a web messenger for direct and group conversations, voice and video ca
 
 ## Phase 3 · Privacy and recovery
 
-Open **Profile & settings** from your inbox to edit your profile, choose a theme and review active devices. On first sign-in, Vibely creates an encryption key in your browser. Save a backup under **Privacy & recovery → Encryption & recovery** before changing devices. Choose **Encrypted message** from a conversation’s options to use your key. [Try the two-account walkthrough and read the deployment guide](docs/PHASE-3.md).
+Open **Profile & settings** from your inbox to edit your profile, choose a theme and review active devices. On first sign-in, Vibely creates an encryption key in your browser. Save a backup under **Privacy & recovery → Encryption & recovery** before changing devices. New chats use encryption automatically. Choose **Encrypted message** to verify fingerprints before sending. [Try the two-account walkthrough and read the deployment guide](docs/PHASE-3.md).
 
 **Local pilot.** Only the encrypted composer protects message content and its attachment from the service. Regular messages, drafts and plans remain server-readable. Use fictional data until independent review and staging tests are complete.
 
@@ -308,10 +308,10 @@ The frontend includes:
 - JWT access + refresh token auth
 - Session-aware authentication with revoke support
 - Protected requests and sockets check session-bound tokens. Revocation disconnects open sockets and clears associated push subscriptions. Cross-server disconnects require cluster mode.
-- Uploads are filtered by declared MIME type and limited to 50 MiB per file.
+- Encrypted chat attachments support up to 25 MiB per file. Groups support up to 11,000 members, including the owner.
 - CORS origin validation for browser clients
 - Verification resends and password reset requests return generic responses. Codes are single-use and expire after ten minutes.
-- The opt-in encrypted composer uses signed, client-encrypted messages. [Review its limits](docs/PHASE-3.md#what-the-service-can-see) before use. Recipients can still capture or download content.
+- Both chat composers sign and encrypt messages on the sender’s device. [Review its limits](docs/PHASE-3.md#what-the-service-can-see) before use. Recipients can still capture or download content.
 
 ## Scripts
 

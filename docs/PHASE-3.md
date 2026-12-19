@@ -9,7 +9,7 @@ Run `npm run demo` from the repository root. Open [Vibely](http://127.0.0.1:5180
 1. In both profiles, select your avatar and choose **Privacy & recovery** in **Profile and settings**. You can hide online status, typing and notification previews or silence incoming calls. Relay and push controls show when the server lacks a provider.
 2. On first sign-in the browser creates the key automatically. Open **Encryption & recovery → Back up key** and choose a unique backup passphrase of at least 14 characters. Select **Download key backup** and keep the encrypted `.vibely` file separate from the passphrase. The file holds the private key without chat history. If setup is interrupted, select **Retry key setup** to reuse the saved key.
 3. In an accepted chat, open **Conversation options → Encrypted message**. Compare every character of each fingerprint with its owner's key screen in person or over a separate trusted channel. Stop on a mismatch. Confirm each match, then select **Trust verified keys**.
-4. Send up to 16,000 characters and one optional file up to 1 MiB. The composer also works in groups with up to 12 members when everyone has a key and group permissions allow attachments. Closing it discards the unsent draft.
+4. Send up to 16,000 characters and one optional file up to 25 MiB. The composer also works in groups with up to 11,000 members when everyone has a key and group permissions allow attachments. Closing it discards the unsent draft.
 5. In the other profile, choose **Open encrypted message**. Verify the sender. The client checks the signature and message context before displaying the contents. Download attachments only from trusted senders.
 6. Test recovery in a fresh profile with the same account. Open **Privacy & recovery → Encryption & recovery**, select the backup and supply its passphrase. Verify peers again on the new device and reopen the message.
 
@@ -38,9 +38,13 @@ On the original browser the app opens this key automatically for encrypted messa
 | Action | Data visible to Vibely |
 | --- | --- |
 | Encrypted composer | Ciphertext, approximate size, participant and key identifiers, public keys, conversation, timestamps, delivery and read state. Text, file name and file bytes are encrypted in the browser. |
-| Regular chat | Text, synced drafts, group plans, search data, polls and standard media are server-readable. There is no automatic conversion of existing history. |
+| Regular chat | New messages and scheduled sends use the same encryption. Drafts stay in encrypted tab storage. Plan titles, locations and decisions are encrypted. Membership, event times, RSVPs and legacy data remain service-readable. |
 | Push | A subscription endpoint and delivery metadata. Background alerts use fixed wording with no sender, message, chat link or attachment. |
 | Calling | Signaling and network metadata. Direct connections can reveal network addresses to peers. A relay can see connection metadata. |
+
+The normal composer trusts the current public key directory on first use and rejects changes to manually verified keys. Verify fingerprints independently before sharing sensitive information. Missing keys pause sending until the recipient enrolls and the sender retries. Existing identities require recovery on a fresh browser. Earlier plaintext schedules are paused and must be recreated. Server search and question detection cannot inspect new encrypted text. The 11,000-member and 25 MiB attachment limits apply to both composers.
+
+Allow up to 50 MiB of JSON on the authenticated encrypted message endpoint to accommodate encoding and the signed recipient list. The browser checks the 25 MiB file limit before encryption and after decryption. The server can bound ciphertext size only. Large encrypted messages and plan fields use the CipherPart collection. Include it in backups and run the retention worker to remove unreferenced parts. Key lookup, encryption and delivery costs grow with group size. Test representative devices and concurrency before a production rollout.
 
 The encrypted composer uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs) with v6 Curve25519 keys. The signed body binds the chat, client message ID, sender and recipients. The client pins a SHA-256 digest of the serialized public key after the user verifies it. Ordinary inbox events contain a placeholder. Opening the message requires a separate authenticated request, current membership and original recipient status. Decrypted text stays out of server search, forwarding and plan creation.
 

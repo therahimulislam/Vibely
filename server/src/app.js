@@ -42,7 +42,10 @@ app.use(cors({
 
 // ─── Performance Middleware ─────────────────────────
 app.use(compression());
-app.use(express.json({ limit: '10mb' }));
+// Large encrypted uploads are parsed only after authentication and rate limiting.
+const json = express.json({limit:'10mb'});
+app.use((req,res,next) => req.method === 'POST' &&
+    /^\/api\/(security\/letters|planning)\/[a-f0-9]{24}\/?$/i.test(req.path) ? next() : json(req,res,next));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ─── Logging ────────────────────────────────────────

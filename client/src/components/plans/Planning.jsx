@@ -83,7 +83,7 @@ function CatchUp({ model }) {
             </article>)}
         </section>}
         <button className="plan-link" onClick={() => open('history', { back:model.page })}><History size={15} /> All group changes</button>
-        <p className="plan-note">Catch Up uses recorded changes and recent questions that mention you. Reviewing keeps chat unread. This pilot is server-readable. Keep sensitive details out.</p>
+        <p className="plan-note">Catch Up tracks plan changes and decisions. Question detection only covers older unencrypted messages. Reviewing keeps chat unread.</p>
     </>;
 }
 
@@ -157,7 +157,7 @@ function Page({ model }) {
         <div className="plan-landscape" />
         <h3 className="plan-heading">One shared plan for the group</h3>
         <p>Members can post a plan, respond, record decisions and review changes together. Catch Up finds recent questions by @mention.</p>
-        <p className="muted">This pilot is server-readable. Use it with everyone’s consent and keep sensitive details out. Plans and decisions stay visible to members even if a linked message disappears.</p>
+        <p className="muted">New titles, places and decisions are end-to-end encrypted for current members. Vibely can see times, RSVPs and activity. Deleting a linked message leaves the plan and its history intact.</p>
         {chat.plansEnabled && <p>Turning planning off hides the history and cancels reminders. You can turn it back on later.</p>}
         <button className="plan-primary" disabled={busy} onClick={async () => {
             const result = await submit({action:chat.plansEnabled ? 'disable' : 'enable'});

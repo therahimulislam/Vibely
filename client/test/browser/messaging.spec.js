@@ -683,6 +683,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
     };
     const enroll = async p => {
         await settings(p);
+        await expect(dialog(p).getByText('End-to-end encrypted',{exact:true})).toBeVisible();
         await expect(dialog(p).getByRole('switch',{name:'Hide notification previews'})).toHaveAttribute('aria-checked','true');
         if (p === page) {
             await dialog(p).getByRole('switch',{name:'Hide typing'}).click();
@@ -1790,4 +1791,75 @@ test('signed-in users can read the public policies and return to chats', async (
     await expect(page.locator('h1')).toHaveText('Privacy Policy');
     await page.locator('header').getByRole('link', { name: 'Open chats' }).click();
     await expect(page.getByRole('button', { name: /Profile and settings for @riya/ })).toBeVisible();
+});
+
+test('mandatory encryption waits for enrollment and keeps normal text and drafts off the wire', async ({page,browser,baseURL}) => {
+    const other = await browser.newContext({baseURL});
+    try {
+        const peer = await other.newPage();
+        const secret = 'private chat ' + randomUUID();
+        const requests = [];
+        page.on('request', req => requests.push(req.postData() || ''));
+        page.on('websocket', ws => ws.on('framesent', frame => requests.push(String(frame.payload))));
+        await signIn(page, 'dina', /Isla Park/);
+        await page.getByRole('button',{name:/Isla Park/}).first().click();
+        const composer = page.getByPlaceholder('Write a message...');
+        await composer.fill(secret);
+        await page.waitForTimeout(900);
+        await composer.press('Enter');
+        await expect(page.getByText(/Waiting for Isla Park/)).toBeVisible({timeout:10000});
+        await signIn(peer,'isla',/Dina Patel/);
+        await expect.poll(() => peer.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        await peer.getByRole('button',{name:/Dina Patel/}).first().click();
+        await page.getByRole('button',{name:'Retry',exact:true}).click();
+        await expect(peer.getByText(secret,{exact:true})).toBeVisible();
+        await expect(page.getByText('End-to-end encrypted',{exact:true})).toBeVisible();
+        expect(requests.join('')).not.toContain(secret);
+        expect(requests.some(body => body.includes('"ciphertext"'))).toBe(true);
+    } finally { await other.close(); }
+});
+
+test('mandatory encryption protects group plans, polls and locations for three enrolled devices', async ({page,browser,baseURL}) => {
+    const contexts = await Promise.all([browser.newContext({baseURL}),browser.newContext({baseURL})]);
+    try {
+        const pages = [page, ...await Promise.all(contexts.map(c => c.newPage()))];
+        const ids = await Promise.all(pages.map(async (device,i) => {
+            await signIn(device,['mona','gina','elle'][i], /Test club/);
+            await expect.poll(() => device.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+            return device.evaluate(async () => (await import('/src/store/useAuthStore.js')).default.getState().user._id);
+        }));
+        const secret = randomUUID();
+        const wire = [];
+        page.on('request', req => wire.push(req.postData() || ''));
+        const group = await page.evaluate(async ({participants,secret}) => {
+            const api = (await import('/src/api/axios.js')).default;
+            const {protectPlan,encryptPoint} = await import('/src/utils/privateChat.js');
+            const {chat} = (await api.post('/chats/group',{name:'Photo club',participants})).data;
+            const id = chat._id;
+            const url = '/planning/' + id;
+            await api.post(url,{action:'enable'});
+            await api.post(url,await protectPlan(id,{action:'create',title:secret,location:'Gate '+secret,
+                timeZone:'UTC',startsAt:new Date(Date.now()+86400000).toISOString()}));
+            await api.post(url,await protectPlan(id,{action:'decide',title:'Decision '+secret}));
+            const store = (await import('/src/store/useChatStore.js')).default;
+            await store.getState().createPoll(id,secret,['A'+secret,'B'+secret]);
+            const envelope = await encryptPoint(id,{latitude:12.34567,longitude:30,accuracy:4});
+            await api.post('/messages/location',{chatId:id,minutes:0,envelope});
+            return id;
+        },{participants:ids.slice(1),secret});
+        expect(wire.join('')).not.toContain(secret);
+        expect(wire.join('')).not.toContain('12.34567');
+        const result = await pages[1].evaluate(async id => {
+            const api = (await import('/src/api/axios.js')).default;
+            const {readPlan,readPoint,readChat} = await import('/src/utils/privateChat.js');
+            const raw = (await api.get('/planning/'+id)).data;
+            const board = await readPlan(id,raw);
+            const {messages} = (await api.get('/messages/'+id)).data;
+            const poll = await readChat(messages.find(m=>m.type==='poll'));
+            const location = messages.find(m=>m.type==='location');
+            const coords = await readPoint(location,(await api.get('/messages/'+location._id+'/location')).data.envelope);
+            return [board.plan.title,board.plan.location,board.decisions[0].title,poll.text,poll.poll[0].text,coords.latitude];
+        }, group);
+        expect(result).toEqual([secret,'Gate '+secret,'Decision '+secret,secret,'A'+secret,12.34567]);
+    } finally { await Promise.all(contexts.map(c => c.close())); }
 });

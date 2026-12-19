@@ -5,11 +5,18 @@ const parse = bytes => JSON.parse(new TextDecoder('utf-8', { fatal:true }).decod
 const encode = value => utf8.encode(JSON.stringify(value));
 export const keySlot = uid => 'vibely:vault:1:' + uid;
 export function pack(bytes) {
+    if (bytes.toBase64) return bytes.toBase64();
     let output = '';
     for (let i=0; i<bytes.length; i+=16384) output += String.fromCharCode(...bytes.subarray(i,i+16384));
     return btoa(output);
 }
-export const unpack = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+export function unpack(data) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(data);
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i=0; i<bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
 export const keyFingerprint = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     octet => octet.toString(16).padStart(2, '0')).join('');
 
@@ -75,7 +82,10 @@ export async function unlockIdentity(uid, secret, backup, expected) {
     return identity;
 }
 
-const config = {maxDecompressedMessageSize:1800000};
+export const MAX_FILE_BYTES = 25 * 1024 ** 2;
+export const MAX_MEMBERS = 11000;
+// Includes base64 file data, the signed roster and message metadata.
+const config = {maxDecompressedMessageSize:36 * 1024 ** 2};
 async function readPublic(member) {
     const bytes = unpack(member.publicKey);
     if (bytes.length > 6144 || member.keyId !== await keyFingerprint(bytes)) throw Error('A public key changed. Verify it again.');
@@ -84,17 +94,22 @@ async function readPublic(member) {
     if (key.isPrivate() || await keyFingerprint(key.write()) !== member.keyId) throw Error('Unexpected public key format.');
     return key;
 }
-export async function seal(identity, chatId, members, text, file) {
+export async function seal(identity, chatId, members, text, file, options = {}) {
     if (!members.some(row => row.id === identity.uid && row.keyId === identity.keyId)) throw Error('Your key is no longer current.');
-    if (file?.size > 1048576) throw Error('Choose a file up to 1 MB.');
+    if (members.length > MAX_MEMBERS) throw Error('Groups support up to 11,000 members.');
+    if (file?.size > MAX_FILE_BYTES) throw Error('Choose a file up to 25 MB.');
     if (text.length > 16000 || (!file && !text.trim())) throw Error('Write a message or attach a file.');
     const pgp = await import('openpgp');
     const recipients = members.map(row => [row.id,row.keyId]);
-    const clientMessageId = crypto.randomUUID();
-    const content = {v:1, chatId, clientMessageId, recipients, sender:identity.uid, text,
-        file:file && { name:file.name, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
+    const clientMessageId = options.clientMessageId || crypto.randomUUID();
+    const content = {v:1, inline:!!options.inline, once:!!options.once, poll:options.poll, chatId, clientMessageId, recipients, sender:identity.uid, text,
+        file:file && { mime:file.type, name:file.name, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
     const message = await pgp.createMessage({binary:encode(content)});
-    const ciphertext = await pgp.encrypt({message, encryptionKeys:await Promise.all(members.map(readPublic)),
+    const encryptionKeys = [];
+    for (let i=0; i<members.length; i+=64) {
+        encryptionKeys.push(...await Promise.all(members.slice(i,i+64).map(readPublic)));
+    }
+    const ciphertext = await pgp.encrypt({message, encryptionKeys,
         signingKeys:identity.key,format:'binary',config:{...config,aeadProtect:true}});
     return {ciphertext:pack(ciphertext),recipients,clientMessageId};
 }
@@ -113,7 +128,7 @@ export async function unseal(identity, envelope, reference) {
     if (body.v !== 1 || body.sender !== author.id || body.clientMessageId !== envelope.clientMessageId ||
         body.chatId !== envelope.chatId || JSON.stringify(body.recipients) !== JSON.stringify(recipients) ||
         typeof body.text !== 'string' || body.text.length > 16000 ||
-        (body.file && (typeof body.file.name !== 'string' || typeof body.file.bytes !== 'string' || unpack(body.file.bytes).length > 1048576))) {
+        (body.file && (typeof body.file.name !== 'string' || typeof body.file.bytes !== 'string' || unpack(body.file.bytes).length > MAX_FILE_BYTES))) {
         throw Error('Message verification failed.');
     }
     return body;

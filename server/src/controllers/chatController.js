@@ -2,6 +2,14 @@
 // Chat controller - chat creation and retrieval
 
 const Chat = require('../models/Chat');
+const { MAX_MEMBERS } = require('../services/encryptedContent');
+const groupFull = res => res.status(409).json({error:'Groups support up to 11,000 members.'});
+function reserveSeat(chat) {
+    if (chat.participants.length >= MAX_MEMBERS) return false;
+    // Include the capacity and membership checks in the atomic save.
+    chat.$where = {['participants.' + (MAX_MEMBERS-1)]:{$exists:false}, __v:chat.__v};
+    return true;
+}
 const User = require('../models/User');
 const Message = require('../models/Message');
 const CallHistory = require('../models/CallHistory');
@@ -301,6 +309,7 @@ exports.createGroupChat = async (req, res) => {
             return res.status(400).json({ error: 'Group must have at least 2 unique other members' });
         }
 
+        if (uniqueParticipantIds.length >= MAX_MEMBERS) return groupFull(res);
         const existingUsers = await User.countDocuments({ _id: { $in: uniqueParticipantIds } });
         if (existingUsers !== uniqueParticipantIds.length) {
             return res.status(400).json({ error: 'One or more selected users do not exist' });
@@ -475,6 +484,7 @@ exports.addToGroup = async (req, res) => {
             return res.status(400).json({ error: 'User is already in the group' });
         }
 
+        if (!reserveSeat(existingChat)) return groupFull(res);
         existingChat.participants.push(idToAdd);
         if (existingChat.unreadCount?.set) {
             existingChat.unreadCount.set(idToAdd.toString(), 0);
@@ -745,6 +755,7 @@ exports.joinGroupViaInvite = async (req, res) => {
             });
         }
 
+        if (!reserveSeat(chat)) return groupFull(res);
         chat.participants.push(req.userId);
         await chat.save();
 
@@ -785,6 +796,7 @@ exports.reviewJoinRequest = async (req, res) => {
 
         chat.pendingJoinRequests = chat.pendingJoinRequests.filter((entry) => entry.userId.toString() !== userId.toString());
         if (action === 'accept' && !chat.participants.some((participantId) => participantId.toString() === userId.toString())) {
+            if (!reserveSeat(chat)) return groupFull(res);
             chat.participants.push(userId);
         }
         await chat.save();

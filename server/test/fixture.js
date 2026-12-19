@@ -103,7 +103,7 @@ if (require.main === module) {
         }
         // Zoe and Alex start without a direct chat so the request flow works in the demo.
         const names = process.env.VIBELY_BROWSER_TEST === '1'
-            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto']
+            ? ['Lina Patel','Iris Park','Nora Ali','Zoe Lane','Alex Soto','Dina Patel','Isla Park','Mona Sun','Gina Sky','Elle Lee']
             : ['Zoe Lane','Alex Soto'];
         const people = await Promise.all(names.map(name => {
             const username = name.split(' ')[0].toLowerCase();
@@ -111,6 +111,8 @@ if (require.main === module) {
         }));
         if (process.env.VIBELY_BROWSER_TEST === '1') {
             await Chat.create({participants:people.slice(0,2).map(person=>person._id)});
+            await Chat.create({participants:people.slice(5,7).map(person=>person._id)});
+            await Chat.create({participants:people.slice(7).map(person=>person._id),isGroup:true,groupName:'Test club'});
         }
         const {dispatchDueScheduledMessages} = require('../src/services/cronService');
         setInterval(()=>dispatchDueScheduledMessages(fixture.io).catch(console.error), 5000).unref();

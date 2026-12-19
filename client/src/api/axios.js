@@ -63,11 +63,18 @@ export function refreshAccess({ restoring = false } = {}) {
 }
 
 api.interceptors.request.use(config => {
+    // Never transmit plaintext via legacy composers, including after a reconnect.
+    const path = config.url.split('?')[0];
+    if ((config.method === 'post' && /^\/messages\/(send|poll|scheduled|[^/]+\/forward)$/.test(path)) ||
+        (config.method === 'patch' && /^\/messages\/(scheduled\/|[a-f0-9]{24}$)/.test(path)) ||
+        path === '/users/chat-draft') {
+        throw new Error('This action is unavailable for encrypted chats.');
+    }
     config.epoch = epoch;
     const token = localStorage.getItem('accessToken');
     if (token) config.headers.Authorization = `Bearer ${token}`;
     return config;
-}, undefined, { synchronous: true });
+}, error => { throw error; }, { synchronous: true });
 
 api.interceptors.response.use(response => {
     if (response.config.epoch !== epoch) throw new axios.CanceledError();

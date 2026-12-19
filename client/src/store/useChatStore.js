@@ -330,10 +330,8 @@ const useChatStore = create((set, get) => ({
 
     createScheduledMessage: async (payload) => {
         try {
-            const config = payload instanceof FormData
-                ? { headers: { 'Content-Type': 'multipart/form-data' } }
-                : undefined;
-            const { data } = await api.post('/messages/scheduled', payload, config);
+            const {chatId, ...envelope} = payload;
+            const { data } = await api.post('/security/letters/' + chatId, envelope);
             if (!sameId(get().activeChat?._id, data.scheduledMessage?.chatId)) return data.scheduledMessage;
             set((state) => ({
                 scheduledMessages: sortScheduledMessagesByDate([
@@ -1050,11 +1048,14 @@ const useChatStore = create((set, get) => ({
 
     createPoll: async (chatId, question, options) => {
         try {
-            const { data } = await api.post('/messages/poll', { chatId, question, options });
+            const {encryptChat} = await import('../utils/privateChat');
+            const poll = options.map(text => ({optionId:crypto.randomUUID(), text}));
+            const payload = await encryptChat(chatId,question,null,undefined,{poll});
+            const { data } = await api.post('/security/letters/' + chatId, payload);
             get().addMessage(data.message);
             return data.message;
         } catch (error) {
-            toast.error(error.response?.data?.error || 'Failed to create poll');
+            toast.error(error.response?.data?.error || error.message || 'Failed to create poll');
             throw error;
         }
     },

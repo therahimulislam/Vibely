@@ -11,7 +11,7 @@ const canViewReference = (message, id) => !!message && !hidden(message, id) &&
     message.chatId?.participants?.some(p => sameId(p?._id || p, id));
 
 const isViewOnceMedia = (message = {}) =>
-    !!message?.viewOnce?.enabled && ['image', 'video'].includes(message.type);
+    !!message?.viewOnce?.enabled && ['image', 'video', 'sealed'].includes(message.type);
 
 const hasViewedViewOnce = (message = {}, userId) =>
     (message?.viewOnce?.views || []).some((entry) =>

@@ -1,3 +1,5 @@
+import { protectPlan, readPlan } from '../../utils/privateChat';
+import usePrivacy from '../../store/usePrivacy';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import api from '../../api/axios';
@@ -11,6 +13,7 @@ const refreshError = 'Unable to refresh. Check your connection and try again.';
 
 export default function usePlanning(chat, initial = null) {
     const uid = useAuthStore(state => state.user?._id);
+    const unlocked = usePrivacy(state => !!state.identity);
     const connected = useOutbox(state => state.connected);
     const inCall = useCallStore(state => state.isInCall || state.isCalling || state.isReceivingCall);
     const [board, setBoard] = useState(null);
@@ -32,6 +35,7 @@ export default function usePlanning(chat, initial = null) {
         const ticket = ++request.current;
         try {
             const { data } = await api.get(url, { timeout: 12000 });
+            await readPlan(chatId, data);
             if (ticket === request.current) {
                 setBoard(data);
                 setError(previous => previous === refreshError ? '' : previous);
@@ -45,7 +49,7 @@ export default function usePlanning(chat, initial = null) {
                 useChatStore.getState().fetchChats();
             } else setError(refreshError);
         }
-    }, [url, close]);
+    }, [url, close, chatId, unlocked]);
 
     useEffect(() => { if (inCall) close(); }, [inCall, close]);
     useEffect(() => {
@@ -106,7 +110,8 @@ export default function usePlanning(chat, initial = null) {
         setError('');
         setBusy(true);
         try {
-            const { data } = await api.post(url, input, { timeout: 12000 });
+            const { data } = await api.post(url, await protectPlan(chatId, input, board), { timeout: 12000 });
+            await readPlan(chatId, data);
             ++request.current;
             setBoard(last => last?.rev > data.rev ? last : data);
             if (['enable', 'disable'].includes(input.action)) {
@@ -116,7 +121,7 @@ export default function usePlanning(chat, initial = null) {
         } catch (err) {
             const status = err.response?.status;
             if (status === 409 || status === 410) await refresh();
-            const message = err.response?.data?.error || 'Couldn’t confirm the change. Reconnect and check before trying again.';
+            const message = err.response?.data?.error || err.message || 'Couldn’t confirm the change. Reconnect and check before trying again.';
             if (page) setError(message);
             else toast.error(message);
         } finally {

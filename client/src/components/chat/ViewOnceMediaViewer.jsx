@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import useAuthStore from '../../store/useAuthStore';
 import { X, EyeOff, Volume2, VolumeX } from 'lucide-react';
 
-export default function ViewOnceMediaViewer({ mediaUrl, type, durationSeconds = 10, onClose, preview=false }) {
+export default function ViewOnceMediaViewer({ mediaUrl, type, caption, durationSeconds = 10, onClose, preview=false }) {
     const username=useAuthStore(s=>s.user?.username);
     const dialog = useRef();
     const close = useRef(onClose);
@@ -58,6 +58,6 @@ export default function ViewOnceMediaViewer({ mediaUrl, type, durationSeconds = 
             : type === 'video' ? <video src={mediaUrl} autoPlay playsInline disablePictureInPicture disableRemotePlayback controlsList="nodownload noremoteplayback" muted={muted} onError={()=>setError(true)}/>
             : <img draggable={false} src={mediaUrl} alt="View once media" onError={()=>setError(true)}/>}
         {!preview && username && <span aria-hidden="true" className="once-attribution">@{username}</span>}
-        <footer>{preview?'This preview won’t use the recipient’s view.':'@'+username+' · Closes when you leave this window'}</footer>
+        <footer>{caption || (preview?'This preview won’t use the recipient’s view.':'@'+username+' · Closes when you leave this window')}</footer>
     </dialog>;
 }

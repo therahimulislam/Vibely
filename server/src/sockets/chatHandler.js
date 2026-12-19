@@ -5,7 +5,7 @@ const Message = require('../models/Message');
 const Chat = require('../models/Chat');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
 const { assertDirectAccess } = require('../services/privacy');
-const { canEditMessage } = require('../utils/messageReadState');
+
 
 module.exports = (io, socket, onlineUsers) => {
     const senderFields = 'name avatar username';
@@ -107,7 +107,7 @@ module.exports = (io, socket, onlineUsers) => {
 
                 message.isDeleted = true;
                 if (message.type === 'location') message.set('locationPoint', undefined).markModified('locationPoint');
-                if (message.type === 'sealed') message.set('privateEnvelope', undefined).markModified('privateEnvelope');
+                if (message.type === 'sealed' || message.inlineEncrypted) message.set('privateEnvelope', undefined).markModified('privateEnvelope');
                 message.text = '';
                 message.fileUrl = '';
                 message.fileName = '';
@@ -138,42 +138,5 @@ module.exports = (io, socket, onlineUsers) => {
         }
     });
 
-    socket.on('editMessage', async ({ messageId, text }) => {
-        try {
-            const message = await Message.findOne({ _id: messageId, ...visible(socket.userId) });
-            if (!message || message.senderId.toString() !== socket.userId) return;
-            if (message.expiresAt && new Date(message.expiresAt).getTime() <= Date.now()) {
-                socket.emit('messageError', { error: 'Message not found' });
-                return;
-            }
-
-            const chat = await getChatForUser(message.chatId);
-            if (!chat) return;
-
-            if (!canEditMessage(message)) {
-                socket.emit('messageError', { error: 'Can only edit messages within 15 minutes' });
-                return;
-            }
-
-            const nextText = typeof text === 'string' ? text.trim() : '';
-            if (!nextText) {
-                socket.emit('messageError', { error: 'Edited message cannot be empty' });
-                return;
-            }
-
-            message.text = nextText;
-            message.isEdited = true;
-            message.editedAt = new Date();
-            await message.save();
-
-            const populated = await populateMessage(messageId);
-
-            io.to(`user:${socket.userId}`).emit('messageUpdated', { message: sanitizeMessageForViewer(populated, socket.userId) });
-            await notifyChatParticipants(message.chatId, 'messageUpdated', (viewerId) => ({
-                message: sanitizeMessageForViewer(populated, viewerId),
-            }), socket.userId);
-        } catch (error) {
-            console.error('Edit error:', error);
-        }
-    });
+    socket.on('editMessage', () => socket.emit('messageError', {error:'Send a new encrypted message.'}));
 };

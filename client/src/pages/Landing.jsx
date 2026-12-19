@@ -110,7 +110,7 @@ export default function Landing() {
                 <h2 id="privacy-title">Your space, your choices.</h2>
                 <div>
                     <article><Users /><h3>Chat requests</h3><p>Decide who gets to start a conversation with you. Accept or decline a request before messages begin.</p></article>
-                    <article><KeyRound /><h3>Encrypted messages</h3><p>Choose Encrypted message for a private note. Only devices with the right keys can read it.</p></article>
+                    <article><KeyRound /><h3>Encrypted messages</h3><p>New chat messages are end-to-end encrypted automatically. Each person sets up a key when they sign in.</p></article>
                     <article><ShieldCheck /><h3>Active devices</h3><p>See where you’re signed in, check recent activity, and sign out of a device you no longer use.</p></article>
                 </div>
                 <Link className="privacy-read" to="/privacy">Read the Privacy Policy <ArrowRight size={18} /></Link>

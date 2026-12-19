@@ -27,7 +27,7 @@ export const terms = {
         </>],
         ['privacy', 'Privacy and sharing', <>
             <p>Check the audience before you post, especially in a group. People can keep copies, take photos of screens or share what they receive. A timer, view-once setting or later deletion cannot recall copies someone has already made.</p>
-            <p>Ordinary chats are readable by the service. Choose the separate Encrypted message option for content protected with recipient keys. Review the Privacy Policy for details on how Vibely handles information.</p>
+            <p>New chat messages require end-to-end encryption. Keep a key backup so you can recover your messages on another device. Review the Privacy Policy for details on how Vibely handles information.</p>
         </>],
         ['services', 'Calls and external services', <>
             <p>Calls, notifications and live location depend on your connection, device permissions and service availability. Delivery and location accuracy can vary. For emergency assistance, contact local emergency services directly.</p>

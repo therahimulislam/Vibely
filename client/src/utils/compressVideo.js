@@ -1,3 +1,4 @@
+import { MAX_FILE_BYTES } from './vault';
 import {
     ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, WebMOutputFormat,
 } from 'mediabunny';
@@ -38,7 +39,7 @@ export async function compressVideo(file, signal, onProgress) {
                 conversion.onProgress = progress => onProgress(Math.round(progress * 100));
                 await conversion.execute();
                 signal.throwIfAborted();
-                if (!target.buffer?.byteLength || target.buffer.byteLength > 50 * 1024 ** 2) break;
+                if (!target.buffer?.byteLength || target.buffer.byteLength > MAX_FILE_BYTES) break;
                 return new File([target.buffer], file.name.replace(/\.[^.]+$/, '') + '.' + ext, { type: 'video/' + ext });
             } finally {
                 signal.removeEventListener('abort', cancel);

@@ -2,7 +2,7 @@ const {createCipheriv, createDecipheriv, randomBytes} = require('node:crypto');
 const fs = require('node:fs/promises');
 const {MongoClient, BSON} = require('mongoose').mongo;
 
-const collections = ['User','Chat','Message','BookmarkCollection','Report','Reminder','ScheduledMessage','Status','CallHistory']
+const collections = ['User','Chat','Message','BookmarkCollection','Report','Reminder','ScheduledMessage','Status','CallHistory','CipherPart']
     .map(model=>require('../models/'+model));
 const names = new Set(collections.map(model=>model.collection.name));
 const magic = Buffer.from('VIBELY01');
@@ -20,7 +20,7 @@ async function writeAll(file,bytes) {
 }
 
 // A snapshot session keeps cross-collection references at the same point in time.
-// Transient infrastructure, device sessions, OTPs and upload bytes are excluded.
+// Transient infrastructure, device sessions, OTPs and externally hosted media are excluded.
 async function backup(db,path,key) {
     validateKey(key);
     const iv = randomBytes(12);
@@ -31,11 +31,30 @@ async function backup(db,path,key) {
     let count = 0;
     try {
         await writeAll(output,Buffer.concat([magic,iv]));
+        const live = {$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]};
         for (const collection of names) {
             const options = {session,batchSize:100};
             if (collection==='users') options.projection = exclusions;
-            const query = ephemeral.has(collection) ? {$or:[{expiresAt:null},{expiresAt:{$gt:new Date()}}]} : {};
+            const query = ephemeral.has(collection) ? live : {};
+            if (collection === 'cipherparts') options.sort = {chatId:1,ref:1,index:1};
+            let previous, include;
             for await (const row of db.collection(collection).find(query,options)) {
+                // Retention may not yet have removed an expired or abandoned upload.
+                if (collection === 'cipherparts') {
+                    const {chatId,ref} = row;
+                    const id = chatId + ':' + ref;
+                    if (previous !== id) {
+                        const lookup = {session,projection:{_id:1}};
+                        const filter = {chatId,'privateEnvelope.ciphertext':ref};
+                        include = ref.startsWith('plan:')
+                            ? await db.collection('chats').findOne({_id:chatId,
+                                $or:require('../services/cipherParts').planPaths.map(path=>({[path]:ref}))},lookup)
+                            : await db.collection('messages').findOne({...filter,...live},lookup) ||
+                                await db.collection('scheduledmessages').findOne(filter,lookup);
+                        previous = id;
+                    }
+                    if (!include) continue;
+                }
                 // Live tracking is transient and must never resume from a snapshot.
                 if (collection === 'messages' && row.liveUntil) delete row.locationPoint;
                 const bytes = BSON.serialize({collection,row});

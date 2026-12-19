@@ -27,7 +27,7 @@ const scheduledMessageSchema = new mongoose.Schema(
         },
         type: {
             type: String,
-            enum: ['text', 'image', 'video', 'audio', 'document'],
+            enum: ['text', 'image', 'video', 'audio', 'document', 'sealed'],
             default: 'text',
         },
         fileUrl: {
@@ -66,6 +66,9 @@ const scheduledMessageSchema = new mongoose.Schema(
                 default: 10,
             },
         },
+        inlineEncrypted: Boolean,
+        clientMessageId: String,
+        privateEnvelope: {type: new mongoose.Schema({ciphertext:String, recipients:[[String]]}, {_id:false}), select:false},
         leaseUntil: Date,
         scheduledFor: {
             type: Date,

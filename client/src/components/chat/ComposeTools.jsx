@@ -99,8 +99,8 @@ export function ScheduledQueue({rows,edit,remove,format,create}) {
         </button>
         {open && <Sheet title="Scheduled messages" close={()=>setOpen(false)}>
             {rows.map(row=><div key={row._id} className="schedule-entry">
-                <span><b>{row.text || row.fileName || row.type}</b><small>{format(row.scheduledFor)}</small></span>
-                <button className="icon-button" aria-label="Edit scheduled message" onClick={()=>{setOpen(false);edit(row);}}><Pencil size={17}/></button>
+                <span><b>{row.type === 'sealed' ? 'Encrypted message' : 'Paused · resend with encryption'}</b><small>{format(row.scheduledFor)}</small></span>
+
                 {confirm===row._id?<button className="v-subtle" onClick={async()=>{
                     try {await remove(row._id); setConfirm(null); if(rows.length===1)setOpen(false);}
                     catch {setError('Could not remove the message. Try again.');}

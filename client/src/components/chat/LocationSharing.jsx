@@ -1,3 +1,4 @@
+import {encryptPoint, readPoint} from '../../utils/privateChat';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, LocateFixed, MapPin, MapPinOff, Radio, Send } from 'lucide-react';
 import api from '../../api/axios';
@@ -34,7 +35,7 @@ export function LocationPanel({ chatId, close }) {
             if (!mounted.current || useChatStore.getState().activeChat?._id !== chatId) return;
             setBusy('Sharing…');
             const { data: { message } } = await api.post('/messages/location',
-                { chatId, minutes: live ? minutes : 0, ...point(position) }, { timeout: 15000 });
+                { chatId, minutes: live ? minutes : 0, envelope:await encryptPoint(chatId,point(position)) }, { timeout: 15000 });
             useChatStore.getState().addMessage(message);
             if (live) {
                 if (!mounted.current) return stop(message._id);
@@ -99,7 +100,9 @@ export function LocationCard({ message, isOwn }) {
                 if (controller.signal.aborted) return;
                 clearTimeout(timer);
                 if (result.ended) return end();
-                setData(result);
+                const coords = result.envelope ? await readPoint(message,result.envelope) : {};
+                if (controller.signal.aborted) return;
+                setData({...result,...coords});
                 if (result.validUntil) {
                     // Hide stale coordinates even if a stop event is lost while offline.
                     timer = setTimeout(() => { setData(null); load(); },

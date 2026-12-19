@@ -9,11 +9,12 @@ const check = (condition, message, statusCode = 400) => {
 };
 const validId = id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
 const clean = (value, limit, required = true) => {
+    if (value?.startsWith?.('vibely-plan-v1:') && limit !== 60 && value.length <= 12000) return value;
     const text = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
     check((!required || text) && text.length <= limit, 'Enter up to ' + limit + ' characters.');
     return text;
 };
-const normalize = text => text.normalize('NFC').toLowerCase().replace(/[.,!?\s]+/g, ' ').trim();
+const normalize = text => /^(plan:|vibely-plan-v1:)/.test(text) ? text : text.normalize('NFC').toLowerCase().replace(/[.,!?\s]+/g, ' ').trim();
 const available = (chatId, userId) => ({ chatId, ...visible(userId), 'viewOnce.enabled': { $ne: true } });
 const empty = () => ({ rev: 0, seq: 0, plan: null, events: [], decisions: [], reviews: {}, reminders: [] });
 const privateActions = new Set(['review', 'dismiss', 'reminder', 'follow']);
@@ -227,7 +228,7 @@ function notify(io, chat, uid, action, followers = []) {
 
 // One compare-and-swap covers the plan, responses, history and reminder invalidation.
 // Retry independent writes. A stale editor or attendee must explicitly review again.
-async function planning(chatId, user, input, io) {
+async function planning(chatId, user, input, io, validate) {
     check(validId(chatId), 'Group not found.', 404);
     const access = { _id: chatId, participants: user._id, isGroup: true };
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -237,7 +238,8 @@ async function planning(chatId, user, input, io) {
         const rev = chat.planning?.rev ?? { $exists: false };
         chat.planning ||= empty();
         const followers = chat.planning.followers;
-        await change(chat, user, input);
+        const changeInput = validate ? await validate(chat, user._id, input) : input;
+        await change(chat, user, changeInput);
         chat.planning.rev++;
         const saved = await Chat.updateOne({ ...access, 'planning.rev': rev, __v: chat.__v }, {
             $set: { planning: chat.planning, plansEnabled: chat.plansEnabled },

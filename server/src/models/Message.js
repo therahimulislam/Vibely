@@ -52,6 +52,7 @@ const messageSchema = new mongoose.Schema(
             required: true,
         },
         clientMessageId: String,
+        inlineEncrypted: Boolean,
         privateEnvelope: { type: new mongoose.Schema({ ciphertext:String, recipients:[[String]] }, { _id:false }), select:false },
         intentHash: { type: String, select: false },
         deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
@@ -75,6 +76,7 @@ const messageSchema = new mongoose.Schema(
         locationPoint: {
             select: false,
             type: new mongoose.Schema({
+                envelope: {type:new mongoose.Schema({clientMessageId:String, recipients:[[String]], ciphertext:String}, {_id:false})},
                 latitude: Number, longitude: Number, accuracy: Number, sampledAt: Date,
                 audience: [mongoose.Schema.Types.ObjectId], validUntil: Date,
             }, { _id: false }),

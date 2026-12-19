@@ -12,7 +12,7 @@ const privacy = {
         </>],
         ['information', 'Information we collect', <ul>
             <li><strong>Account and profile.</strong> Your name, email, username, password hash or Google account identifier, verification records and acceptance of the terms. You can add a profile photo, bio and links.</li>
-            <li><strong>Conversations.</strong> Messages, files, voice notes, drafts, scheduled posts, reactions, read receipts and the people and groups involved. We also store chat requests, contacts, blocks, plans, votes and RSVPs.</li>
+            <li><strong>Conversations.</strong> Messages, files, voice notes, older synced drafts, scheduled posts, reactions, read receipts and the people and groups involved. We also store chat requests, contacts, blocks, plans, votes and RSVPs.</li>
             <li><strong>Activity and devices.</strong> Sign-in IP, approximate location inferred from it, browser, operating system, device identifier, session activity, online status, preferences and notification subscriptions.</li>
             <li><strong>Support.</strong> When you reach out, we receive your email address and what you include. An in-app report records both account IDs and the explanation you provide.</li>
         </ul>],
@@ -21,7 +21,7 @@ const privacy = {
             <p>We use session records and reports to protect accounts, investigate abuse and resolve technical problems. Where a legal basis is required, the basis depends on the purpose. These may include providing the service you requested, legitimate interests in security and abuse prevention, consent for optional processing and legal obligations.</p>
         </>],
         ['messages', 'Messages and calls', <>
-            <p><strong>Ordinary messages are readable by the service.</strong> This includes regular attachments, scheduled messages, drafts, status posts and view-once media. Choosing <strong>Encrypted message</strong> protects that message’s content and attachment using recipient keys. The service still handles delivery details such as participants and timing.</p>
+            <p><strong>New chat messages and attachments are end-to-end encrypted.</strong> Your browser encrypts them before sending or scheduling. Poll questions and choices, shared coordinates, plan titles, places and decision text are also encrypted. New chat drafts stay in this browser tab. Vibely can see who participates, message sizes, timing, plan time zones, RSVPs, poll votes and reactions. Status posts, older synced drafts and previously unencrypted content remain readable by the service. Verify recipient keys through the Encrypted message option before sharing sensitive information.</p>
             <p>Calls use your microphone and, for video, your camera. Call history includes the conversation, call type, times and outcome. The history contains no recording of the call. A direct connection can reveal your network address to another participant. Where available, select Relay calls only under Privacy &amp; recovery.</p>
         </>],
         ['audience', 'Who can see what', <>
@@ -30,7 +30,7 @@ const privacy = {
         </>],
         ['location', 'Location and permissions', <>
             <p>The approximate sign-in location in Active devices comes from your IP address. Sending a location pin is a separate choice that uses your browser’s location permission. A fixed pin stays with its message. A live share replaces the previous point as you move, for the duration you select.</p>
-            <p>Vibely can read shared coordinates. Opening a pin on OpenStreetMap sends them to that provider. Use Stop sharing to end a live share early. You can also revoke location, camera, microphone and notification permissions in your browser’s site settings.</p>
+            <p>New pins and live updates use end-to-end encryption. Earlier pins may still be readable by Vibely. Opening a pin on OpenStreetMap sends them to that provider. Use Stop sharing to end a live share early. You can also revoke location, camera, microphone and notification permissions in your browser’s site settings.</p>
         </>],
         ['providers', 'Providers and international use', <>
             <p>Hosting, database, media storage, email delivery, call relay and push providers handle information needed for their parts of the service. For example, Cloudinary can store uploaded media, and your browser’s push service receives a subscription endpoint and a notification payload.</p>
@@ -66,7 +66,7 @@ const cookies = {
             <p>A device identifier helps Vibely recognise this browser in Active devices. Your theme and related display choices may remain until you change them or clear site data.</p>
         </>],
         ['drafts', 'Drafts and offline use', <>
-            <p>Session storage can hold a pending invitation, an unsent draft or messages waiting for a connection. Some of these entries are protected with a key tied to the current login. A draft can also sync to the server.</p>
+            <p>Session storage can hold a pending invitation, an unsent draft or messages waiting for a connection. Some of these entries are protected with a key tied to the current login. New drafts stay in this tab and are cleared on sign-out.</p>
             <p>A service worker caches public application files such as scripts, styles and icons. The service worker skips authenticated API requests. The app also keeps a short-lived in-memory cache of recently opened chats.</p>
         </>],
         ['keys', 'Keys on this device', <>

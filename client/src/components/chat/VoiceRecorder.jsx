@@ -1,3 +1,4 @@
+import { MAX_FILE_BYTES } from '../../utils/vault';
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, Square, Trash2 } from 'lucide-react';
 import { monitorInput } from '../../utils/audio';
@@ -46,7 +47,7 @@ export default function VoiceRecorder({ onDiscard, onReady }) {
                     const type = (device.mimeType || chunks[0].type || 'audio/webm').split(';')[0];
                     const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
                     const file = new File(chunks, 'voice-note-' + Date.now() + '.' + ext, { type });
-                    if (file.size > 50 * 1024 ** 2) return fail('This note exceeds 50 MB. Try a shorter recording.');
+                    if (file.size > MAX_FILE_BYTES) return fail('This note exceeds 25 MB. Try a shorter recording.');
                     onReady(file, { duration: Math.min(duration(), 3600), peaks: waveform(samples) });
                 };
                 device.start();

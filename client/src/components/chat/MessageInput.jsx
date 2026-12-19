@@ -1,3 +1,5 @@
+import { MAX_FILE_BYTES } from '../../utils/vault';
+import { encryptChat } from '../../utils/privateChat';
 import ShareMenu from './ShareMenu';
 import { LocationPanel } from './LocationSharing';
 import VoiceRecorder from './VoiceRecorder';
@@ -117,7 +119,7 @@ export default function MessageInput({
         try {
             await saveChatDraft(chatId, nextText);
         } catch (error) {
-            if (error.code !== 'ERR_CANCELED') toast.error('Draft waiting to sync', { id: 'draft-sync' });
+            if (error.code !== 'ERR_CANCELED') toast.error('Could not keep this draft in the current tab.');
         }
     }, [chatId, saveChatDraft, user?._id]);
 
@@ -227,7 +229,7 @@ export default function MessageInput({
         if (!file || composerDisabled || isRecording || isSending) return;
         if (mediaBlocked) return toast.error('Only admins can share media right now');
         if (media) return toast.error('Remove the current attachment first');
-        if (!file.size || file.size > 50 * 1024 ** 2) return toast.error('Choose a nonempty file up to 50 MB');
+        if (!file.size || file.size > MAX_FILE_BYTES) return toast.error('Choose a nonempty file up to 25 MB');
         const type = asDocument ? 'document' : isImageFile(file) ? 'image' :
             isVideoFile(file) ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'document';
         setMedia(file);
@@ -287,11 +289,6 @@ export default function MessageInput({
 
     // Keep the encoded bytes identical on retry for the server's upload fingerprint.
     const buildPayload = async () => {
-        const body = new FormData();
-        body.append('chatId', chatId);
-        body.append('text', text.trim());
-        if (replyingTo?._id) body.append('replyTo', replyingTo._id);
-        if (!media) return body;
         let file = media;
         if (mediaType === 'video') {
             if (compressed.current?.source !== media) {
@@ -314,14 +311,12 @@ export default function MessageInput({
             }
             file = compressed.current.result;
         }
-        body.append('media', file);
-        if (voice) body.append('voice', JSON.stringify(voice));
-        body.append('type', ['document', 'audio'].includes(mediaType) ? mediaType : 'auto');
-        if (viewOnceEnabled) {
-            body.append('viewOnce', 'true');
-            body.append('viewOnceDuration', '10');
+        const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
+        if (uploadId.current?.intent !== intent || uploadId.current?.file !== file) {
+            const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled});
+            uploadId.current = { intent, file, envelope };
         }
-        return body;
+        return {...uploadId.current.envelope, replyTo:replyingTo?._id || null};
     };
     const cancelCompression = () => encoder.current?.abort();
 
@@ -335,12 +330,8 @@ export default function MessageInput({
             if (media) {
                 setUploadProgress(0);
                 setUploadError('');
-                const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
-                if (uploadId.current?.intent !== intent) uploadId.current = { intent, id: crypto.randomUUID() };
-                const formData = await buildPayload();
-                formData.append('clientMessageId', uploadId.current.id);
-
-                const { data } = await api.post('/messages/send', formData, {
+                const payload = await buildPayload();
+                const { data } = await api.post('/security/letters/' + chatId, payload, {
                     timeout: 120000,
                     onUploadProgress: (progressEvent) => {
                         if (!progressEvent.total) return;
@@ -355,7 +346,7 @@ export default function MessageInput({
                     return;
                 }
             } else {
-                // Send via socket for instant delivery
+                // The outbox seals the text before delivery.
                 sendMessage({
                     chatId,
                     text: text.trim(),
@@ -375,7 +366,7 @@ export default function MessageInput({
         } catch (error) {
             if (error.preparationError) setUploadError(error.preparationError);
             else if (media && !inputRef.current) toast.error("Attachment was not confirmed. Check the conversation.");
-            else if (media) setUploadError(error.response?.data?.error || 'Upload unconfirmed. Check your connection.');
+            else if (media) setUploadError(error.response?.data?.error || error.message || 'Upload unconfirmed. Check your connection.');
             else toast.error('Failed to send message');
         } finally {
             setIsSending(false);
@@ -399,9 +390,8 @@ export default function MessageInput({
 
         try {
             setScheduleError('');
-            const formData = await buildPayload();
-            formData.append('scheduledFor', new Date(scheduledFor).toISOString());
-            await createScheduledMessage(formData);
+            const payload = await buildPayload();
+            await createScheduledMessage({...payload, chatId, scheduledFor:new Date(scheduledFor).toISOString()});
             if (useChatStore.getState().activeChat?._id !== chatId || !inputRef.current) return;
             setText('');
             clearSelectedMedia();
@@ -415,7 +405,7 @@ export default function MessageInput({
             unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
-            setScheduleError(error.preparationError || error.response?.data?.error || 'Could not save this message. Try again.');
+            setScheduleError(error.preparationError || error.response?.data?.error || error.message || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -448,7 +438,7 @@ export default function MessageInput({
             });
             closeScheduledPanel();
         } catch (error) {
-            setScheduleError(error.response?.data?.error || 'Could not save this message. Try again.');
+            setScheduleError(error.response?.data?.error || error.message || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -628,7 +618,7 @@ export default function MessageInput({
                 schedule={startSchedule} compression={compression} cancelCompression={cancelCompression}
                 pending={isSending} progress={uploadProgress} error={uploadError} retry={handleSend}
                 replace={file => {
-                    if (file.size > 50 * 1024 ** 2) return toast.error('Cropped photo exceeds 50 MB');
+                    if (file.size > MAX_FILE_BYTES) return toast.error('Cropped photo exceeds 25 MB');
                     setMedia(file);
                     setMediaPreview(URL.createObjectURL(file));
                     setUploadError('');

@@ -1,3 +1,4 @@
+const opaque = require('./opaque');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
@@ -33,6 +34,11 @@ before(async () => {
     }
     alice = await login('alice');
     bob = await login('bobby');
+    for (const account of [alice,bob]) {
+        const {generateIdentity} = await import('../../client/src/utils/vault.js');
+        const {publicKey} = await generateIdentity(account.user._id,'test fixture passphrase');
+        await request('security/key', account.accessToken, {publicKey});
+    }
     a = await connect(alice.accessToken);
     b = await connect(bob.accessToken);
     chat = await Chat.create({ participants: [alice.user._id, bob.user._id] });
@@ -43,11 +49,11 @@ after(async () => {
 });
 test('concurrent socket and HTTP sends share a durable ID, counters and receipts',async () => {
     const chatId = String(chat._id);
-    const data = {chatId,text:'hello',clientMessageId:crypto.randomUUID()};
+    const data = {chatId,...await opaque(chat)};
     const incoming=wait(b,'receiveMessage');
     const [socket, http] = await Promise.all([
         a.timeout(4000).emitWithAck('sendMessage',data),
-        request('messages/send',alice.accessToken,data,'POST',201),
+        request('security/letters/'+chat.id,alice.accessToken,data,'POST',201),
     ]);
     const {message} = await incoming;
     assert.equal(message._id,http.message._id);
@@ -64,18 +70,18 @@ test('concurrent socket and HTTP sends share a durable ID, counters and receipts
     await request('messages/seen',bob.accessToken,{chatId,through:message._id},'PATCH');
     assert.deepEqual((await seen).ids,[message._id]);
     assert.equal((await Message.findById(message._id)).status,'seen');
-    const conflict = await a.timeout(4000).emitWithAck('sendMessage',{...data,text:'changed'});
+    const conflict = await a.timeout(4000).emitWithAck('sendMessage',{...data,ciphertext:(await opaque(chat)).ciphertext});
     assert.equal(conflict.code,409);
 });
 test('a failed inbox update rolls back the message and retry commits once', async t => {
-    const data = { chatId: String(chat._id), text: 'Retry this', clientMessageId: crypto.randomUUID() };
+    const data = {chatId:chat.id,...await opaque(chat)};
     const fail = t.mock.method(Chat, 'updateOne', async () => { throw new Error('simulated write failure'); });
     const result = await a.timeout(4000).emitWithAck('sendMessage', data);
     fail.mock.restore();
     assert.equal(result.code, 500);
     assert.equal(await Message.countDocuments({clientMessageId:data.clientMessageId}), 0);
     const first = await a.timeout(4000).emitWithAck('sendMessage', data);
-    const retry = await request('messages/send', alice.accessToken, data, 'POST', 201);
+    const retry = await request('security/letters/'+chat.id, alice.accessToken, data, 'POST', 201);
     assert.equal(first.message._id, retry.message._id);
     assert.equal(await Message.countDocuments({clientMessageId:data.clientMessageId}), 1);
 });
@@ -120,7 +126,7 @@ test('revocation disconnects both tabs, preserves other devices and rejects refr
 test('losing the acknowledgement and reconnecting on another device does not double-count', async () => {
     const device = await login('alice', 'recovery');
     const first = await connect(device.accessToken);
-    const data = { chatId:String(chat._id), text:'lost acknowledgement', clientMessageId:crypto.randomUUID() };
+    const data = {chatId:chat.id,...await opaque(chat)};
     const before = (await Chat.findById(chat._id)).unreadCount.get(bob.user._id);
     const echo = wait(a, 'messageSent');
     first.emit('sendMessage', data);
@@ -189,29 +195,41 @@ test('call identity is server-derived, block prevents direct sends and ringing, 
 test('concurrent schedulers publish one message and trigger one reminder', async () => {
     const {dispatchDueScheduledMessages,dispatchDueReminders}=require('../src/services/cronService');
     const {ScheduledMessage,Reminder}=mongoose.models;
-    await ScheduledMessage.create({senderId:alice.user._id,chatId:chat._id,text:'due',scheduledFor:new Date(0)});
+    const payload = await opaque(chat);
+    const {scheduledMessage} = await request('security/letters/'+chat.id,alice.accessToken,
+        {...payload,scheduledFor:new Date(Date.now()+60000)},'POST',201);
+    await ScheduledMessage.updateOne({_id:scheduledMessage._id},{$set:{scheduledFor:new Date(0)}});
     await Promise.all([dispatchDueScheduledMessages(app.io), dispatchDueScheduledMessages(app.io)]);
-    const rows=await Message.find({text:'due'});
+    const rows=await Message.find({clientMessageId:payload.clientMessageId});
     assert.equal(rows.length,1);
     await Reminder.create({userId:bob.user._id,messageId:rows[0]._id,remindAt:new Date(0)});
     const due=wait(b,'reminderDue');
     await Promise.all([dispatchDueReminders(app.io), dispatchDueReminders(app.io)]);
     assert.equal((await due).reminder.status,'triggered');
 });
-test('concurrent draft writes preserve both chats, including literal dollar prefixes', async () => {
+test('legacy plaintext drafts are rejected for both direct chats and groups', async () => {
     const group = await Chat.create({ isGroup:true, groupName:'Drafts', participants:[alice.user._id,bob.user._id] });
-    const write = (chatId,text) => request('users/chat-draft',alice.accessToken,{chatId,text},'PUT');
+    const write = (chatId,text) => request('users/chat-draft',alice.accessToken,{chatId,text},'PUT',400);
     await Promise.all([write(group._id, 'a group'),write(chat._id, '$5 at the gate')]);
     const { user } = await request('auth/me',alice.accessToken);
-    assert.deepEqual(user.preferences.chatDrafts.map(row=>row.text).sort(), ['$5 at the gate','a group']);
-    assert.equal((await write(chat._id,'')).chatDrafts.length,1);
+    assert.deepEqual(user.preferences.chatDrafts, []);
 });
 
 async function planningGroup(enabled = true) {
     const group = await Chat.create({ isGroup: true, participants: [alice.user._id, bob.user._id],
         groupOwner: alice.user._id, groupName: 'Hiking', plansEnabled: enabled });
-    const call = (person, body, expected) => request('planning/' + group._id, person.accessToken, body,
-        body ? 'POST' : 'GET', expected);
+    const cache = new Map();
+    const call = async (person, body, expected) => {
+        const payload = body && {...body};
+        for (const field of ['title','location']) if (payload?.[field]) {
+            const key = person.user._id + field + body[field];
+            if (!cache.has(key)) cache.set(key, 'vibely-plan-v1:' + JSON.stringify({
+                ...await opaque(group), sender:person.user._id,
+            }));
+            payload[field] = cache.get(key);
+        }
+        return request('planning/' + group._id, person.accessToken, payload, body ? 'POST' : 'GET', expected);
+    };
     const create = { action: 'create', title: 'Sunrise', location: 'Gate 2', timeZone: 'Asia/Kolkata',
         startsAt: new Date(Date.now() + 7200000).toISOString() };
     return { group, call, create };
@@ -226,20 +244,20 @@ test('group opt-in, concurrent responses and versioned plan changes', async () =
     const { plan } = await call(alice, create);
     await call(bob, create, 409);
     const {id, revision, version} = plan;
-    const edit = { ...create, action:'edit', id, revision, location:'Gate 2!' };
+    const edit = { ...create, action:'edit', id, revision, title:'Sunrise walk' };
     await call(bob, edit, 403);
     const vote = {action:'rsvp', choice:'going', id, version};
     await Promise.all([call(alice, vote), call(bob, vote)]);
     const quiet = await call(alice, edit);
     assert.equal(quiet.plan.version, version);
-    assert.equal(quiet.events[0].quiet, true);
+    assert.equal(quiet.events[0].quiet, false);
     assert.equal(Object.keys(quiet.plan.responses).length, 2);
     await call(alice, edit, 409);
     await call(bob, { action:'reminder', minutes:30, id, version });
     assert.equal((await call(alice)).reminder, 0);
     const moved = await call(alice, {...edit, revision:2, location:'Gate 3'});
     assert.equal(moved.plan.version, 2);
-    assert.equal(moved.events[0].previous.location, 'Gate 2!');
+    assert.equal(moved.events[0].previous.location, plan.location);
     assert.equal(moved.events[0].previous.version, 1);
     assert.equal(moved.events[0].version, 2);
     assert.equal(moved.plan.responses[bob.user._id].version, 1);
@@ -270,7 +288,7 @@ test('catch up separates review, decisions, message visibility and directed ques
     await call(alice, {action:'reopen', id, revision});
     await call(alice, {action:'revise', id, revision, title:'New'}, 409);
     const changed = await call(alice, {action:'revise', id, revision:2, title:'Bring two rolls'});
-    assert.equal(changed.events[0].previous.title, 'Bring film');
+    assert.equal(changed.events[0].previous.title, decisions[0].title);
     await call(bob, {action:'review', through:recap.seq});
     assert.equal((await call(bob)).reviewed, 1);
     assert.equal((await call(alice)).reviewed, 0);
@@ -329,9 +347,11 @@ test('linked plans recheck sources and private follows alert only on significant
         if (event === 'followedPlanChanged') alerts.push([room,payload]);
     }})};
     const { planning } = require('../src/services/planning');
-    const edit = {...create, action:'edit', id:plan.id, revision:1, title:'Sunrise!'};
+    const edit = {...create, action:'edit', id:plan.id, revision:1, location:plan.location,
+        title:'vibely-plan-v1:' + JSON.stringify({...await opaque(group),sender:alice.user._id})};
     await planning(group.id, alice.user, edit, server);
-    assert.equal(alerts.length, 0);
+    assert.equal(alerts.length, 1);
+    alerts.length = 0;
     await planning(group.id, alice.user, {...edit, revision:2, startsAt:new Date(Date.now()+3600000).toISOString()},server);
     assert.deepEqual(alerts, [['user:'+bob.user._id, {chatId:group.id}]]);
     await call(bob, {action:'follow', id:plan.id, enabled:false});
@@ -367,29 +387,14 @@ test('password recovery is generic, single-use, and ends all sessions',async () 
     assert.equal(a.connected,true);
 });
 
-test('parallel media retries share one message and reject a changed file or caption', async () => {
-    const id = crypto.randomUUID();
-    const upload = async (bytes = 'audio sample', caption = 'voice caption') => {
-        const form = new FormData();
-        form.append('chatId', String(chat._id));
-        form.append('clientMessageId', id);
-        form.append('text', caption);
-        form.append('type', 'audio');
-        form.append('voice', JSON.stringify({ duration: 3.5, peaks: [0, 11, 63] }));
-        form.append('media', new Blob([bytes], { type: 'audio/webm' }), 'sample.webm');
-        return fetch(app.url + '/api/messages/send', {
-            method: 'POST', headers: { Authorization: 'Bearer ' + alice.accessToken }, body: form,
-        });
-    };
-    const responses = await Promise.all([upload(), upload()]);
-    assert.deepEqual(responses.map(r => r.status), [201, 201]);
-    const [{ message: first }, { message: second }] = await Promise.all(responses.map(r => r.json()));
-    assert.equal(first._id, second._id);
-    assert.deepEqual(first.voice, { duration: 3.5, peaks: [0, 11, 63] });
-    assert.equal(await Message.countDocuments({ clientMessageId: id }), 1);
-    assert.equal(await (await fetch(first.fileUrl)).text(), 'audio sample');
-    assert.equal((await upload('other bytes')).status, 409);
-    assert.equal((await upload('audio sample', 'new caption')).status, 409);
+test('parallel attachment retries share one message and reject changed ciphertext', async () => {
+    const data = await opaque(chat);
+    const upload = (body,expected=201) => request('security/letters/'+chat.id,alice.accessToken,body,'POST',expected);
+    const [first,second] = await Promise.all([upload(data),upload(data)]);
+    assert.equal(first.message._id, second.message._id);
+    assert.equal(await Message.countDocuments({clientMessageId:data.clientMessageId}),1);
+    await upload({...data,ciphertext:(await opaque(chat)).ciphertext},409);
+    await request('messages/send',alice.accessToken,{chatId:chat.id,text:'plaintext'},'POST',400);
 });
 
 test('search pages with tied timestamps and nearby context respect visibility', async () => {

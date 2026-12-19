@@ -1,3 +1,4 @@
+import { MAX_MEMBERS } from '../../utils/vault';
 // client/src/components/chat/MessageArea.jsx
 // Main chat message area with header, messages, and input
 
@@ -492,7 +493,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 <button className="md:hidden" onClick={() => { setShowSearch(!showSearch); setShowMenu(false); }}>
                                     <Search size={16} /> Search
                                 </button>
-                                {!blocked && !isPendingRequest && participants.length <= 12 &&
+                                {!blocked && !isPendingRequest && participants.length <= MAX_MEMBERS &&
                                     <button onClick={()=>{ setShowMenu(false); usePrivacy.getState().open({tab:'letter',chatId:activeChat._id}); }}>
                                         <Lock size={16}/> Encrypted message
                                     </button>}

@@ -140,15 +140,20 @@ test('offline text keeps one ID across disconnect, retry and duplicate confirmat
     const outbox = queue.getState;
     const ids = [];
     let confirm;
-    const socket = {
-        connected: true, timeout() { return this; },
-        emitWithAck(event, payload) {
-            assert.equal(event, 'sendMessage');
-            ids.push(payload.clientMessageId);
-            return new Promise(resolve => { confirm = resolve; });
-        },
+    const socket = { connected:true };
+    api.post = (url, payload) => {
+        assert.equal(url, '/security/letters/A');
+        assert.equal(payload.text, undefined);
+        assert.equal(payload.ciphertext, 'encrypted fixture');
+        ids.push(payload.clientMessageId);
+        return new Promise(resolve => { confirm = data => resolve({data}); });
     };
     outbox().enqueue({chatId:'A',text:'test'});
+    // Resume after encryption, before delivery was confirmed.
+    const item = outbox().items[0];
+    queue.setState({items:[{...item, envelope:{
+        clientMessageId:item.payload.clientMessageId, ciphertext:'encrypted fixture',
+    }}]});
     assert.equal(outbox().items[0].state,'queued');
     outbox().connect(socket);
     assert.equal(outbox().items[0].state,'sending');

@@ -1,3 +1,4 @@
+import {encryptPoint} from '../../utils/privateChat';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Radio } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -87,7 +88,7 @@ export default function LiveLocation({ children }) {
             pending = true;
             nextUpdate = Date.now() + 10000;
             try {
-                await api.patch(path, point(position), { timeout: 12000 });
+                await api.patch(path, {envelope:await encryptPoint(active.chatId,point(position))}, { timeout: 12000 });
             } catch { lost(); }
             finally { pending = false; }
         }

@@ -101,18 +101,13 @@ function fingerprint(value) {
 }
 
 async function sendText(io, senderId, data) {
-    const { chatId, replyTo = null } = data;
-    const clientMessageId = data.clientMessageId || data.tempId;
-    const text = typeof data.text === 'string' ? data.text.trim() : '';
-    if (!text || text.length > 16000) throw invalid('Enter 1 to 16,000 characters');
-    if (typeof clientMessageId !== 'string' || !/^[a-z0-9_-]{8,96}$/i.test(clientMessageId)) {
-        throw invalid('Invalid message ID');
-    }
-    if (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/i.test(chatId) ||
-        (replyTo !== null && (typeof replyTo !== 'string' || !/^[a-f0-9]{24}$/i.test(replyTo)))) throw invalid('Invalid conversation');
+    const {chatId, clientMessageId} = data;
+    if (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/i.test(chatId)) throw invalid('Invalid conversation');
     const chat = await Chat.findOne({ _id: chatId, participants: senderId });
     if (!chat) throw invalid('Access denied', 403);
-    const payload = { type: 'text', text, replyTo };
+    await require('./privacy').assertDirectAccess(chat);
+    if (!data.ciphertext || data.text !== undefined) throw invalid('Encrypted messages only');
+    const payload = await require('./encryptedContent').messagePayload(chat, senderId, data);
     return commit({ io, chat, senderId, payload, clientMessageId, fingerprint: fingerprint(payload) });
 }
 
