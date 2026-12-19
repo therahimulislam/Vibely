@@ -16,11 +16,9 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
         <div className="attachment-tools">
             {type === 'document' && <FileText size={22} />}
             <div className="attachment-name">
-                <strong className="truncate">{voice ? 'Voice note' : file.name}</strong>
-                {type === 'video' && <small>Compress on send</small>}
-                {type === 'document' && <small>Original file</small>}
+                <strong className="truncate">{voice ? 'Voice note' : type === 'video' ? 'Video' : file.name}</strong>
             </div>
-            <small>{fileSize(file.size)}</small>
+            {type !== 'video' && <small>{fileSize(file.size)}</small>}
             <button className="attachment-schedule" disabled={pending} onClick={schedule} aria-label="Schedule attachment" title="Schedule attachment">
                 <CalendarClock size={17}/> <span>Schedule</span>
             </button>

@@ -31,6 +31,12 @@ const MIME_ALIASES = {
     'audio/x-m4a': 'audio/mp4',
     'audio/m4a': 'audio/mp4',
     'video/x-m4v': 'video/mp4',
+    'video/mkv': 'video/x-matroska',
+    'video/matroska': 'video/x-matroska',
+    'application/x-matroska': 'video/x-matroska',
+    'application/mp4': 'video/mp4',
+    'audio/mp4a-latm': 'audio/mp4',
+    'image/jfif': 'image/jpeg',
     'application/x-zip-compressed': 'application/zip',
 };
 
@@ -38,11 +44,13 @@ const EXT_TO_MIME = {
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
+    jfif: 'image/jpeg',
     webp: 'image/webp',
     gif: 'image/gif',
     bmp: 'image/bmp',
     avif: 'image/avif',
     mp4: 'video/mp4',
+    mkv: 'video/x-matroska',
     m4v: 'video/mp4',
     webm: 'video/webm',
     mov: 'video/quicktime',
@@ -51,6 +59,8 @@ const EXT_TO_MIME = {
     wav: 'audio/wav',
     ogg: 'audio/ogg',
     m4a: 'audio/mp4',
+    opus: 'audio/ogg',
+    oga: 'audio/ogg',
     aac: 'audio/aac',
     flac: 'audio/flac',
     pdf: 'application/pdf',
@@ -69,7 +79,7 @@ const EXT_TO_MIME = {
 };
 
 const SAFE_IMAGE_MIME = /^image\/(png|jpeg|webp|gif|bmp|avif)$/;
-const SAFE_VIDEO_MIME = /^video\/(webm|mp4|ogg|quicktime)$/;
+const SAFE_VIDEO_MIME = /^video\/(webm|mp4|ogg|quicktime|x-matroska)$/;
 const SAFE_AUDIO_MIME = /^audio\/(webm|ogg|mp4|mpeg|wav|aac|flac)$/;
 
 export const PLAIN_TEXT_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log']);
@@ -88,7 +98,9 @@ export function resolveAttachmentMime(file = {}) {
     let normalized = rawMime.split(';')[0].trim().toLowerCase();
     normalized = MIME_ALIASES[normalized] || normalized;
 
-    const extension = getExtension(file.name || file.fileName);
+    const extension = getExtension(file.name || file.fileName) ||
+        (normalized === EXT_TO_MIME.pptx ? 'pptx' : normalized === EXT_TO_MIME.ppt ? 'ppt' : '');
+    if (extension === 'm4a' && normalized === 'video/mp4') normalized = 'audio/mp4';
     if ((!normalized || normalized === 'application/octet-stream') && extension && EXT_TO_MIME[extension]) {
         normalized = EXT_TO_MIME[extension];
     }
@@ -106,6 +118,7 @@ export function resolveAttachmentMime(file = {}) {
     const isPdf = normalized === 'application/pdf' || extension === 'pdf';
     const isText = PLAIN_TEXT_EXTS.has(extension) || ['text/plain', 'text/markdown', 'text/csv', 'application/json'].includes(normalized);
     const isOfficeZip = OFFICE_ZIP_EXTS.has(extension);
+    const isPresentation = extension === 'ppt' || extension === 'pptx';
     const safeMime = isPdf ? 'application/pdf' : 'application/octet-stream';
 
     return {
@@ -115,7 +128,8 @@ export function resolveAttachmentMime(file = {}) {
         isPdf,
         isText,
         isOfficeZip,
-        previewableDoc: isPdf || isText || isOfficeZip,
+        isPresentation,
+        previewableDoc: isPdf || isText || isOfficeZip || isPresentation,
     };
 }
 

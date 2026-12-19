@@ -141,7 +141,8 @@ export async function seal(identity, chatId, members, text, file, options = {}) 
     }
     const clientMessageId = options.clientMessageId || crypto.randomUUID();
     const content = {v:1, inline:!!options.inline, once:!!options.once, poll:options.poll, chatId, clientMessageId, recipients, sender:identity.uid, text,
-        file:file && { mime:file.type, name:file.name, voice:options.voice || undefined, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
+        file:file && { mime:file.type, name:file.name, voice:options.voice || undefined,
+            asDocument:options.asDocument || undefined, bytes:pack(new Uint8Array(await file.arrayBuffer())) }};
     const message = await pgp.createMessage({binary:encode(content)});
     const encryptionKeys = [];
     for (let i=0; i<keyEntries.length; i+=64) {

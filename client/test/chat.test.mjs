@@ -403,7 +403,17 @@ test('attachment MIME resolution handles aliases, missing MIME and unsafe types'
     assert.equal(resolveAttachmentMime({ mime: 'application/octet-stream', name: 'clip.mov' }).kind, 'video');
     assert.equal(resolveAttachmentMime({ mime: '', name: 'report.pdf' }).isPdf, true);
     assert.equal(resolveAttachmentMime({ mime: '', name: 'data.csv' }).isText, true);
-    assert.equal(resolveAttachmentMime({ mime: '', name: 'deck.pptx' }).previewableDoc, true);
+    for (const [name, kind] of [
+        ['cover.PNG','image'],['walk.JPG','image'],['view.jpeg','image'],['movie.mkv','video'],
+        ['clip.MP4','video'],['audio.mp3','audio'],['music.m4a','audio'],['track.opus','audio'],
+    ]) assert.equal(resolveAttachmentMime({mime:'application/octet-stream',name}).kind,kind);
+    assert.equal(resolveAttachmentMime({name:'voice.m4a',mime:'video/mp4'}).kind,'audio');
+    assert.equal(resolveAttachmentMime({mime:'video/mkv'}).mime,'video/x-matroska');
+    for (const file of [{name:'deck.PPTX'},{name:'deck.ppt'},{mime:'application/vnd.ms-powerpoint'}]) {
+        const info = resolveAttachmentMime(file);
+        assert.equal(info.previewableDoc,true);
+        assert.equal(info.isPresentation,true);
+    }
     const svg = resolveAttachmentMime({ mime: 'image/svg+xml', name: 'icon.svg' });
     assert.equal(svg.kind, 'document');
     assert.equal(svg.mime, 'application/octet-stream');

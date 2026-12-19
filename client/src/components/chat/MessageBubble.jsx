@@ -19,6 +19,7 @@ import { MessageDetails, ReactionList } from './MessageDetails';
 import AvatarFallback from '../ui/AvatarFallback';
 import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
+import ChatVideo from './ChatVideo';
 import ImagePreview from './ImagePreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import { LocationCard } from './LocationSharing';
@@ -313,9 +314,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                         {/* Video */}
                         {(message.type === 'video' || message.videoUrl) && !isViewOnceMedia && (
-                            <div className="rounded-[14px] overflow-hidden bg-black/20">
-                                <video src={message.fileUrl || message.videoUrl} className="block w-full max-h-[min(44dvh,360px)] object-contain" playsInline controls preload="metadata" />
-                            </div>
+                            <ChatVideo src={message.fileUrl || message.videoUrl} name={message.fileName}/>
                         )}
 
                         {message.type === 'audio' && <VoicePlayer src={message.fileUrl} id={message._id} voice={message.voice} />}

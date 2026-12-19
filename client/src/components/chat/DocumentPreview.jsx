@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Eye, FileText, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, FileText, FileSpreadsheet, FileImage, FileVideo, FileAudio, Presentation, Maximize2, Play, Music2, ZoomIn, ZoomOut } from 'lucide-react';
 import Sheet from '../ui/Sheet';
 import { fileSize } from '../../utils/conversation';
-import { downloadAttachment, getExtension, OFFICE_ZIP_EXTS, PLAIN_TEXT_EXTS, resolveAttachmentMime } from '../../utils/media';
+import { downloadAttachment, OFFICE_ZIP_EXTS, resolveAttachmentMime } from '../../utils/media';
 
 // Extract a small plain-text sample from local documents. Never mount file markup in the page.
-async function sample(file, extension, limit = 16000) {
-    if (PLAIN_TEXT_EXTS.has(extension) || ['text/plain', 'text/markdown', 'text/csv', 'application/json'].includes(file.type)) {
-        return file.slice(0, Math.max(16384, limit)).text();
-    }
+async function sample(file, extension, isText, limit) {
+    if (isText) return file.slice(0, limit).text();
     if (!OFFICE_ZIP_EXTS.has(extension) || file.size > 12 * 1024 ** 2) return '';
     const { unzipSync, strFromU8 } = await import('fflate');
     const entries = [];
@@ -16,7 +14,7 @@ async function sample(file, extension, limit = 16000) {
     const data = unzipSync(new Uint8Array(await file.arrayBuffer()), {
         filter: entry => {
             if (entries.length < 80 && !entry.name.endsWith('/')) entries.push(entry.name);
-            if (extension === 'zip' || !/^(word\/document|xl\/(sharedStrings|worksheets\/sheet1)|ppt\/slides\/slide[1-3])\.xml$/.test(entry.name)) return false;
+            if (extension === 'zip' || !/^(word\/document|xl\/(sharedStrings|worksheets\/sheet1))\.xml$/.test(entry.name)) return false;
             if (entry.originalSize > budget) return false;
             budget -= entry.originalSize;
             return true;
@@ -66,301 +64,233 @@ function PdfPage({ pdf, index, failed }) {
     return <canvas aria-label={'Page ' + index} ref={ref} />;
 }
 
-function useDocumentData(file, fileName, enabled = true, maxText = 16000) {
-    const ext = getExtension(fileName || file?.name || '');
+function Slide({ deck, index, failed }) {
+    const ref = useRef(null);
+    useEffect(() => {
+        const controller = new AbortController();
+        const slot = document.createElement('div');
+        ref.current.append(slot);
+        deck.render(slot, index, controller.signal).catch(() => {
+            if (!controller.signal.aborted) failed(true);
+        });
+        return () => {
+            controller.abort();
+            slot.remove();
+        };
+    }, [deck, index, failed]);
+    return <div className="file-slide" ref={ref} role="img" aria-label={'Slide ' + index}
+        style={{aspectRatio:deck.ratio || 16/9}} />;
+}
+
+function useDocumentData(file, name, enabled, mime) {
     const [data, setData] = useState(null);
     const [error, setError] = useState(false);
-
     useEffect(() => {
         setData(null);
         setError(false);
         if (!file || !enabled) return;
-        let disposed = false, task, url;
+        const controller = new AbortController();
+        const { signal } = controller;
+        let task, url, deck;
         async function load() {
-            const info = resolveAttachmentMime({ mime: file.type, name: fileName || file.name });
+            const info = resolveAttachmentMime({ mime: mime || file.type, name });
             if (info.isPdf) {
-                const [pdfjs, worker] = await Promise.all([
-                    import('pdfjs-dist'),
-                    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+                const [pdfjs, worker, buffer] = await Promise.all([
+                    import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url'), file.arrayBuffer(),
                 ]);
-                const buffer = await file.arrayBuffer();
-                if (disposed) return null;
+                signal.throwIfAborted();
                 pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-                task = pdfjs.getDocument({ data: buffer, isEvalSupported: false, stopAtErrors: true, maxImageSize: 16000000 });
-                task.onPassword = () => { if (!disposed) setError(true); task.destroy(); };
-                return { pdf: await task.promise };
+                task = pdfjs.getDocument({ data:buffer, isEvalSupported:false, stopAtErrors:true, maxImageSize:16000000 });
+                task.onPassword = () => { if (!signal.aborted) setError(true); task.destroy(); };
+                return { pdf:await task.promise };
             }
-            if (info.kind === 'image') {
-                url = URL.createObjectURL(file);
-                return { url };
+            if (info.isPresentation) {
+                const {openSlides} = await import('../../utils/slideDeck');
+                signal.throwIfAborted();
+                deck = await openSlides(file, info.extension, signal);
+                if (signal.aborted) deck.close();
+                return {deck};
+            }
+            if (info.kind !== 'document') {
+                url = URL.createObjectURL(file.type === info.mime ? file : file.slice(0, file.size, info.mime));
+                return { url, kind:info.kind };
             }
             if (info.isText || info.isOfficeZip) {
-                const text = (await sample(file, info.extension || ext, maxText)).trim().slice(0, maxText);
-                return { text };
+                const text = (await sample(file, info.extension, info.isText, 64000)).trim().slice(0, 64000);
+                if (text) return { text };
             }
-            return { text: '' };
+            throw Error('Unsupported file');
         }
-        load()
-            .then(result => { if (!disposed && result) setData(result); })
-            .catch(() => { if (!disposed) setError(true); });
+        load().then(result => { if (!signal.aborted) setData(result); })
+            .catch(() => { if (!signal.aborted) setError(true); });
         return () => {
-            disposed = true;
+            controller.abort();
             task?.destroy();
+            deck?.close();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [file, fileName, ext, enabled, maxText]);
-
-    const resetError = useCallback(val => setError(val), []);
-    return { data, error, setError: resetError, ext };
+    }, [file, name, mime, enabled]);
+    return { data, error, setError };
 }
 
-function DocumentModal({ fileName, sizeBytes, data, error, onError, downloadUrl, blob, onClose }) {
+function fileDetails(info, size, data) {
+    const count = data?.pdf?.numPages || data?.deck?.count;
+    const unit = data?.deck ? 'slide' : 'page';
+    return [(info.extension || 'file').slice(0,8).toUpperCase(),
+        count && count + ' ' + unit + (count === 1 ? '' : 's'), size > 0 && fileSize(size)].filter(Boolean).join(' · ');
+}
+
+function FileGlyph({ info }) {
+    const kind = info.isPdf ? 'pdf' : info.isPresentation ? 'slides' :
+        ['xlsx','xls','csv'].includes(info.extension) ? 'sheet' : info.kind;
+    const Icon = { slides:Presentation, sheet:FileSpreadsheet, image:FileImage, video:FileVideo, audio:FileAudio }[kind] || FileText;
+    return <span aria-hidden="true" className={'file-glyph file-' + kind}><Icon size={21}/></span>;
+}
+
+function PageContent({ data, index, failed, name }) {
+    if (data.pdf) return <PdfPage pdf={data.pdf} index={index} failed={failed} />;
+    if (data.deck) return <Slide deck={data.deck} index={index} failed={failed}/>;
+    if (data.kind === 'image') return <img src={data.url} alt={name} onError={() => failed(true)} />;
+    return <pre>{data.text}</pre>;
+}
+
+// A Matroska file may use familiar codecs in an unsupported container.
+// Remux locally only if native playback fails. Keep the download untouched.
+function VideoPlayer({ file, url, failed }) {
+    const [fallback, setFallback] = useState(false);
+    const [playback, setPlayback] = useState('');
+    useEffect(() => {
+        if (!fallback) return;
+        const controller = new AbortController();
+        let local;
+        import('../../utils/videoPlayback').then(({playableVideo}) => playableVideo(file, controller.signal))
+            .then(blob => {
+                if (!controller.signal.aborted) {
+                    local = URL.createObjectURL(blob);
+                    setPlayback(local);
+                }
+            }).catch(() => { if (!controller.signal.aborted) failed(true); });
+        return () => {
+            controller.abort();
+            if (local) URL.revokeObjectURL(local);
+        };
+    }, [fallback, file, failed]);
+    if (fallback && !playback) return <div className="file-loading" role="status">Preparing video…</div>;
+    const unavailable = () => fallback ? failed(true) : setFallback(true);
+    return <video controls playsInline preload="metadata" src={playback || url} onError={unavailable}
+        onLoadedMetadata={e => { if (!e.currentTarget.videoWidth) unavailable(); }} />;
+}
+
+function DocumentModal({ name, info, details, data, error, failed, download, file, close }) {
     const [zoom, setZoom] = useState(1);
     const [index, setIndex] = useState(1);
-    const available = !error && (data?.pdf || data?.text || data?.url);
-    const handleDownload = () => downloadAttachment(downloadUrl, fileName, blob);
-
-    const renderBody = () => {
-        if (error) {
-            return (
-                <div className="doc-modal-empty">
-                    <FileText size={32} />
-                    <p>Inline preview unavailable for this file. Download it to open.</p>
-                </div>
-            );
-        }
-        if (!data) {
-            return (
-                <div className="doc-modal-empty" role="status">
-                    <FileText size={32} />
-                    <p>Preparing preview…</p>
-                </div>
-            );
-        }
-        if (!available) {
-            return (
-                <div className="doc-modal-empty">
-                    <FileText size={32} />
-                    <p>No inline preview available for this file type. Download it to open.</p>
-                </div>
-            );
-        }
-        if (data.pdf) return <PdfPage pdf={data.pdf} index={index} failed={onError} />;
-        if (data.url) return <img src={data.url} alt={fileName || 'Document image'} onError={() => onError(true)} />;
-        return <pre>{data.text}</pre>;
-    };
-
-    return (
-        <Sheet title="Document preview" className="doc-sheet" close={onClose}>
-            <div className="doc-sheet-meta">
-                <div className="v-file-note">
-                    {fileName || 'Document'}{sizeBytes ? ' · ' + fileSize(sizeBytes) : ''}
-                </div>
-                {(downloadUrl || blob) && (
-                    <button type="button" className="doc-download-btn" onClick={handleDownload} aria-label="Download document">
-                        <Download size={15} />
-                        <span>Download</span>
-                    </button>
-                )}
+    const pages = data?.pdf?.numPages || data?.deck?.count;
+    const playing = data?.kind === 'video' || data?.kind === 'audio';
+    const heading = <><FileGlyph info={info}/><span><b title={name}>{name}</b><small>{details}</small></span></>;
+    const actions = <button type="button" className="icon-button" onClick={download} aria-label="Download document"><Download size={18}/></button>;
+    const change = offset => setIndex(page => Math.max(1,Math.min(page + offset,pages)));
+    return <Sheet title="Document preview" heading={heading} actions={actions} className="file-reader" close={close}>
+        <div className="reader-body" onPointerDown={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()}
+            onKeyDown={e => {
+                if (!pages) return;
+                if (e.key === 'ArrowLeft') change(-1);
+                if (e.key === 'ArrowRight') change(1);
+            }}>
+            <div className="document-page" key={index} tabIndex={0}>
+                {error ? <div className="file-loading"><FileGlyph info={info}/>This file can’t open in this browser.
+                    <button type="button" onClick={download}>Download original</button></div> :
+                    !data ? <div className="file-loading" role="status">Opening file…</div> :
+                    data.kind === 'video' ? <VideoPlayer file={file} url={data.url} failed={failed}/> :
+                    data.kind === 'audio' ? <div className="file-audio-player">
+                        <Music2 size={38} aria-hidden="true"/>
+                        <audio src={data.url} controls preload="metadata" onError={() => failed(true)}/>
+                    </div> :
+                    <div className="reader-paper" style={{width:zoom * 100 + '%',fontSize:zoom + 'em'}}>
+                        <PageContent data={data} name={name} index={index} failed={failed}/>
+                    </div>}
             </div>
-            <div className="document-page" key={index}>
-                <div style={{ width: (data?.pdf ? zoom : 1) * 100 + '%' }}>
-                    {renderBody()}
-                </div>
-            </div>
-            {data?.pdf && !error && (
-                <nav>
-                    <button className="v-subtle" aria-label="Previous page" disabled={index <= 1} onClick={() => setIndex(index - 1)}>
-                        <ChevronLeft size={18} />
-                    </button>
-                    <span>{index} / {data.pdf.numPages}</span>
-                    <button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - 0.5)}>
-                        <ZoomOut size={18} />
-                    </button>
-                    <button aria-label="Reset zoom" onClick={() => setZoom(1)}>{zoom * 100}%</button>
-                    <button className="icon-button" aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom(zoom + 0.5)}>
-                        <ZoomIn size={18} />
-                    </button>
-                    <button className="v-subtle" aria-label="Next page" disabled={index >= data.pdf.numPages} onClick={() => setIndex(index + 1)}>
-                        <ChevronRight size={18} />
-                    </button>
-                </nav>
-            )}
-        </Sheet>
-    );
+            {data && !playing && !error && <nav aria-label="Document controls">
+                {!!pages && <>
+                    <button type="button" aria-label="Previous page" disabled={index <= 1} onClick={() => change(-1)}><ChevronLeft size={19}/></button>
+                    <span aria-live="polite">{index} / {pages}</span>
+                    <button type="button" aria-label="Next page" disabled={index >= pages} onClick={() => change(1)}><ChevronRight size={19}/></button>
+                    <i/>
+                </>}
+                <button type="button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - .5)}><ZoomOut size={17}/></button>
+                <button type="button" aria-label="Reset zoom" onClick={() => setZoom(1)}>{zoom * 100}%</button>
+                <button type="button" aria-label="Zoom in" disabled={zoom >= 3} onClick={() => setZoom(zoom + .5)}><ZoomIn size={17}/></button>
+            </nav>}
+        </div>
+    </Sheet>;
 }
 
-export function SentDocumentCard({ file = null, fileName = 'Document', fileSizeBytes = 0, fileUrl = '', mime = '', isOwn = false }) {
-    const [expanded, setExpanded] = useState(false);
-    const [inView, setInView] = useState(false);
-    const [remoteBlob, setRemoteBlob] = useState(null);
+function FileCover({ data, info, name, open, failed, label }) {
+    const playable = ['video','audio'].includes(info.kind);
+    return <button type="button" className={'file-cover cover-' + (info.isPresentation ? 'deck' : info.isPdf ? 'pdf' : info.kind)} onClick={open} aria-label={label}>
+        {!data ? <FileGlyph info={info}/> :
+            info.kind === 'audio' ? <Music2 aria-hidden="true" size={28}/> :
+            info.kind === 'video' ? <video preload="metadata" playsInline muted src={data.url + '#t=0.1'}/> :
+            <PageContent data={data} name={name} index={1} failed={failed}/>}
+        <span className="media-icon" aria-hidden="true">
+            {playable ? <Play size={18} fill="currentColor"/> : <Maximize2 size={16}/>}
+        </span>
+    </button>;
+}
+
+export function SentDocumentCard({file = null, fileName, fileSizeBytes, fileUrl = '', mime, isOwn, composing = false}) {
+    const [expanded, expand] = useState(false);
+    const [inView, setInView] = useState(composing);
+    const [remote, setRemote] = useState(null);
     const [remoteError, setRemoteError] = useState(false);
-    const cardRef = useRef(null);
-
+    const ref = useRef(null);
     const name = fileName || file?.name || 'Document';
-    const size = fileSizeBytes || file?.size || 0;
-    const info = resolveAttachmentMime({ mime: mime || file?.type, name });
-    const extLabel = (info.extension || 'FILE').slice(0, 8).toUpperCase();
-    const activeBlob = file || remoteBlob;
-    const canInlinePreview = info.previewableDoc || info.kind === 'image';
-
-    // Text files are tiny to preview; PDFs and Office/ZIP load lazily when visible or opened.
-    const shouldLoad = !!activeBlob && canInlinePreview && (info.isText || info.kind === 'image' || inView || expanded);
-    const { data, error, setError } = useDocumentData(activeBlob, name, shouldLoad, 64000);
-    const previewReady = !error && !remoteError && (data?.pdf || data?.text || data?.url);
+    const active = file || remote;
+    const info = resolveAttachmentMime({mime:mime || active?.type, name});
+    const supported = info.previewableDoc || info.kind !== 'document';
+    // Release heavy document workers when far offscreen. The fixed cover
+    // keeps the list stable as the reader moves between pages of history.
+    const heavy = info.isPdf || info.isPresentation;
+    const {data, error, setError} = useDocumentData(active, name, supported && (!heavy || inView || expanded), mime);
+    const details = fileDetails(info, fileSizeBytes || active?.size, data);
+    const download = () => downloadAttachment(fileUrl, name, active);
 
     useEffect(() => {
-        if (!file || !canInlinePreview || info.isText || info.kind === 'image' || inView) return;
-        const node = cardRef.current;
-        if (!node || typeof IntersectionObserver === 'undefined') {
-            setInView(true);
-            return;
-        }
+        if (!heavy || composing) return;
+        if (!window.IntersectionObserver) { setInView(true); return; }
         const observer = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) {
-                setInView(true);
-                observer.disconnect();
-            }
-        }, { rootMargin: '180px' });
-        observer.observe(node);
+            setInView(entries.some(entry => entry.isIntersecting));
+        }, {rootMargin:'180px'});
+        observer.observe(ref.current);
         return () => observer.disconnect();
-    }, [file, canInlinePreview, info.isText, info.kind, inView]);
+    }, [heavy, composing]);
 
-    // For legacy remote documents, fetch bytes only when the user clicks Preview.
+    // Old remote documents remain opt-in. New encrypted files already have local bytes.
     useEffect(() => {
-        if (!expanded || file || remoteBlob || !fileUrl || !canInlinePreview) return;
+        if (!expanded || file || remote || !fileUrl || !supported) return;
         const controller = new AbortController();
         setRemoteError(false);
-        fetch(fileUrl, { signal: controller.signal })
-            .then(response => {
-                if (!response.ok) throw Error('Could not load document');
-                return response.blob();
-            })
-            .then(blob => {
-                if (!controller.signal.aborted) setRemoteBlob(blob);
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) setRemoteError(true);
-            });
+        fetch(fileUrl, {signal:controller.signal}).then(response => {
+            if (!response.ok) throw Error('Could not load document');
+            return response.blob();
+        }).then(blob => { if (!controller.signal.aborted) setRemote(blob); })
+          .catch(() => { if (!controller.signal.aborted) setRemoteError(true); });
         return () => controller.abort();
-    }, [expanded, file, remoteBlob, fileUrl, canInlinePreview]);
+    }, [expanded, file, remote, fileUrl, supported]);
 
-    const handleDownload = e => {
-        e.stopPropagation();
-        downloadAttachment(fileUrl, name, activeBlob);
-    };
-
-    const metaLabel = data?.pdf
-        ? `${data.pdf.numPages} page${data.pdf.numPages === 1 ? '' : 's'}`
-        : size
-            ? fileSize(size)
-            : 'Document';
-
-    return (
-        <div ref={cardRef} className={`sent-doc-card ${isOwn ? 'is-own' : 'is-peer'}`}>
-            {previewReady && (
-                <button
-                    type="button"
-                    className="sent-doc-preview"
-                    onClick={() => setExpanded(true)}
-                    aria-label={`Preview ${name}`}
-                >
-                    {data.pdf ? <PdfPage pdf={data.pdf} index={1} failed={setError} />
-                        : data.url ? <img src={data.url} alt={name} onError={() => setError(true)} />
-                            : <pre>{data.text}</pre>}
-                    <span className="sent-doc-preview-badge">
-                        <Maximize2 size={13} /> Preview
-                    </span>
-                </button>
-            )}
-
-            <div className="sent-doc-row">
-                <span className="sent-doc-badge" aria-hidden="true">
-                    {extLabel.length <= 5 ? extLabel : <FileText size={18} />}
-                </span>
-                <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold truncate">{name}</p>
-                    <p className="text-[11px] opacity-75 mt-0.5 truncate">
-                        {extLabel} · {metaLabel}{data?.pdf && size ? ` · ${fileSize(size)}` : ''}
-                    </p>
-                </div>
-                <div className="flex items-center gap-1 flex-shrink-0">
-                    {canInlinePreview && !previewReady && (
-                        <button
-                            type="button"
-                            onClick={() => setExpanded(true)}
-                            aria-label={`Preview ${name}`}
-                            title="Preview document"
-                            className="sent-doc-action"
-                        >
-                            <Eye size={16} />
-                        </button>
-                    )}
-                    <button
-                        type="button"
-                        onClick={handleDownload}
-                        aria-label={`Download ${name}`}
-                        title="Download file"
-                        className="sent-doc-action"
-                    >
-                        <Download size={16} />
-                    </button>
-                </div>
-            </div>
-
-            {expanded && (
-                <DocumentModal
-                    fileName={name}
-                    sizeBytes={size}
-                    data={data}
-                    error={error || remoteError}
-                    onError={setError}
-                    downloadUrl={fileUrl}
-                    blob={activeBlob}
-                    onClose={() => setExpanded(false)}
-                />
-            )}
-        </div>
-    );
+    return <div ref={ref} className={composing ? 'document-sample' : 'sent-doc-card ' + (isOwn ? 'is-own' : 'is-peer')}>
+        {supported && !error ? <FileCover data={data} info={info} name={name} open={() => expand(true)}
+            failed={setError} label={composing ? 'Expand document preview' : 'Preview ' + name}/> :
+            composing && <p className="file-unsupported">This file can still be sent and downloaded.</p>}
+        {!composing && <div className="sent-doc-row">
+            <FileGlyph info={info}/>
+            <div className="file-caption"><b title={name}>{name}</b><small>{details}</small></div>
+            <button type="button" className="sent-doc-action" aria-label={'Download ' + name} onClick={download}><Download size={18}/></button>
+        </div>}
+        {expanded && <DocumentModal name={name} info={info} details={details} data={data} error={error || remoteError}
+            failed={setError} file={active} download={download} close={() => expand(false)}/>}
+    </div>;
 }
 
-export default function DocumentPreview({ file, downloadUrl = '' }) {
-    const [expanded, expand] = useState(false);
-    const { data, error, setError, ext } = useDocumentData(file, file.name, true, 16000);
-    const available = !error && (data?.pdf || data?.text || data?.url);
-    const preview = () => data.pdf ? <PdfPage pdf={data.pdf} index={1} failed={setError} />
-        : data.url ? <img src={data.url} alt="Document image" onError={() => setError(true)} />
-            : <pre>{data.text}</pre>;
-
-    return <>
-        <div className="document-sample">
-            {available ? (
-                <button type="button" onClick={() => expand(true)} aria-label="Expand document preview">
-                    {preview()}<span><Maximize2 size={15} />Preview</span>
-                </button>
-            ) : (
-                <div>
-                    <FileText size={28} />
-                    <p>{!data && !error ? 'Preparing preview…' : 'No inline preview available. Check the filename before sending.'}</p>
-                </div>
-            )}
-        </div>
-        <div className="document-caption">
-            <strong>{(ext || 'FILE').slice(0, 8).toUpperCase()}</strong>
-            {data?.pdf ? data.pdf.numPages + ' page' + (data.pdf.numPages === 1 ? '' : 's') : data?.text ? 'Text preview' : 'Document'}
-            <span>Original file will be sent</span>
-        </div>
-        {expanded && available && (
-            <DocumentModal
-                fileName={file.name}
-                sizeBytes={file.size}
-                data={data}
-                error={error}
-                onError={setError}
-                downloadUrl={downloadUrl}
-                blob={file}
-                onClose={() => expand(false)}
-            />
-        )}
-    </>;
+export default function DocumentPreview({file, downloadUrl}) {
+    return <SentDocumentCard file={file} fileUrl={downloadUrl} composing/>;
 }

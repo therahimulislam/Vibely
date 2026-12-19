@@ -361,7 +361,7 @@ export default function MessageInput({
         }
         const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
         if (uploadId.current?.intent !== intent || uploadId.current?.file !== file) {
-            const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled, voice});
+            const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled, voice, asDocument:mediaType === 'document'});
             uploadId.current = { intent, file, envelope };
         }
         return {...uploadId.current.envelope, replyTo:replyingTo?._id || null};
@@ -382,7 +382,7 @@ export default function MessageInput({
                 const sentFile = uploadId.current?.file || media;
                 const stagedBody = !viewOnceEnabled ? {
                     text: text.trim(),
-                    file: sentFile ? { mime: sentFile.type, name: sentFile.name, blob: sentFile, voice } : undefined,
+                    file: sentFile ? { mime: sentFile.type, name: sentFile.name, blob: sentFile, voice, asDocument: mediaType === 'document' } : undefined,
                     inline: true,
                     once: false,
                 } : null;

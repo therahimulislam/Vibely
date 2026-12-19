@@ -1349,6 +1349,94 @@ test('two new people approve a request, react, inspect seen times and manage pin
     } finally {await peer.close();}
 });
 
+test('media documents open locally and keep original bytes across encrypted delivery', async ({page, browser}) => {
+    test.setTimeout(75000);
+    const peer = await browser.newPage({viewport:{width:390,height:820}});
+    try {
+        await Promise.all([signIn(page,'riya'),signIn(peer,'mira')]);
+        await page.getByRole('button',{name:/Mira Shah/}).click();
+        await peer.getByRole('button',{name:/Riya Sen/}).click();
+        // Capture short synthetic media locally so tests never depend on a third-party player.
+        const clips = await page.evaluate(async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({video:{width:320,height:180},audio:true});
+            const record = async (source,mimeType) => {
+                const recorder = new MediaRecorder(source,{mimeType});
+                const done = new Promise(resolve => {
+                    recorder.ondataavailable = async e => resolve([...new Uint8Array(await e.data.arrayBuffer())]);
+                });
+                recorder.start();
+                await new Promise(resolve => setTimeout(resolve,900));
+                recorder.stop();
+                return done;
+            };
+            try {
+                return await Promise.all([record(stream,'video/webm'),record(stream,'video/mp4'),
+                    record(new MediaStream(stream.getAudioTracks()),'audio/mp4')]);
+            } finally { stream.getTracks().forEach(track=>track.stop()); }
+        });
+        const [webm,mp4,m4a] = clips.map(clip => Buffer.from(clip));
+        const { Input, BufferSource, BufferTarget, Output, Conversion, MkvOutputFormat, ALL_FORMATS } = await import('mediabunny');
+        const source = new Input({source:new BufferSource(webm),formats:ALL_FORMATS});
+        const target = new BufferTarget();
+        const job = await Conversion.init({input:source,output:new Output({format:new MkvOutputFormat(),target})});
+        await job.execute();
+        source.dispose();
+        // MPEG-1 Layer III silence at 128 kbps, 44.1 kHz.
+        const silence = Buffer.alloc(417);
+        silence.set([0xff,0xfb,0x90,0x64]);
+        const mp3 = Buffer.concat(Array(36).fill(silence));
+        const attach = async (name,mimeType,buffer,mode='Document') => {
+            await page.getByTitle('Attach file').click();
+            const event = page.waitForEvent('filechooser');
+            await page.getByRole('button',{name:mode,exact:true}).click();
+            await (await event).setFiles({name,mimeType,buffer});
+        };
+        const photo = await readFile('docs/screens/sign-in.png');
+        const jpeg = await page.screenshot({type:'jpeg'});
+        for (const [name,type,bytes,tag] of [
+            ['trip.png','image/png',photo,'img'], ['lake.jpg','image/jpeg',jpeg,'img'],
+            ['walk.jpeg','application/octet-stream',jpeg,'img'], ['notes.mp3','audio/mpeg',mp3,'audio'],
+            ['memo.m4a','audio/mp4',m4a,'audio'], ['movie.mkv','application/octet-stream',Buffer.from(target.buffer),'video'],
+            ['trip.mp4','video/mp4',mp4,'video'],
+        ]) {
+            await attach(name,type,bytes);
+            const card = page.getByLabel('Attachment preview');
+            await expect(card).not.toContainText('Preview');
+            await card.getByLabel('Expand document preview').click();
+            const reader = page.getByRole('dialog',{name:'Document preview'});
+            await expect(reader).toBeVisible();
+            const content = reader.locator('.document-page ' + tag);
+            if (tag === 'img') await expect.poll(() => content.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+            else {
+                await content.evaluate(media=>media.play());
+                await expect.poll(() => content.evaluate(media=>media.currentTime)).toBeGreaterThan(0);
+            }
+            await page.keyboard.press('Escape');
+            if (name !== 'trip.mp4') await page.getByLabel('Remove attachment').click();
+        }
+        await page.getByLabel('Send message').click();
+        const log = peer.getByRole('log');
+        await log.getByLabel('Preview trip.mp4').click({timeout:10000});
+        const reader = peer.getByRole('dialog',{name:'Document preview'});
+        await expect.poll(()=>reader.locator('video').evaluate(v=>v.videoWidth)).toBeGreaterThan(0);
+        const result = peer.waitForEvent('download');
+        await reader.getByLabel('Download document').click();
+        expect((await readFile(await (await result).path())).equals(mp4)).toBe(true);
+        await peer.keyboard.press('Escape');
+        await attach('gallery.webm','video/webm',webm,'Gallery');
+        await expect(page.getByLabel('Attachment preview')).not.toContainText('gallery.webm');
+        await page.getByLabel('Send message').click();
+        const video = log.locator('.chat-video').last();
+        await expect(video).toBeVisible({timeout:15000});
+        await expect(video.getByLabel('Download video')).toBeVisible();
+        await expect(log.locator('.msg-media-card:has(video) .msg-file-row')).toHaveCount(0);
+        await expect(log).not.toContainText('gallery.');
+        await capture(peer,'clean-video');
+        await video.getByLabel('Play video').click();
+        await expect.poll(()=>video.locator('video').evaluate(v=>v.currentTime)).toBeGreaterThan(0);
+    } finally {await peer.close();}
+});
+
 test('document previews stay local and support text, Office and paged PDFs on mobile',async({page,browser})=>{
     const pdfPage=await browser.newPage();
     await pdfPage.setContent(`<style>
@@ -1364,10 +1452,10 @@ test('document previews stay local and support text, Office and paged PDFs on mo
     const buffer=await pdfPage.pdf();
     await pdfPage.close();
     await page.setViewportSize({width:390,height:844});
-    await signIn(page,'kabir');
-    await page.getByRole('button',{name:/Weekend Club/}).click();
+    await Promise.all([signIn(page,'kabir'),enrollRecipient(browser,'riya')]);
+    await page.getByRole('button',{name:/Riya Sen/}).click();
     let uploads=0;
-    page.on('request',r=>{if(r.url().endsWith('/messages/send'))uploads++;});
+    page.on('request',r=>{if(r.method()==='POST' && r.url().includes('/security/letters/'))uploads++;});
     async function attach(name,mimeType,buffer) {
         const chooser=page.waitForEvent('filechooser');
         await page.getByTitle('Attach file').click();

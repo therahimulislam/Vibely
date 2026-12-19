@@ -1,5 +1,6 @@
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
+import ChatVideo from './ChatVideo';
 import ImagePreview from './ImagePreview';
 import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
@@ -14,7 +15,7 @@ import { downloadAttachment, resolveAttachmentMime } from '../../utils/media';
 function Attachment({ file, isOwn, messageId }) {
     const [url, setUrl] = useState('');
     const [showImage, setShowImage] = useState(false);
-    const [imgFailed, setImgFailed] = useState(false);
+    const [mediaFailed, setMediaFailed] = useState(false);
 
     const info = useMemo(() => resolveAttachmentMime(file), [file]);
     const blob = useMemo(() => {
@@ -27,7 +28,7 @@ function Attachment({ file, isOwn, messageId }) {
     }, [file, info.mime]);
 
     useEffect(() => {
-        setImgFailed(false);
+        setMediaFailed(false);
         if (!blob) {
             setUrl('');
             return undefined;
@@ -39,14 +40,14 @@ function Attachment({ file, isOwn, messageId }) {
 
     if (!blob || !url) return null;
 
-    if (info.kind === 'document' || (info.kind === 'image' && imgFailed)) {
+    if (file.asDocument === true || info.kind === 'document' || mediaFailed) {
         return (
             <SentDocumentCard
                 file={blob}
                 fileName={file.name || 'Document'}
                 fileSizeBytes={blob.size}
                 fileUrl={url}
-                mime={info.kind === 'image' ? 'application/octet-stream' : info.mime}
+                mime={file.mime || info.mime}
                 isOwn={isOwn}
             />
         );
@@ -77,22 +78,19 @@ function Attachment({ file, isOwn, messageId }) {
                         src={url}
                         alt={file.name || 'Shared photo'}
                         className="block w-full max-h-[min(44dvh,380px)] object-cover rounded-[14px]"
-                        onError={() => setImgFailed(true)}
+                        onError={() => setMediaFailed(true)}
                     />
                 </button>
             )}
-            {info.kind === 'video' && (
-                <div className="rounded-[14px] overflow-hidden bg-black/20">
-                    <video className="block w-full max-h-[min(44dvh,360px)] object-contain" playsInline controls preload="metadata" src={url} />
-                </div>
-            )}
+            {info.kind === 'video' && <ChatVideo key={url} src={url} name={file.name} blob={blob}
+                onError={() => setMediaFailed(true)}/>}
             {info.kind === 'audio' && (isNote
                 ? <VoicePlayer src={url} voice={voice} id={messageId}/>
                 : <audio className="max-w-full mb-1" controls src={url} />
             )}
-            {info.kind !== 'image' && <button
+            {info.kind === 'audio' && <button
                 type="button"
-                className={`msg-file-row flex items-center gap-2 text-xs opacity-85 hover:opacity-100 transition-opacity w-full min-w-0 ${isVisualMedia ? 'px-1.5 pt-1.5 pb-0.5' : 'py-1'}`}
+                className="msg-file-row flex items-center gap-2 text-xs opacity-85 hover:opacity-100 transition-opacity w-full min-w-0 py-1"
                 onClick={handleDownload}
                 aria-label={`Download ${file.name || 'file'}`}
             >

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
-export default function Sheet({title, close, children, className='', busy=false}) {
+export default function Sheet({title, heading=title, actions, close, children, className='', busy=false}) {
     const ref = useRef(null);
     useEffect(()=>{
         const node = ref.current;
@@ -12,7 +12,7 @@ export default function Sheet({title, close, children, className='', busy=false}
         onCancel={e=>{e.preventDefault();if(!busy)close();}}
         onClick={e=>{if(!busy && e.target===ref.current)close();}}>
         <div>
-            <header><h2>{title}</h2><button className="icon-button" aria-label={'Close '+title} disabled={busy} onClick={close}><X size={19}/></button></header>
+            <header><h2>{heading}</h2>{actions}<button className="icon-button" aria-label={'Close '+title} disabled={busy} onClick={close}><X size={19}/></button></header>
             {children}
         </div>
     </dialog>;
