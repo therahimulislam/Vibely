@@ -77,17 +77,28 @@ export async function enrollAdditionalDevice(uid, publishDevice, current) {
     return { mode: 'ready', keyId: registeredKeyId || identity.keyId };
 }
 
-export async function prepareDevice(uid, expected, publish, current, deviceKeyIds = []) {
+export async function prepareDevice(uid, expected, publish, current, deviceKeyIds = [], publishDevice = null) {
     // Keep passphrase-protected keys under their original unlock policy.
     if (localStorage.getItem(keySlot(uid))) return { mode: 'manual', keyId: expected };
     if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) {
         throw Error('Automatic keys need a secure browser with local storage.');
     }
-    const record = await recordFor(uid);
+    let record = null;
+    try {
+        record = await recordFor(uid);
+    } catch {
+        record = null;
+    }
     const known = new Set([expected, ...(deviceKeyIds || [])].filter(Boolean));
     // On a returning browser wait until the encrypted UI opens before loading
     // OpenPGP and decrypting the private key. That path verifies the actual bytes.
     if (record?.keyId && known.has(record.keyId)) return { mode: 'ready', keyId: record.keyId };
+    // On a new browser or mobile device with no local key, silently register this
+    // device key alongside the account's existing key (like WhatsApp multi-device)
+    // so messaging and calling work immediately without prompting.
+    if (!record && expected && publishDevice) {
+        return enrollAdditionalDevice(uid, publishDevice, current);
+    }
     if (!record && expected) return { mode: 'restore', keyId: expected };
     if (!record) {
         const pair = await createKeyPair();
@@ -97,9 +108,23 @@ export async function prepareDevice(uid, expected, publish, current, deviceKeyId
         await recordFor(uid, candidate);
     }
     // Re-read and validate the durable copy before publishing, even on retries.
-    const identity = await openDeviceIdentity(uid);
+    let identity;
+    try {
+        identity = await openDeviceIdentity(uid);
+    } catch {
+        // Recover automatically if IndexedDB kept a stale or corrupted record.
+        if (publishDevice) return enrollAdditionalDevice(uid, publishDevice, current);
+        throw Error('Could not open the saved device key.');
+    }
     if (!current()) return;
     if (!expected) expected = await publish(pack(identity.key.toPublic().write()));
-    if (identity.keyId !== expected && !known.has(identity.keyId)) return { mode: 'restore', keyId: expected };
+    if (identity.keyId !== expected && !known.has(identity.keyId)) {
+        if (publishDevice) {
+            const registered = await publishDevice(pack(identity.key.toPublic().write()));
+            if (!current()) return;
+            return { mode: 'ready', keyId: registered || identity.keyId };
+        }
+        return { mode: 'restore', keyId: expected };
+    }
     return { mode: 'ready', keyId: identity.keyId };
 }

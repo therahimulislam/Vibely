@@ -44,7 +44,10 @@ const usePrivacy = create((set, get) => ({
                 const result = await prepareDevice(uid, data.keyId, async publicKey => {
                     const response = await api.post('/security/key', { publicKey }, { timeout: 15000 });
                     return response.data.keyId;
-                }, current, data.deviceKeyIds || []);
+                }, current, data.deviceKeyIds || [], async publicKey => {
+                    const response = await api.post('/security/key', { publicKey, addDevice: true }, { timeout: 15000 });
+                    return response.data.keyId;
+                });
                 if (current() && result) set(result);
             } catch (err) {
                 if (!current()) return;
