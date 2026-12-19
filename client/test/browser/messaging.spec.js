@@ -1531,6 +1531,7 @@ test('the glass dock supports inline Calls and Status, dragging and keyboard nav
     const calls = nav.getByRole('button',{name:'Calls'});
     await expect(page.locator('.inbox-top').getByLabel('Call history')).toHaveCount(0);
     await expect(nav.locator('button')).toHaveText(['All', /Unread/, 'Groups', 'Pinned', 'Calls', 'Status']);
+    await expect(nav.locator('button svg[aria-hidden=true]')).toHaveCount(6);
     const total = await rows.count();
     await capture(page, 'inbox-navigation');
     await nav.getByText('Groups').click();
@@ -1551,6 +1552,8 @@ test('the glass dock supports inline Calls and Status, dragging and keyboard nav
         await page.mouse.down();
         await page.mouse.move(b.x+b.width/2,b.y+b.height/2,{steps:12});
         await expect(nav.locator('[data-sliding]')).toHaveAttribute('data-sliding','true');
+        await expect(nav.locator('[data-highlighted=true]')).toHaveText(end);
+        await expect(nav.locator('[aria-pressed=true]')).toHaveText(start);
         await page.mouse.up();
         await expect(nav.getByText(end,{exact:true})).toHaveAttribute('aria-pressed','true');
     };
@@ -1572,6 +1575,11 @@ test('the glass dock supports inline Calls and Status, dragging and keyboard nav
         expect(compose.y + compose.height).toBeLessThan(bounds.y);
         expect(compose.x).toBeGreaterThan(bounds.x + bounds.width / 2);
         expect(await nav.locator('button').evaluateAll(nodes=>nodes.every(b=>b.clientWidth>=44))).toBe(true);
+        const pillRatio = await nav.locator('[data-selected]').evaluate(track => {
+            const pill = getComputedStyle(track, '::before');
+            return parseFloat(pill.width) / parseFloat(pill.height);
+        });
+        expect(pillRatio).toBeGreaterThan(1.4);
         expect(await nav.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
         await expect(page.getByTitle('Profile and settings')).toBeInViewport({ ratio: 1 });
     }
