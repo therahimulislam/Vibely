@@ -1939,7 +1939,7 @@ test('an answering voice caller can present video and mute shared sound independ
     } finally { await context.close(); }
 });
 test('encrypted group video keeps decoding across joins and departures', async ({page,browser}) => {
-    test.skip(process.env.VIBELY_TEST_SFU!=='1','Needs a loopback LiveKit server and fresh key enrollment.');
+    test.skip(process.env.VIBELY_TEST_SFU!=='1' && process.env.VIBELY_TEST_CLOUD!=='1','Needs an explicit LiveKit test configuration.');
     test.setTimeout(70000);
     const second = await browser.newContext({viewport:{width:390,height:844}});
     const third = await browser.newContext({viewport:{width:820,height:1060}});
@@ -1984,4 +1984,87 @@ test('encrypted group video keeps decoding across joins and departures', async (
         await page.getByLabel('End call',{exact:true}).click();
         await expect(a.getByLabel('End call',{exact:true})).toHaveCount(0);
     } finally { await second.close(); await third.close(); }
+});
+test('managed TURN carries one-to-one video and audio on both devices', async ({page,browser})=>{
+    test.skip(process.env.VIBELY_TEST_CLOUD!=='1','Opt in to LiveKit Cloud media usage.');
+    test.setTimeout(75000);
+    const tablet=await browser.newContext({viewport:{width:820,height:1060},hasTouch:true});
+    try {
+        const peer=await tablet.newPage();
+        await page.setViewportSize({width:390,height:844});
+        const clients=[page,peer];
+        for (const client of clients) {
+            await client.addInitScript(()=>{
+                window.callConnections=[];
+                window.RTCPeerConnection=class extends window.RTCPeerConnection {
+                    constructor(...args) {
+                        super(...args);
+                        window.callConnections.push(this);
+                    }
+                };
+            });
+        }
+        await Promise.all([signIn(page,'cleo',/Nico Dale/),signIn(peer,'nico',/Cleo Rose/)]);
+        await page.getByRole('button',{name:/Nico Dale/}).click();
+        await page.getByTitle('Video call',{exact:true}).click();
+        await expect(page.locator('.lobby-network')).toContainText(/relay/i);
+        await page.getByRole('button',{name:'Start video call'}).click();
+        await peer.getByRole('button',{name:'Accept',exact:true}).click();
+        await Promise.all(clients.map(async client=>{
+            await expect(client.getByLabel('Connection quality')).toContainText('Encrypted room');
+            await expect.poll(()=>client.evaluate(async ()=>{
+                const video=document.querySelector('.vc-tile video');
+                const audio=document.querySelector('audio');
+                if (!video?.videoWidth || video.currentTime<1 || !audio || audio.paused || audio.currentTime<1) return false;
+                const routes=[];
+                for (const pc of window.callConnections) {
+                    if (pc.connectionState!=='connected') continue;
+                    const stats=await pc.getStats();
+                    for (const row of stats.values()) {
+                        if (row.type!=='transport'||!row.selectedCandidatePairId) continue;
+                        const pair=stats.get(row.selectedCandidatePairId);
+                        const local=stats.get(pair.localCandidateId);
+                        const derived=local.candidateType==='prflx' &&
+                            (/^turns:/.test(local.url) && local.relayProtocol==='tls' ||
+                            /^turn:/.test(local.url) && ['udp','tcp'].includes(local.relayProtocol));
+                        routes.push(pc.getConfiguration().iceTransportPolicy==='relay' &&
+                            (local.candidateType==='relay'||derived));
+                    }
+                }
+                return routes.length>0 && routes.every(Boolean);
+            }),{timeout:35000}).toBe(true);
+        }));
+        await page.getByLabel('Cam off',{exact:true}).click();
+        await expect(peer.locator('.vc-tile video')).toHaveCount(0);
+        await page.getByLabel('Cam on',{exact:true}).click();
+        await expect.poll(()=>peer.locator('.vc-tile video').evaluateAll(nodes=>nodes[0]?.videoWidth||0),
+            {timeout:10000}).toBeGreaterThan(0);
+        await page.getByLabel('End call',{exact:true}).click();
+        await expect(peer.getByLabel('End call',{exact:true})).toHaveCount(0);
+        const record=page.getByRole('log').locator('.thread-call');
+        await expect(record).toContainText(/video call.*Outgoing · .*sec/i);
+        await expect(record).not.toContainText(/Group/i);
+
+        // An audio-only call starts without a video publication. The answering
+        // device must still be able to start and stop a presentation.
+        await page.getByTitle('Audio call',{exact:true}).click();
+        await page.getByRole('button',{name:'Start audio call'}).click();
+        await peer.getByRole('button',{name:'Accept',exact:true}).click();
+        for (const client of clients) {
+            await expect(client.getByLabel('Connection quality')).toContainText('Encrypted room');
+            await expect.poll(()=>client.locator('audio').evaluateAll(nodes=>nodes.some(a=>!a.paused && a.currentTime>0)),
+                {timeout:15000}).toBe(true);
+        }
+        await simulateDisplay(peer);
+        await peer.getByLabel('Share',{exact:true}).click();
+        await peer.getByText('Choose screen').click();
+        await expect.poll(()=>page.locator('.vc-tile video').evaluateAll(nodes=>nodes[0]?.videoWidth||0),
+            {timeout:15000}).toBeGreaterThan(0);
+        await peer.getByText('Mute shared audio').click();
+        expect(await peer.evaluate(()=>window.presentation.getAudioTracks()[0].enabled)).toBe(false);
+        await peer.getByLabel('Stop',{exact:true}).click();
+        await expect(page.locator('.vc-tile video')).toHaveCount(0);
+        await peer.getByLabel('End call',{exact:true}).click();
+        await expect(page.getByLabel('End call',{exact:true})).toHaveCount(0);
+    } finally { await tablet.close(); }
 });

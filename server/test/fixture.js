@@ -1,4 +1,4 @@
-// Ephemeral only. Never loads a developer .env or connects to an existing DB.
+// Ephemeral only. Never connects to an existing database.
 const { randomBytes } = require('node:crypto');
 const http = require('node:http');
 const { MongoMemoryServer, MongoMemoryReplSet } = require('mongodb-memory-server-core');
@@ -6,13 +6,15 @@ const mongoose = require('mongoose');
 const { Server } = require('socket.io');
 
 async function start(port = 0, clustered = false) {
+    const cloud = port && process.env.VIBELY_BROWSER_TEST==='1' && process.env.VIBELY_TEST_CLOUD==='1';
     Object.assign(process.env, {
         NODE_ENV: 'test', CLIENT_URL: 'http://127.0.0.1:5180',
         JWT_SECRET: randomBytes(32).toString('hex'), REFRESH_SECRET: randomBytes(32).toString('hex'),
-        // Only the explicitly selected loopback test server can receive test media.
+        // Disable all external media by default.
         ...((port && process.env.VIBELY_TEST_SFU==='1') ? {
             LIVEKIT_URL:'ws://127.0.0.1:7880', LIVEKIT_API_KEY:'devkey', LIVEKIT_API_SECRET:'secret',
         } : {LIVEKIT_URL:'', LIVEKIT_API_KEY:'', LIVEKIT_API_SECRET:''}),
+        LIVEKIT_MANAGED_TURN:'', ...(cloud ? require('./cloudMedia')() : {}),
         STUN_URL:'', SOCKET_CLUSTER:'', TURN_SECRET:'', TURN_URLS:'', TURN_RELAY_ONLY:'', VAPID_PUBLIC_KEY:'', VAPID_PRIVATE_KEY:'', VAPID_SUBJECT:'',
         REVIEWER_IDS: '', EMAIL_SCRIPT_URL: '', GOOGLE_CLIENT_ID: '',
     });
