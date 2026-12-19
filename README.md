@@ -73,7 +73,7 @@ The roadmap and concept describe proposals. The inventory below describes featur
 - MongoDB with Mongoose
 - Socket.IO
 - MongoDB change streams for optional multi-server delivery
-- TURN for production calls and VAPID for optional Web Push
+- [LiveKit Cloud with managed TURN](docs/PHASE-3.md#livekit-cloud-for-all-calls) for encrypted one-to-one and group calls, and VAPID for optional Web Push
 - Cloudinary
 - JWT authentication
 
