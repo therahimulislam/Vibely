@@ -130,26 +130,70 @@ router.post('/letters/:chat', require('express').json({limit:'50mb'}), route(asy
         clientMessageId,fingerprint:fingerprint(payload)});
     res.status(201).json({message});
 }));
+function envelopeFor(row, author) {
+    const keys = memberKeys(author);
+    const key = keys.find(k => k.keyId === row.privateEnvelope.authorKeyId) || keys[0];
+    if (!key) return null;
+    return { ...row.privateEnvelope, chatId:row.chatId, clientMessageId:row.clientMessageId,
+        author:{id:row.senderId,name:author.name,username:author.username,...key} };
+}
+
+// Keep envelopes out of normal history. Read a page of small inline messages
+// with one access check and one sender lookup. Never claim a view-once here.
+router.post('/letters/:chat/batch', route(async (req,res) => {
+    const ids = req.body?.ids;
+    check(Array.isArray(ids) && ids.length && ids.length <= 30 && ids.every(id),400,'Invalid messages.');
+    const chat = await group(req.params.chat,req.userId);
+    const { ObjectId } = require('mongoose').Types;
+    const rows = await Message.aggregate([
+        { $match: {
+            _id:{$in:ids.map(value => new ObjectId(value))}, chatId:chat._id, ...visible(req.userId),
+            type:{$in:['sealed','poll']}, inlineEncrypted:true, 'viewOnce.enabled':{$ne:true},
+            'privateEnvelope.recipients':{$elemMatch:{0:String(req.userId)}},
+        } },
+        // Bound the response before materializing it in Node. Chunk references
+        // and larger files use the individual endpoint and load independently.
+        { $project: { chatId:1, senderId:1, clientMessageId:1, privateEnvelope:{$cond:[
+            {$lte:[{$bsonSize:'$privateEnvelope'}, 96 * 1024]}, '$privateEnvelope', null,
+        ]} } },
+    ]);
+    const inline = [], separate = [];
+    for (const row of rows) {
+        if (!row.privateEnvelope || row.privateEnvelope.ciphertext.startsWith('message:')) separate.push(row._id);
+        else inline.push(row);
+    }
+    const authors = await User.find({_id:{$in:inline.map(row => row.senderId)}})
+        .select('name username +encryptionKey +deviceKeys').lean();
+    const byId = new Map(authors.map(author => [String(author._id),author]));
+    const letters = {};
+    for (const row of inline) {
+        const envelope = envelopeFor(row, byId.get(String(row.senderId)));
+        if (envelope) letters[row._id] = envelope;
+    }
+    res.json({letters, separate});
+}));
+
 const readLetter = route(async (req,res) => {
     check(id(req.params.message),400,'Invalid message.');
     const row = await Message.findOne({_id:req.params.message,type:{$in:['sealed','poll']},...visible(req.userId)})
         .select('chatId senderId clientMessageId viewOnce +privateEnvelope').lean();
     check(row?.privateEnvelope?.recipients?.some(([uid])=>uid === String(req.userId)),404,'Encrypted message unavailable.');
-    await group(String(row.chatId),req.userId);
-    const author = await User.findById(row.senderId).select('name username +encryptionKey +deviceKeys').lean();
-    const authorKeys = memberKeys(author);
-    const usedAuthorKey = (row.privateEnvelope.authorKeyId && authorKeys.find(k => k.keyId === row.privateEnvelope.authorKeyId)) || authorKeys[0];
-    check(usedAuthorKey,410,'Sender key unavailable.');
-    row.privateEnvelope.ciphertext = await require('../services/cipherParts').load(row.chatId,row.privateEnvelope.ciphertext);
+    const [,author] = await Promise.all([
+        group(String(row.chatId),req.userId),
+        User.findById(row.senderId).select('name username +encryptionKey +deviceKeys').lean(),
+    ]);
+    const envelope = envelopeFor(row, author);
+    check(envelope,410,'Sender key unavailable.');
+    if (row.viewOnce?.enabled) check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
+    else check(req.method === 'GET',400,'Invalid message.');
+    envelope.ciphertext = await require('../services/cipherParts').load(row.chatId,envelope.ciphertext);
     if (row.viewOnce?.enabled) {
-        check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
         const claimed = await Message.updateOne({_id:row._id, ...visible(req.userId), 'viewOnce.enabled':true,
             'viewOnce.views.userId':{$ne:req.userId}}, {$push:{'viewOnce.views':{userId:req.userId,viewedAt:new Date()}}});
         check(claimed.modifiedCount,410,'Already viewed.');
-    } else check(req.method === 'GET',400,'Invalid message.');
+    }
     res.set('Cache-Control','private, no-store');
-    res.json({ ...row.privateEnvelope, chatId:row.chatId, clientMessageId:row.clientMessageId,
-        author:{id:row.senderId,name:author.name,username:author.username,...usedAuthorKey} });
+    res.json(envelope);
 });
 router.get('/letters/:message', readLetter);
 router.post('/letters/:message/open', readLetter);

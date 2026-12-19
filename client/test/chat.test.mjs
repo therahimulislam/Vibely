@@ -75,6 +75,24 @@ test('warm chat paint excludes short-lived data, reconciles stale rows and respe
     await newUser();
 });
 
+test('warm inline history only reuses verified in-memory messages, never view-once or expiring rows', async () => {
+    const {primeChat, evictDecryptedMessage} = await vite.ssrLoadModule('/src/utils/privateChat.js');
+    const row = {...message('A','first'),type:'sealed',senderId:'me',inlineEncrypted:true};
+    const timed = {...row,_id:'timed',expiresAt:'2099-01-01'};
+    primeChat(row,{text:'private'});
+    primeChat(timed,{text:'short lived'});
+    await loadChat(A)(row,timed,{...row,_id:'once',viewOnce:{enabled:true}},{...row,_id:'unopened'});
+    await loadChat(B)();
+    const refresh = loadChat(A);
+    assert.deepEqual(state().messages,[row]);
+    await refresh(row);
+    await loadChat(B)();
+    evictDecryptedMessage(row._id);
+    const cold = loadChat(A);
+    assert.deepEqual(state().messages,[]);
+    await cold();
+});
+
 test('recent chat pages expire, stay bounded and invalidate after membership changes', async () => {
     const now = Date.now;
     const clock = now();
@@ -361,6 +379,19 @@ test('the service worker shows an incoming call alert for call pushes', async ()
     assert.equal(notifications[0].tag, 'vibely-call');
 });
 
+test('picker snapshots keep the original bytes and metadata after the selection expires', async () => {
+    const {snapshotAttachment} = await vite.ssrLoadModule('/src/utils/media.js');
+    const source = new File(['original'], 'image.png', {type:'image/png',lastModified:1234});
+    const copy = await snapshotAttachment(source);
+    source.arrayBuffer = async () => { throw new DOMException('Expired','NotReadableError'); };
+    assert.notEqual(copy,source);
+    assert.equal(copy.name,source.name);
+    assert.equal(copy.type,source.type);
+    assert.equal(copy.lastModified,source.lastModified);
+    assert.equal(new TextDecoder().decode(await copy.arrayBuffer()),'original');
+    await assert.rejects(snapshotAttachment({size:42,arrayBuffer:async()=>new ArrayBuffer(5)}),/Incomplete/);
+});
+
 test('attachment MIME resolution handles aliases, missing MIME and unsafe types', async () => {
     const { resolveAttachmentMime } = await vite.ssrLoadModule('/src/utils/media.js');
     assert.deepEqual(
@@ -379,6 +410,35 @@ test('attachment MIME resolution handles aliases, missing MIME and unsafe types'
     const html = resolveAttachmentMime({ mime: 'text/html', name: 'evil.html' });
     assert.equal(html.kind, 'document');
     assert.equal(html.mime, 'application/octet-stream');
+});
+
+test('a full encrypted page shares a request and limits concurrent large downloads even after a failure', async t => {
+    const {readChat} = await vite.ssrLoadModule('/src/utils/privateChat.js');
+    const privacy = await load('store/usePrivacy');
+    const original = privacy.getState();
+    t.after(() => privacy.setState(original,true));
+    privacy.setState({mode:'manual',keyId:'local',identity:{uid:'me',keyId:'local'}});
+    const ids = Array.from({length:30},(_,i)=>String(i));
+    const pages = [], downloads = [];
+    let active = 0, peak = 0;
+    t.mock.method(api,'post',async (url,body) => {
+        pages.push([url,body.ids]);
+        // Five large files. All other messages are no longer available.
+        return {data:{letters:{},separate:ids.slice(-5)}};
+    });
+    t.mock.method(api,'get',async url => {
+        downloads.push(url.split('/').pop());
+        peak = Math.max(peak,++active);
+        await new Promise(setImmediate);
+        active--;
+        throw Error('Connection lost');
+    });
+    const results = await Promise.allSettled(ids.map(id=>readChat({...message('A',id),inlineEncrypted:true})));
+    assert.deepEqual(pages,[['/security/letters/A/batch',ids]]);
+    assert.equal(peak,2);
+    assert.deepEqual(downloads.slice(0,2).sort(),ids.slice(-2));
+    assert.deepEqual(downloads.sort(),ids.slice(-5));
+    assert.ok(results.every(result=>result.status==='rejected'));
 });
 
 test('sent inline messages are promoted once from memory and cleared on delete or logout', async () => {

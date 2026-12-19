@@ -19,7 +19,8 @@ const STAGED_TTL_MS = 5 * 60 * 1000;
 let cachedDevice = null; // { uid, keyId, promise }
 const decryptedCache = new Map(); // messageId -> { body, chatId, size }
 let cachedBytes = 0;
-const inFlightReads = new Map(); // messageId -> Promise<body>
+const inFlightReads = new Map(); // messageId -> { chatId, promise }
+const pendingBatches = new Map(); // chatId -> reads queued in this render
 const stagedSent = new Map(); // `${uid}:${chatId}:${clientMessageId}` -> { chatId, clientMessageId, body, expiresAt }
 
 const estimateSize = body => {
@@ -53,6 +54,7 @@ export function clearPrivateCaches() {
     decryptedCache.clear();
     cachedBytes = 0;
     inFlightReads.clear();
+    pendingBatches.clear();
     stagedSent.clear();
     clearPublicKeyCache();
 }
@@ -67,11 +69,13 @@ export function evictDecryptedMessage(messageId) {
 }
 
 export function evictDecryptedChat(chatId) {
+    for (const [id, entry] of inFlightReads) {
+        if (String(entry.chatId) === String(chatId)) inFlightReads.delete(id);
+    }
     for (const [id, entry] of decryptedCache) {
         if (String(entry.chatId) === String(chatId)) {
             cachedBytes -= entry.size;
             decryptedCache.delete(id);
-            inFlightReads.delete(id);
         }
     }
 }
@@ -150,15 +154,8 @@ useAuthStore.subscribe((next, prev) => {
     if (next.user?._id !== prev.user?._id) clearPrivateCaches();
 });
 usePrivacy.subscribe((next, prev) => {
-    if (next.keyId !== prev.keyId || (prev.mode === 'ready' && next.mode !== 'ready')) {
-        cachedDevice = null;
-    }
-    if (next.mode === 'manual' && !next.identity && prev.identity) {
-        decryptedCache.clear();
-        cachedBytes = 0;
-        inFlightReads.clear();
-        stagedSent.clear();
-    }
+    if (next.keyId !== prev.keyId || (prev.mode === 'ready' && next.mode !== 'ready') ||
+        (next.mode === 'manual' && !next.identity && prev.identity)) clearPrivateCaches();
 });
 if (typeof window !== 'undefined') {
     window.addEventListener('vibely:logout', clearPrivateCaches);
@@ -221,34 +218,88 @@ export async function encryptChat(chatId, text, file, clientMessageId, options =
     return {...result, inline:true, once:options.once, pollIds:options.poll?.map(o=>o.optionId)};
 }
 
+// React mounts a page of bubbles together. Collect those reads for one
+// microtask. One or two reads can run directly without a batch round trip.
+async function fetchPage(chatId, batch) {
+    if (pendingBatches.get(chatId) === batch) pendingBatches.delete(chatId);
+    if (batch.owner !== useAuthStore.getState().user?._id) throw new DOMException('Aborted', 'AbortError');
+    const ids = [...batch.reads.keys()];
+    if (ids.length <= 2) return null;
+    let page;
+    try {
+        const response = await api.post('/security/letters/' + chatId + '/batch', {ids}, {timeout:20000});
+        page = response.data;
+    } catch (error) {
+        // Allow a frontend rollout ahead of the API.
+        if (error.response?.status === 404 && error.response.data?.error === 'Route not found') return null;
+        throw error;
+    }
+
+    // Run at most two large files per page at a time, newest first. Each
+    // slot includes decryption so decoded files don't pile up on phones.
+    const files = ids.filter(id => page.separate.includes(id)).reverse();
+    for (let i = 2; i < files.length; i++) {
+        batch.reads.get(files[i]).after = batch.reads.get(files[i-2]).promise;
+    }
+    return page;
+}
+
+async function inlineEnvelope({chatId, _id}, owner, entry) {
+    let batch = pendingBatches.get(chatId);
+    if (!batch || batch.owner !== owner || batch.reads.size === 30) {
+        batch = { owner, reads: new Map() };
+        pendingBatches.set(chatId, batch);
+        batch.result = Promise.resolve().then(() => fetchPage(chatId, batch));
+    }
+    batch.reads.set(_id, entry);
+    const page = await batch.result;
+    if (page?.letters[_id]) return page.letters[_id];
+    if (page && !page.separate.includes(_id)) throw Error('Encrypted message unavailable.');
+    if (entry.after) await entry.after.catch(() => {});
+    if (owner !== useAuthStore.getState().user?._id || inFlightReads.get(_id) !== entry) {
+        throw new DOMException('Aborted', 'AbortError');
+    }
+    const { data } = await api.get('/security/letters/' + _id, {timeout:120000});
+    return data;
+}
+
 export async function readChat(message, signal) {
     const once = !!message.viewOnce?.enabled;
     if (!once) {
         const cached = peekChat(message);
         if (cached) return cached;
         const existing = inFlightReads.get(message._id);
-        if (existing) return withAbort(existing, signal);
+        if (existing) return withAbort(existing.promise, signal);
     }
     const owner = useAuthStore.getState().user?._id;
-    const task = (async () => {
-        const key = await device();
-        const url = '/security/letters/' + message._id;
-        const {data} = once ? await api.post(url + '/open', {}, {signal}) : await api.get(url);
+    const entry = { chatId: message.chatId };
+    entry.promise = (async () => {
+        // Overlap device-key loading with the network. A view-once claim
+        // must still wait until the device is able to open it.
+        let key, data;
+        if (once) {
+            key = await device();
+            ({ data } = await api.post('/security/letters/' + message._id + '/open', {}, { signal }));
+        } else {
+            [key, data] = await Promise.all([device(), inlineEnvelope(message, owner, entry)]);
+        }
+        current(key);
         checkPin(key.uid, data.author);
-        const body = await unseal(key, data, message);
+        const body = await unseal(key, data, message, { attachmentBlob: true });
         current(key);
         if (!body.inline || !!body.once !== once) throw Error('Open privately');
-        if (!once && useAuthStore.getState().user?._id === owner) {
+        if (!once && inFlightReads.get(message._id) === entry) {
             cacheDecrypted(message._id, message.chatId, body);
         }
         return body;
     })();
-    if (once) return task;
-    inFlightReads.set(message._id, task);
-    task.finally(() => {
-        if (inFlightReads.get(message._id) === task) inFlightReads.delete(message._id);
-    });
-    return withAbort(task, signal);
+    if (once) return entry.promise;
+    inFlightReads.set(message._id, entry);
+    const finish = () => {
+        if (inFlightReads.get(message._id) === entry) inFlightReads.delete(message._id);
+    };
+    entry.promise.then(finish, finish);
+    return withAbort(entry.promise, signal);
 }
 
 const prefix = 'vibely-plan-v1:';

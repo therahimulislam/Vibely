@@ -1,6 +1,27 @@
 // client/src/utils/media.js
 // Safe MIME normalization, attachment classification, and download helpers
 
+// A phone picker can grant only temporary access to its backing file. Read
+// while the selection is still live. Wrapping the File itself keeps that link.
+export async function snapshotAttachment(source) {
+    const { name, type, lastModified, size } = source;
+    let bytes;
+    try {
+        bytes = await source.arrayBuffer();
+    } catch {
+        // Some providers fail the first read or only support FileReader.
+        bytes = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.onabort = () => reject(new DOMException('Read canceled', 'AbortError'));
+            reader.readAsArrayBuffer(source);
+        });
+    }
+    if (!size || bytes.byteLength !== size) throw new Error('Incomplete attachment');
+    return new File([bytes], name, { type, lastModified });
+}
+
 const MIME_ALIASES = {
     'image/jpg': 'image/jpeg',
     'image/pjpeg': 'image/jpeg',

@@ -10,7 +10,6 @@ import { Lock, Download } from 'lucide-react';
 import usePrivacy from '../../store/usePrivacy';
 import { peekChat, readChat } from '../../utils/privateChat';
 import { downloadAttachment, resolveAttachmentMime } from '../../utils/media';
-import { unpack } from '../../utils/vault';
 
 function Attachment({ file, isOwn, messageId }) {
     const [url, setUrl] = useState('');
@@ -21,11 +20,8 @@ function Attachment({ file, isOwn, messageId }) {
     const blob = useMemo(() => {
         if (file?.blob instanceof Blob) {
             return info.mime && file.blob.type !== info.mime
-                ? new Blob([file.blob], { type: info.mime })
+                ? file.blob.slice(0, file.blob.size, info.mime)
                 : file.blob;
-        }
-        if (typeof file?.bytes === 'string') {
-            return new Blob([unpack(file.bytes)], { type: info.mime });
         }
         return null;
     }, [file, info.mime]);
@@ -94,7 +90,7 @@ function Attachment({ file, isOwn, messageId }) {
                 ? <VoicePlayer src={url} voice={voice} id={messageId}/>
                 : <audio className="max-w-full mb-1" controls src={url} />
             )}
-            <button
+            {info.kind !== 'image' && <button
                 type="button"
                 className={`msg-file-row flex items-center gap-2 text-xs opacity-85 hover:opacity-100 transition-opacity w-full min-w-0 ${isVisualMedia ? 'px-1.5 pt-1.5 pb-0.5' : 'py-1'}`}
                 onClick={handleDownload}
@@ -102,7 +98,7 @@ function Attachment({ file, isOwn, messageId }) {
             >
                 <span className="truncate flex-1 text-left">{isNote ? 'Voice note' : file.name || 'Download'}</span>
                 <Download size={14} className="flex-shrink-0 opacity-90" />
-            </button>
+            </button>}
             {showImage && (
                 <ImagePreview
                     imageUrl={url}
@@ -128,7 +124,7 @@ function EncryptedOnce({ message }) {
             setOpened(true);
             const info = resolveAttachmentMime(file);
             if (!['image', 'video'].includes(info.kind)) throw Error('Unsupported format');
-            const blob = new Blob([unpack(file.bytes)], { type: info.mime });
+            const blob = file.blob.slice(0, file.blob.size, info.mime);
             setViewer({ mediaUrl: URL.createObjectURL(blob), type: info.kind, caption: text });
         } catch (error) {
             if (error.response?.status === 410) setOpened(true);
@@ -216,6 +212,6 @@ export default function EncryptedBubble({ message, isOwn = false, children }) {
     return <>
         {content.file && <Attachment file={content.file} isOwn={isOwn} messageId={_id} />}
         {content.text && <p dir="auto" className="msg-encrypted-caption text-[15px] leading-[1.48] whitespace-pre-wrap break-words">{content.text}</p>}
-        <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>
+        {!content.file && <small className="encrypted-meta inline-flex items-center gap-1 opacity-80"><Lock size={11} />End-to-end encrypted</small>}
     </>;
 }

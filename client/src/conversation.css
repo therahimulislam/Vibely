@@ -38,13 +38,6 @@
 .bubble-received:has(.msg-media-card) .msg-encrypted-caption {
   padding: 6px 6px 2px;
 }
-.bubble-media .encrypted-meta,
-.bubble-sent:has(.msg-media-card) .encrypted-meta,
-.bubble-received:has(.msg-media-card) .encrypted-meta {
-  padding: 2px 0 2px 6px;
-  font-size: 11px;
-  margin-top: 2px;
-}
 .bubble-media .bubble-time,
 .bubble-sent:has(.msg-media-card) .bubble-time,
 .bubble-received:has(.msg-media-card) .bubble-time {
@@ -52,6 +45,22 @@
   margin-top: 2px;
   margin-left: auto;
 }
+/* Only overlay the time when there is no caption below the photo. */
+:is(.bubble-sent, .bubble-received) > :is(.message-image, .msg-media-card:has(> .message-image)) + .bubble-time {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  margin: 0;
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: 20px;
+  color: white;
+  background: rgb(7 18 18 / 64%);
+  backdrop-filter: blur(8px);
+}
+.bubble-time:is(.message-image + *, .msg-media-card:has(> .message-image) + *) .tabular-nums { color: white; opacity: 1; }
+.attachment-read-error { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.attachment-read-error button:first-of-type { color: var(--green); flex-shrink: 0; font-weight: 650; min-height: 42px; }
 .jump-highlight { border-radius: 18px; background: color-mix(in srgb, var(--green) 14%, transparent); outline: 2px solid var(--green); }
 .mention { color: var(--green); font-weight: 650; }
 .bubble-sent .mention { color: inherit; text-decoration: underline; text-underline-offset: 3px; }

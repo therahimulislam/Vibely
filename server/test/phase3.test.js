@@ -151,6 +151,42 @@ test('sealed delivery keeps envelopes out of history, checks membership and reje
     assert.equal((await Message.findById(message._id).select('+privateEnvelope')).privateEnvelope,undefined);
 });
 
+test('encrypted history batches only visible inline letters and defers large files', async () => {
+    const {seal,unseal} = await import('../../client/src/utils/vault.js');
+    const thread = await Chat.create({participants:[alice.user._id,bob.user._id]});
+    const path = 'security/letters/'+thread.id;
+    const {members} = await request('security/keys/'+thread.id,alice);
+    const file = new File(['attachment'], 'plan.txt', {type:'text/plain'});
+    const payload = await seal(signingKey, thread.id, members, 'caption', file, {inline:true});
+    const {message} = await request(path,alice,'POST',{...payload,inline:true},201);
+    const create = attrs => Message.create({
+        chatId:thread._id,senderId:alice.user._id,type:'sealed',inlineEncrypted:true,
+        privateEnvelope:{recipients:payload.recipients,ciphertext:payload.ciphertext}, ...attrs,
+    });
+    const hidden = await Promise.all([
+        create({deletedFor:[bob.user._id]}),create({isDeleted:true}),create({inlineEncrypted:false}),
+        create({expiresAt:new Date(Date.now()-1000)}),create({chatId:chat._id}),
+        create({privateEnvelope:{recipients:[],ciphertext:payload.ciphertext}}),
+    ]);
+    const once = await create({viewOnce:{enabled:true}});
+    const large = await create({privateEnvelope:{recipients:payload.recipients,ciphertext:randomBytes(100000).toString('base64')}});
+    const chunked = await create({privateEnvelope:{recipients:payload.recipients,ciphertext:'message:'+'a'.repeat(64)}});
+    const ids = [message._id,once.id,large.id,chunked.id,...hidden.map(row=>row.id)];
+    const batch = (ids,code=200) => request(path+'/batch',bob,'POST',{ids},code);
+    const page = await batch(ids);
+    assert.deepEqual(Object.keys(page.letters),[message._id]);
+    assert.deepEqual(page.separate.sort(),[large.id,chunked.id].sort());
+    const body = await unseal(readingKey,page.letters[message._id],message,{attachmentBlob:true});
+    assert.equal(body.text,'caption');
+    assert.equal(await body.file.blob.text(),'attachment');
+    assert.equal(body.file.bytes,undefined);
+    assert.equal((await Message.findById(once._id)).viewOnce.views.length,0);
+    await batch(Array(31).fill(message._id),400);
+    await batch(['invalid'],400);
+    await Chat.updateOne({_id:thread.id},{$pull:{participants:bob.user._id}});
+    await batch(ids,404);
+});
+
 test('push sends a generic payload once, honors mutes and revoked sessions, prunes stale endpoints',async()=>{
     const push=require('../src/services/push');
     const {Job,Subscription}=require('../src/models/Push');

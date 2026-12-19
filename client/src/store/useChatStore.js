@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import toast from 'react-hot-toast';
 import api from '../api/axios';
 import useAuthStore from './useAuthStore';
-import { clearPrivateCaches, encryptChat, evictDecryptedChat, evictDecryptedMessage, primeChat, stageSentContent, unstageSentContent } from '../utils/privateChat';
+import { clearPrivateCaches, encryptChat, evictDecryptedChat, evictDecryptedMessage, peekChat, primeChat, stageSentContent, unstageSentContent } from '../utils/privateChat';
 
 const typingTimeouts = {};
 const sameId = (left, right) => String(left || '') === String(right || '');
@@ -115,7 +115,10 @@ const sortMessagesByCreatedAt = (messages = []) =>
 // Identity of each controller is the request generation, even across A → B → A.
 // A bounded, account-local first paint. Never persist message bodies to disk.
 const recent = new Map();
-const cacheable = row => row.type !== 'sealed' && !row.expiresAt && !row.viewOnce?.enabled && !row.privateEnvelope &&
+// Store only server metadata for inline letters. Reuse their existing,
+// account-scoped memory cache only while the verified body is still present.
+const cacheable = row => (row.type !== 'sealed' || (row.inlineEncrypted && !row.text)) &&
+    !row.expiresAt && !row.viewOnce?.enabled && !row.privateEnvelope &&
     (!row.replyTo || cacheable(row.replyTo));
 const membership = chat => (chat.participants || []).map(p => String(p?._id || p)).sort().join(',');
 function cachePage(chat, messages) {
@@ -133,7 +136,7 @@ function readPage(chat) {
         recent.delete(chat._id);
         return [];
     }
-    return entry.rows;
+    return entry.rows.filter(row => !row.inlineEncrypted || peekChat(row));
 }
 function revisePages(edit) {
     for (const [id,entry] of recent) {
@@ -225,7 +228,10 @@ const useChatStore = create((set, get) => ({
             });
             for (const id of recent.keys()) {
                 const chat = chats.find(row => row._id === id);
-                if (!chat || membership(chat) !== recent.get(id).members) recent.delete(id);
+                if (!chat || membership(chat) !== recent.get(id).members) {
+                    recent.delete(id);
+                    evictDecryptedChat(id);
+                }
             }
             const active = get().activeChat;
             const next = chats.find(chat => sameId(chat._id, active?._id));
@@ -290,6 +296,7 @@ const useChatStore = create((set, get) => ({
             if (!request.current()) return [];
             if ([401,403,404].includes(error.response?.status)) {
                 recent.delete(chatId);
+                evictDecryptedChat(chatId);
                 set({messages:[], pinnedMessages:[], scheduledMessages:[]});
             }
             set({
@@ -580,6 +587,9 @@ const useChatStore = create((set, get) => ({
                 ),
             };
         });
+        if (!recent.has(message.chatId) && get().activeChat?._id === message.chatId) {
+            cachePage(get().activeChat, get().messages);
+        }
         return !alreadyListed;
     },
 
@@ -757,6 +767,7 @@ const useChatStore = create((set, get) => ({
         try {
             await api.delete(`/chats/${chatId}`);
             recent.delete(chatId);
+            evictDecryptedChat(chatId);
             set((state) => ({
                 chats: state.chats.filter((c) => c._id !== chatId),
                 activeChat: state.activeChat?._id === chatId ? null : state.activeChat,

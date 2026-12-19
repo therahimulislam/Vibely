@@ -103,12 +103,19 @@ async function readPublic(member) {
         publicKeyCache.set(member.keyId, cached);
         return cached;
     }
-    const pgp = await getPgp();
-    const key = await pgp.readKey({binaryKey:bytes,config});
-    if (key.isPrivate() || await keyFingerprint(key.write()) !== member.keyId) throw Error('Unexpected public key format.');
-    publicKeyCache.set(member.keyId, key);
+    // All messages from one sender can share the same pending key parse.
+    const pending = getPgp().then(async pgp => {
+        const key = await pgp.readKey({binaryKey:bytes,config});
+        if (key.isPrivate() || await keyFingerprint(key.write()) !== member.keyId) throw Error('Unexpected public key format.');
+        return key;
+    });
+    publicKeyCache.set(member.keyId, pending);
     if (publicKeyCache.size > MAX_PUBLIC_KEYS) publicKeyCache.delete(publicKeyCache.keys().next().value);
-    return key;
+    try { return await pending; }
+    catch (error) {
+        if (publicKeyCache.get(member.keyId) === pending) publicKeyCache.delete(member.keyId);
+        throw error;
+    }
 }
 export async function seal(identity, chatId, members, text, file, options = {}) {
     const memberHasKey = row => row.id === identity.uid &&
@@ -144,7 +151,7 @@ export async function seal(identity, chatId, members, text, file, options = {}) 
         signingKeys:identity.key,format:'binary',config:{...config,aeadProtect:true}});
     return {ciphertext:pack(ciphertext),recipients,clientMessageId,authorKeyId:identity.keyId};
 }
-export async function unseal(identity, envelope, reference) {
+export async function unseal(identity, envelope, reference, { attachmentBlob = false } = {}) {
     const pgp = await getPgp();
     const {author, ciphertext, recipients} = envelope;
     if (author.id !== (reference.senderId?._id || reference.senderId) || reference.chatId !== envelope.chatId ||
@@ -159,8 +166,18 @@ export async function unseal(identity, envelope, reference) {
     if (body.v !== 1 || body.sender !== author.id || body.clientMessageId !== envelope.clientMessageId ||
         body.chatId !== envelope.chatId || JSON.stringify(body.recipients) !== JSON.stringify(recipients) ||
         typeof body.text !== 'string' || body.text.length > 16000 ||
-        (body.file && (typeof body.file.name !== 'string' || typeof body.file.bytes !== 'string' || unpack(body.file.bytes).length > MAX_FILE_BYTES))) {
+        (body.file && (typeof body.file.name !== 'string' || typeof body.file.bytes !== 'string'))) {
         throw Error('Message verification failed.');
+    }
+    if (body.file) {
+        const bytes = unpack(body.file.bytes);
+        if (bytes.length > MAX_FILE_BYTES) throw Error('Message verification failed.');
+        if (attachmentBlob) {
+            // Keep the validated bytes for preview and download. The renderer
+            // chooses the safe MIME type before creating an object URL.
+            body.file.blob = new Blob([bytes]);
+            delete body.file.bytes;
+        }
     }
     return body;
 }

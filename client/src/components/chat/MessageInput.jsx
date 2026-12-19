@@ -1,3 +1,4 @@
+import { snapshotAttachment } from '../../utils/media';
 import { MAX_FILE_BYTES } from '../../utils/vault';
 import { encryptChat, primeChat, stageSentContent, unstageSentContent } from '../../utils/privateChat';
 import ShareMenu from './ShareMenu';
@@ -45,6 +46,9 @@ export default function MessageInput({
     const [mediaPreview, setMediaPreview] = useState(null);
     const [mediaType, setMediaType] = useState('text');
     const [isSending, setIsSending] = useState(false);
+    const [reading, setReading] = useState(false);
+    const [readError, setReadError] = useState(null);
+    const pending = isSending || reading;
     const [showEmoji, setShowEmoji] = useState(false);
     const [showAttach, setShowAttach] = useState(false);
     const [showLocation, setShowLocation] = useState(false);
@@ -104,8 +108,8 @@ export default function MessageInput({
     const mediaBlocked = isGroup && groupSettings?.allowMemberMedia === false && !isGroupAdmin;
     const pollBlocked = isGroup && groupSettings?.allowMemberPolls === false && !isGroupAdmin;
     const composerDisabled = disabled || adminOnlyMessages;
-    const canCapture = !composerDisabled && !busy && !isSending && !mediaBlocked && !media;
-    const showSend = Boolean(text.trim() || media || isSending);
+    const canCapture = !composerDisabled && !busy && !pending && !readError && !mediaBlocked && !media;
+    const showSend = Boolean(text.trim() || media || pending);
     const startCapture = mode => {
         if (!canCapture) return;
         setShowAttach(false);
@@ -251,21 +255,39 @@ export default function MessageInput({
         input.click();
     };
 
-    const selectFile = useCallback((file, asDocument = false) => {
-        if (!file || composerDisabled || isRecording || isSending) return;
+    const selectFile = useCallback(async (source, asDocument = false) => {
+        if (!source || composerDisabled || isRecording || pending) return;
         if (mediaBlocked) return toast.error('Only admins can share media right now');
         if (media) return toast.error('Remove the current attachment first');
-        if (!file.size || file.size > MAX_FILE_BYTES) return toast.error('Choose a nonempty file up to 25 MB');
-        const type = asDocument ? 'document' : isImageFile(file) ? 'image' :
-            isVideoFile(file) ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'document';
-        setMedia(file);
-        setMediaType(type);
-        setMediaPreview(type === 'document' ? file.name : URL.createObjectURL(file));
+        if (!source.size || source.size > MAX_FILE_BYTES) return toast.error('Choose a nonempty file up to 25 MB');
+        setReading(true);
+        setReadError(null);
+        setScheduleError('');
         setShowAttach(false);
         setShowGif(false);
         setShowEmoji(false);
         setMention(null);
-    }, [composerDisabled, isRecording, isSending, mediaBlocked, media]);
+        try {
+            const file = await snapshotAttachment(source);
+            if (!fileInputRef.current) return;
+            const type = asDocument ? 'document' : isImageFile(file) ? 'image' :
+                isVideoFile(file) ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'document';
+            const preview = type === 'document' ? file.name : URL.createObjectURL(file);
+            setMedia(file);
+            setMediaType(type);
+            setMediaPreview(preview);
+        } catch {
+            setReadError({ asDocument });
+        } finally {
+            setReading(false);
+        }
+    }, [composerDisabled, isRecording, pending, mediaBlocked, media]);
+
+    const readNotice = readError && <span className="attachment-read-error">
+        <span>Can’t read this file. Save it on your device and select it again.</span>
+        <button type="button" onClick={() => pick(readError.asDocument)} disabled={composerDisabled || mediaBlocked}>Choose again</button>
+        <button type="button" className="icon-button" aria-label="Dismiss file error" onClick={() => setReadError(null)}><X size={17}/></button>
+    </span>;
 
     useEffect(() => {
         const thread = inputRef.current?.closest('.thread');
@@ -273,7 +295,7 @@ export default function MessageInput({
         const over = event => {
             if (!event.dataTransfer.types.includes('Files')) return;
             event.preventDefault();
-            if (!composerDisabled && !mediaBlocked && !isRecording && !isSending && !media) setDragging(true);
+            if (!composerDisabled && !mediaBlocked && !isRecording && !pending && !media) setDragging(true);
         };
         const leave = event => { if (!thread.contains(event.relatedTarget)) setDragging(false); };
         const drop = event => {
@@ -291,7 +313,7 @@ export default function MessageInput({
             thread.removeEventListener('dragleave', leave);
             thread.removeEventListener('drop', drop);
         };
-    }, [selectFile, composerDisabled, mediaBlocked, isRecording, isSending, media]);
+    }, [selectFile, composerDisabled, mediaBlocked, isRecording, pending, media]);
 
     const clearSelectedMedia = () => {
         compressed.current = null;
@@ -347,7 +369,7 @@ export default function MessageInput({
     const cancelCompression = () => encoder.current?.abort();
 
     const handleSend = async () => {
-        if ((!text.trim() && !media) || isSending || composerDisabled || isRecording || (media && mediaBlocked)) return;
+        if ((!text.trim() && !media) || pending || readError || composerDisabled || isRecording || (media && mediaBlocked)) return;
 
         setIsSending(true);
         emitStopTyping(chatId, recipientId);
@@ -430,7 +452,7 @@ export default function MessageInput({
     };
 
     const handleScheduleMessage = async () => {
-        if ((!text.trim() && !media) || isSending || composerDisabled || isRecording || (media && mediaBlocked)) return;
+        if ((!text.trim() && !media) || pending || readError || composerDisabled || isRecording || (media && mediaBlocked)) return;
 
         setIsSending(true);
         emitStopTyping(chatId, recipientId);
@@ -584,8 +606,8 @@ export default function MessageInput({
                 once={editingScheduledMessage ? editingScheduledMessage.viewOnce?.enabled : viewOnceEnabled}
                 pick={mediaBlocked ? null : pick} remove={clearSelectedMedia} preview={mediaPreview} type={mediaType}
                 compression={compression} cancelCompression={cancelCompression}
-                pending={isSending} disabled={composerDisabled || isRecording || (!!media && mediaBlocked)} when={scheduledFor}
-                changeTime={setScheduledFor} format={formatDateTimeLocal} error={scheduleError}
+                pending={pending} disabled={composerDisabled || isRecording || (!!media && mediaBlocked) || (!editingScheduledMessage && !!readError)} when={scheduledFor}
+                changeTime={setScheduledFor} format={formatDateTimeLocal} error={(!editingScheduledMessage && readNotice) || scheduleError}
                 send={editingScheduledMessage?handleUpdateScheduledMessage:handleScheduleMessage} close={closeScheduledPanel}/>}
 
             {showPollComposer && (
@@ -661,9 +683,11 @@ export default function MessageInput({
                 </div>
             )}
 
+            {readNotice && !showScheduleComposer && !editingScheduledMessage &&
+                <div role="alert" className="attachment-preview">{readNotice}</div>}
             {media && <AttachmentPreview file={media} src={mediaPreview} type={mediaType} voice={voice}
                 schedule={startSchedule} compression={compression} cancelCompression={cancelCompression}
-                pending={isSending} progress={uploadProgress} error={uploadError} retry={handleSend}
+                pending={pending} progress={uploadProgress} error={uploadError} retry={handleSend}
                 replace={file => {
                     if (file.size > MAX_FILE_BYTES) return toast.error('Cropped photo exceeds 25 MB');
                     setMedia(file);
@@ -693,7 +717,7 @@ export default function MessageInput({
                     fileInputRef.current.click();
                 }}
                 choose={url => {
-                    if (composerDisabled || mediaBlocked || isSending) return;
+                    if (composerDisabled || mediaBlocked || pending) return;
                     sendMessage({ chatId, text: url, replyTo: replyingTo?._id || null });
                     clearReplyingTo();
                     setShowGif(false);
@@ -718,14 +742,18 @@ export default function MessageInput({
                     ref={fileInputRef}
                     type="file"
                     multiple={false}
-                    onChange={e => { selectFile(e.target.files?.[0], e.target.dataset.mode === 'document'); e.target.value = ''; }}
+                    onChange={async e => {
+                        const input = e.currentTarget;
+                        await selectFile(input.files?.[0], input.dataset.mode === 'document');
+                        input.value = '';
+                    }}
                     className="hidden"
                 />
 
                 <div className="composer-field">
                     <button type="button" aria-label="Emoji" aria-expanded={showEmoji} className="composer-tool"
                         onClick={() => { setShowEmoji(!showEmoji); setShowAttach(false); setShowGif(false); setMention(null); }}
-                        disabled={composerDisabled || isSending}>
+                        disabled={composerDisabled || pending}>
                         <ActionIcon name="smile" size={23}/>
                     </button>
                     <textarea
@@ -758,10 +786,10 @@ export default function MessageInput({
                         }
                         rows={1}
                         className="composer-text"
-                        disabled={composerDisabled || isRecording || isSending}
+                        disabled={composerDisabled || isRecording || pending}
                     />
                     <button type="button" title="Attach file" aria-label="Attach file" aria-expanded={showAttach}
-                        className="composer-tool" disabled={composerDisabled || isSending}
+                        className="composer-tool" disabled={composerDisabled || pending}
                         onClick={() => { setShowAttach(!showAttach); setShowEmoji(false); setShowGif(false); setMention(null); }}>
                         <ActionIcon name="clip" size={23}/>
                     </button>
@@ -771,8 +799,8 @@ export default function MessageInput({
                     </button>}
                 </div>
                 {showSend ? <button type="button" className="send-button" aria-label="Send message"
-                    disabled={composerDisabled || isSending || isRecording || (media && mediaBlocked)} onClick={handleSend}>
-                    {isSending ? <span className="composer-spinner" role="status" aria-label="Sending"/> :
+                    disabled={composerDisabled || pending || !!readError || isRecording || (media && mediaBlocked)} onClick={handleSend}>
+                    {pending ? <span className="composer-spinner" role="status" aria-label={reading ? 'Reading attachment' : 'Sending'}/> :
                         <ActionIcon key="send" name="send" size={23}/>}
                 </button> : <button type="button" className="send-button" aria-label="Record a voice message"
                     disabled={!canCapture} onClick={() => startCapture('voice')}>

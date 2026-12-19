@@ -47,7 +47,8 @@ export default function ViewOnceMediaViewer({ mediaUrl, type, caption, durationS
         };
     }, [durationSeconds, mediaUrl]);
     return <dialog ref={dialog} className="media-viewer once-viewer" aria-label="View once" onCancel={onClose}
-        onContextMenu={e=>e.preventDefault()} onDragStart={e=>e.preventDefault()} onCopy={e=>e.preventDefault()}
+        onPointerDown={e=>e.stopPropagation()}
+        onContextMenu={e=>{ e.preventDefault(); e.stopPropagation(); }} onDragStart={e=>e.preventDefault()} onCopy={e=>e.preventDefault()}
         onClick={e=>{ if(e.target === dialog.current) onClose(); }}>
         <header><EyeOff size={20}/> {preview?'Sender preview':'View once'}
             <span style={{'--remaining':remaining/durationSeconds}} aria-label={'Closing in '+remaining+' seconds'}>{remaining}</span>

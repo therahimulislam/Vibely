@@ -581,6 +581,63 @@ test('group members can join audio and a waiting invitation closes with the host
     }
 });
 
+test('mobile file access failure allows reselecting the same photo and sending its saved copy', async ({page, browser}) => {
+    await page.setViewportSize({width: 360, height: 740});
+    await Promise.all([signIn(page,'riya'),enrollRecipient(browser,'mira')]);
+    await page.getByRole('button',{name:/Mira Shah/}).click();
+    const input = page.getByRole('textbox',{name:'Message',exact:true});
+    const caption = 'Photo from my phone';
+    await input.fill(caption);
+    // A mobile provider denies both reads initially. On the second selection
+    // it grants access only while the file is still selected in the picker.
+    await page.evaluate(() => {
+        const read = File.prototype.arrayBuffer;
+        const fallback = FileReader.prototype.readAsArrayBuffer;
+        let selected, attempts = 0;
+        document.addEventListener('change', e => {
+            if (e.target.type !== 'file') return;
+            selected = e.target;
+            attempts++;
+        },true);
+        const unavailable = file => file.name === 'phone.png' &&
+            (attempts < 2 || (file === window.originalSelection && !selected.files.length));
+        File.prototype.arrayBuffer = async function () {
+            if (selected?.files[0] === this) {
+                window.originalSelection = this;
+                await new Promise(resolve => setTimeout(resolve, 50));
+            }
+            if (unavailable(this)) throw new DOMException('Permission lost','NotReadableError');
+            return read.call(this);
+        };
+        FileReader.prototype.readAsArrayBuffer = function (file) {
+            if (unavailable(file)) throw new DOMException('Permission lost','NotReadableError');
+            return fallback.call(this,file);
+        };
+    });
+    const file = {name:'phone.png',mimeType:'image/png',buffer:await readFile('docs/screens/sign-in.png')};
+    const choose = async name => {
+        const event = page.waitForEvent('filechooser');
+        await page.getByRole('button',{name,exact:true}).click();
+        await (await event).setFiles(file);
+    };
+    await page.getByTitle('Attach file').click();
+    await choose('Gallery');
+    await expect(page.getByRole('alert')).toContainText('Can’t read this file');
+    await expect(page.getByLabel('Send message')).toBeDisabled();
+    await expect(input).toHaveValue(caption);
+    await expect(page.getByAltText('Photo preview')).toHaveCount(0);
+    await choose('Choose again');
+    await expect.poll(() => page.getByAltText('Photo preview').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(input).toHaveValue(caption);
+    await page.getByLabel('Send message').click();
+    const history = page.getByRole('log');
+    await expect(history.getByLabel('Open photo')).toBeVisible();
+    await expect(history.getByText(caption,{exact:true})).toBeVisible();
+    await expect(history).not.toContainText('phone.png');
+    await expect(history.locator('.encrypted-meta')).toHaveCount(0);
+    await capture(page,'mobile-photo-caption');
+});
+
 test('drag and paste preview one file without sending or clearing a draft', async ({ page }) => {
     await signIn(page, 'ayaan');
     await page.setViewportSize({ width: 320, height: 680 });
@@ -1120,14 +1177,17 @@ test('view once photos open for the recipient and stay closed on a second visit'
         await expect(page.getByRole('dialog',{name:'View once'})).toHaveCount(0);
         await capture(page,'one-time-photo');
         await page.getByLabel('Send message').click();
-        const card=peer.getByRole('log').getByRole('button',{name:/View once photo/}).last();
+        const card=peer.getByRole('log').getByRole('button',{name:/View once · 10s|Already viewed/}).last();
+        await expect(card).toBeEnabled();
         await card.click();
         const viewer=peer.getByRole('dialog',{name:'View once'});
+        await expect(viewer).toBeVisible();
         await expect.poll(()=>viewer.locator('img').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
         expect(await viewer.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(false);
         await peer.evaluate(()=>window.dispatchEvent(new Event('blur')));
         await expect(viewer).toHaveCount(0);
         await expect(card).toBeDisabled();
+        await expect(peer.getByRole('dialog',{name:'Message options'})).toHaveCount(0);
         await peer.getByLabel('Back to chats').click();
         await peer.getByRole('button',{name:/Riya Sen/}).click();
         await expect(card).toBeDisabled();
@@ -2177,7 +2237,7 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
     await page.route('**/api/auth/me', async route => {
         await authGate;
         await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Expired' }) });
-    }, { times: 1 });
+    }); // Cover both initialization effects in development Strict Mode.
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.app-skeleton')).toBeVisible();
     await expect(page.getByText('Loading Vibely...', { exact: true })).toHaveCount(0);
@@ -2211,10 +2271,10 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         const pdfBuffer = await pdfPage.pdf();
         await pdfPage.close();
 
-        await signIn(page, 'cleo', /Nico Dale/);
-        await signIn(peer, 'nico', /Cleo Rose/);
-        await expect.poll(() => page.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
-        await expect.poll(() => peer.evaluate(async () => (await import('/src/store/usePrivacy.js')).default.getState().mode)).toBe('ready');
+        const registered = device => device.waitForResponse(r => r.url().endsWith('/security/key') &&
+            r.request().method() === 'POST' && r.ok());
+        await Promise.all([registered(page), registered(peer),
+            signIn(page, 'cleo', /Nico Dale/), signIn(peer, 'nico', /Cleo Rose/)]);
         await page.getByRole('button', { name: /Nico Dale/ }).first().click();
         await peer.getByRole('button', { name: /Cleo Rose/ }).first().click();
 
@@ -2261,6 +2321,13 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         await expect(peerHistory.getByText('packing.txt', { exact: true })).toBeVisible();
         await expect(peerHistory).toContainText('Weekend packing list');
 
+        for (const history of [senderHistory,peerHistory]) {
+            await expect(history).not.toContainText('shared-shot.png');
+            await expect(history.locator('.msg-file-row')).toHaveCount(0);
+            await expect(history.locator('.encrypted-meta')).toHaveCount(1); // Only the text note
+            await expect(history.locator('.msg-media-card + .bubble-time')).toBeVisible();
+        }
+        await capture(peer,'encrypted-attachments');
         await peerHistory.getByLabel('Preview packing.txt').click();
         const txtDialog = peer.getByRole('dialog', { name: 'Document preview' });
         await expect(txtDialog).toContainText(docContent);
@@ -2286,6 +2353,47 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         await pdfDialog.getByLabel('Download document').click();
         expect((await pdfDownload).suggestedFilename()).toBe('trail-plan.pdf');
         await peer.keyboard.press('Escape');
+
+        // A cold open should batch all four reads. Large files may fetch
+        // separately, but text and the small document share one request.
+        const reads = [];
+        peer.on('request', req => {
+            if (req.url().includes('/security/letters/')) reads.push(req);
+        });
+        await peer.reload();
+        await peer.getByRole('button',{name:/Cleo Rose/}).first().click();
+        await expect(peerHistory.getByText(note,{exact:true})).toBeVisible();
+        await expect(peerHistory.getByLabel('Open photo')).toBeVisible();
+        await expect(peerHistory.getByLabel('Preview packing.txt')).toBeVisible();
+        await expect(peerHistory.getByLabel('Preview trail-plan.pdf')).toBeVisible();
+        const batches = reads.filter(r=>r.url().endsWith('/batch'));
+        expect(batches).toHaveLength(1);
+        expect(batches[0].postDataJSON().ids).toHaveLength(4);
+        expect(reads.length).toBeLessThan(4);
+
+        // Reopen while the history refresh is held. No ciphertext or
+        // plaintext should have to cross the network for this first paint.
+        await peer.setViewportSize({width:390,height:844});
+        await peer.getByLabel('Back to chats').click();
+        const coldReadCount = reads.length;
+        let allowRefresh;
+        const gate = new Promise(resolve => { allowRefresh = resolve; });
+        const historyRoute = /\/api\/messages\/[a-f0-9]{24}\?page=1&limit=30$/;
+        await peer.route(historyRoute, async route => { await gate; await route.continue(); }, {times:1});
+        const refresh = peer.waitForRequest(historyRoute);
+        const refreshed = peer.waitForResponse(historyRoute);
+        try {
+            await peer.getByRole('button',{name:/Cleo Rose/}).first().click();
+            await refresh;
+            await expect(peerHistory.getByText(note,{exact:true})).toBeVisible();
+            await expect(peerHistory.getByLabel('Open photo')).toBeVisible();
+            await expect(peerHistory.getByLabel('Preview packing.txt')).toBeVisible();
+            await expect(peerHistory.locator('.msg-decrypt-skeleton')).toHaveCount(0);
+            expect(reads).toHaveLength(coldReadCount);
+        } finally {
+            allowRefresh();
+            await refreshed;
+        }
     } finally {
         await other.close();
     }
