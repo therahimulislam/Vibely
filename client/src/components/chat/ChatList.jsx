@@ -6,6 +6,7 @@ import useAuthStore from '../../store/useAuthStore';
 import { useState } from 'react';
 import { InboxCatchUp } from '../plans/Planning';
 import ChatItem from './ChatItem';
+import { ChatListSkeleton } from '../layout/AppSkeleton';
 import { Archive, Folder, MessageCircle, MessageSquareDot, Pin, Sparkles, Users } from 'lucide-react';
 import { getDisplayName } from '../../utils/userDisplay';
 
@@ -25,11 +26,7 @@ export default function ChatList({ latestCalls = [], filterMode = 'all', showSav
     const chatDrafts = Array.isArray(user?.preferences?.chatDrafts) ? user.preferences.chatDrafts : [];
 
     if (!user?._id) {
-        return (
-            <div className="flex items-center justify-center py-12 text-sm opacity-50">
-                Loading conversations...
-            </div>
-        );
+        return <ChatListSkeleton count={6} />;
     }
     const isArchivedChat = (chat) => chat.archivedBy?.some((id) => String(id) === String(user?._id));
     const activeFolderId = filterMode.startsWith('folder:') ? filterMode.slice('folder:'.length) : '';
@@ -108,11 +105,7 @@ export default function ChatList({ latestCalls = [], filterMode = 'all', showSav
     const recentChats = sortedChats.filter((chat) => !chat.pinnedBy?.includes(user._id));
 
     if (isLoadingChats && !safeChats.length) {
-        return (
-            <div className="flex items-center justify-center py-12">
-                <div className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
-            </div>
-        );
+        return <ChatListSkeleton count={6} />;
     }
 
     if (sortedChats.length === 0) {

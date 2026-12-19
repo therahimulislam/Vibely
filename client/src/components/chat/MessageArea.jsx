@@ -27,6 +27,7 @@ import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
 import TypingIndicator from './TypingIndicator';
 import AvatarFallback from '../ui/AvatarFallback';
+import { MessageListSkeleton } from '../layout/AppSkeleton';
 import { getDisplayName } from '../../utils/userDisplay';
 
 export default function MessageArea({ onBack, onProfileClick }) {
@@ -607,11 +608,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
             >
                 {direct && !blocked && (isPendingRequest || !hasMoreMessages) &&
                     <ChatRequest chat={activeChat} person={otherUser} outgoing={isRequester}/>}
-                {isLoadingMessages && messages.length === 0 && (
-                    <div className="flex justify-center py-8">
-                        <div className="w-6 h-6 border-2 border-primary-400/30 border-t-primary-400 rounded-full animate-spin" />
-                    </div>
-                )}
+                {isLoadingMessages && messages.length === 0 && <MessageListSkeleton />}
 
                 {hasMoreMessages && (
                     <div className="flex justify-center py-2">

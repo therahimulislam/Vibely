@@ -363,3 +363,41 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 }
 .login-public-links a, .account-public-links a { padding-block: 9px; }
 .account-public-links a:hover { text-decoration: underline; }
+
+/* Shimmer skeletons matching Grove light and dark surfaces */
+@keyframes skeletonShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.skeleton {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    var(--chip) 25%,
+    color-mix(in srgb, var(--line) 68%, var(--pane)) 50%,
+    var(--chip) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.45s ease-in-out infinite;
+}
+.msg-decrypt-skeleton {
+  display: block;
+  width: 112px;
+  max-width: 100%;
+  height: 12px;
+  margin-block: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, currentColor 12%, transparent) 25%,
+    color-mix(in srgb, currentColor 24%, transparent) 50%,
+    color-mix(in srgb, currentColor 12%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .msg-decrypt-skeleton {
+    animation: none;
+  }
+}

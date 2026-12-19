@@ -10,6 +10,7 @@ import usePrivacy from './store/usePrivacy';
 import useThemeStore from './store/useThemeStore';
 import useSocket from './hooks/useSocket';
 import { applyChatThemePreset, DEFAULT_CHAT_THEME } from './utils/themePresets';
+import AppSkeleton from './components/layout/AppSkeleton';
 
 const lazyWithRetry = (importer, retryKey) => lazy(async () => {
     try {
@@ -60,15 +61,7 @@ const AuthProvider = ({ children }) => (
 const ProtectedRoute = ({ children }) => {
     const { isAuthenticated, isLoading } = useAuthStore();
     const { code } = useParams();
-    if (isLoading) {
-        return (
-            <div className="h-screen flex items-center justify-center">
-                <div className="animate-pulse-soft text-primary-500 text-xl font-semibold">
-                    Loading...
-                </div>
-            </div>
-        );
-    }
+    if (isLoading) return <AppSkeleton />;
     return isAuthenticated ? children : <Navigate to="/login" state={code ? { invite: code } : null} replace />;
 };
 
@@ -79,11 +72,7 @@ const AuthRoute = ({ children }) => {
     return isAuthenticated ? <Navigate to="/" replace /> : children;
 };
 
-const RouteLoader = () => (
-    <div className="h-screen flex items-center justify-center">
-        <div className="glass-card px-5 py-3 text-sm opacity-70">Loading Vibely...</div>
-    </div>
-);
+const RouteLoader = () => <AppSkeleton />;
 
 function Home() {
     const loading = useAuthStore(state => state.isLoading);
