@@ -1349,6 +1349,41 @@ test('two new people approve a request, react, inspect seen times and manage pin
     } finally {await peer.close();}
 });
 
+test('floating composer lets history scroll underneath and keeps the latest row above a growing draft', async ({page}) => {
+    await page.route('https://fonts.googleapis.com/**', route=>route.abort());
+    await page.setViewportSize({width:390,height:620});
+    await signIn(page,'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    const log = page.getByRole('log');
+    await expect(log).toContainText('spare camera');
+    const bar = page.locator('.composer-bar');
+    const field = page.getByRole('textbox',{name:'Message',exact:true});
+    for (const width of [390, 1280]) {
+        await page.setViewportSize({width, height:610});
+        await field.fill('Notes\nSaturday morning\nMeet at the park');
+        await expect.poll(() => log.evaluate(el => {
+            const bar = document.querySelector('.composer-bar').getBoundingClientRect();
+            const bounds = el.getBoundingClientRect();
+            return bounds.bottom > bar.bottom && el.scrollHeight - el.scrollTop - el.clientHeight < 2 &&
+                el.lastElementChild.getBoundingClientRect().bottom <= bar.top;
+        })).toBe(true);
+        await expect(bar).toBeInViewport({ratio:1});
+        await field.fill('');
+        await expect.poll(() => log.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+        await log.evaluate(async el => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            el.scrollTop -= 175;
+        });
+        await expect.poll(() => log.evaluate(el => {
+            const bounds = document.querySelector('.composer-bar').getBoundingClientRect();
+            return el.lastElementChild.getBoundingClientRect().bottom > bounds.top;
+        })).toBe(true);
+        await page.mouse.move(1,1);
+        await capture(page,'floating-composer-'+width);
+        await log.evaluate(el => el.scrollTop = el.scrollHeight);
+    }
+});
+
 test('media documents open locally and keep original bytes across encrypted delivery', async ({page, browser}) => {
     test.setTimeout(75000);
     const peer = await browser.newPage({viewport:{width:390,height:820}});

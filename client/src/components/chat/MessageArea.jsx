@@ -243,6 +243,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
         });
     }, []);
 
+    const followLoadedMedia = () => {
+        if (shouldStickToBottomRef.current && !loadingOlderRef.current) scrollToBottom('auto');
+    };
+
     useLayoutEffect(() => {
         const container = messagesContainerRef.current;
         if (!container) return;
@@ -328,21 +332,22 @@ export default function MessageArea({ onBack, onProfileClick }) {
         }
     }, [isLoadingMessages, messages.length]);
 
-    // When the input area grows (multi-line, reply previews, etc.), keep the
-    // messages list stuck to the bottom so the latest message stays visible.
-    useEffect(() => {
+    // Let messages travel behind the floating field. Reserve exactly its
+    // measured height at the end of the list, including attachments and replies.
+    useLayoutEffect(() => {
         const wrapper = messageInputWrapperRef.current;
-        if (!wrapper) return undefined;
-
-        const observer = new ResizeObserver(() => {
-            if (shouldStickToBottomRef.current) {
-                scrollToBottom('auto');
-            }
-        });
-
+        if (!wrapper) return;
+        const thread = wrapper.parentElement;
+        const measure = () => {
+            const space = wrapper.classList.contains('composer-layer') ? wrapper.offsetHeight : 0;
+            thread.style.setProperty('--composer-space', space + 'px');
+            if (shouldStickToBottomRef.current) scrollToBottom('auto');
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
         observer.observe(wrapper);
         return () => observer.disconnect();
-    }, [scrollToBottom]);
+    }, [scrollToBottom, blocked, isPendingRequest]);
 
     // Loading history is a delivery confirmation, even in a background tab.
     const receipts = useRef(new Set());
@@ -370,7 +375,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 !latest?.getClientRects().length || document.querySelector('dialog[open]')) return;
             const bottom = latest.getBoundingClientRect().bottom;
             const bounds = container.getBoundingClientRect();
-            if (bottom <= bounds.bottom + 1 && bottom > bounds.top) {
+            const visibleBottom = messageInputWrapperRef.current?.getBoundingClientRect().top ?? bounds.bottom;
+            if (bottom <= Math.min(bounds.bottom, visibleBottom) + 1 && bottom > bounds.top) {
                 sent = true;
                 markAsSeen(activeChat._id);
             }
@@ -604,7 +610,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
                 onScroll={handleScroll}
                 className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain thread-history"
                 style={{ scrollbarGutter: 'stable', overflowAnchor: 'none' }}
-                onLoadCapture={() => { if (shouldStickToBottomRef.current) scrollToBottom('auto'); }}
+                onLoadCapture={followLoadedMedia}
+                onLoadedMetadataCapture={followLoadedMedia}
             >
                 {direct && !blocked && (isPendingRequest || !hasMoreMessages) &&
                     <ChatRequest chat={activeChat} person={otherUser} outgoing={isRequester}/>}
@@ -688,7 +695,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
             {showScrollFab && (
                 <button
                     onClick={() => { scrollToBottom('smooth'); setShowScrollFab(false); }}
-                    className="absolute bottom-[100px] right-4 sm:right-6 z-20 w-10 h-10 rounded-full text-white flex items-center justify-center shadow-[0_8px_24px_rgba(124,109,255,0.40)] animate-fab-in hover:scale-110 active:scale-95 transition-transform"
+                    className="jump-to-latest absolute right-4 sm:right-6 z-20 w-10 h-10 rounded-full text-white flex items-center justify-center shadow-[0_8px_24px_rgba(124,109,255,0.40)] animate-fab-in hover:scale-110 active:scale-95 transition-transform"
                     style={{ background: 'var(--gradient-primary)' }}
                     title="Scroll to bottom"
                 >
@@ -699,7 +706,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
             )}
 
             {/* Message Input */}
-            <div ref={messageInputWrapperRef} className="flex-shrink-0">
+            <div ref={messageInputWrapperRef} className={blocked || isPendingRequest ? 'flex-shrink-0' : 'composer-layer'}>
                 {safetyAction && <ContactSafety action={safetyAction} person={otherUser} close={() => setSafetyAction(null)} />}
                 {blocked ? <p className="p-5 text-center text-sm">You blocked this account. <button className="underline" onClick={() => setSafetyAction('Unblock')}>Unblock</button></p> :
                 !isPendingRequest && <MessageInput
