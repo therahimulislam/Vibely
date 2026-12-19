@@ -61,6 +61,8 @@ const chatSchema = new mongoose.Schema(
             ref: 'Message',
             default: null,
         },
+        // Private inbox previews must never replace the shared last message.
+        senderPreviews: { type: Map, of: mongoose.Schema.Types.ObjectId, select: false },
         pinnedBy: [
             {
                 type: mongoose.Schema.Types.ObjectId,

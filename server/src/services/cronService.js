@@ -10,6 +10,7 @@ const Status = require('../models/Status');
 const { deleteImage } = require('./cloudinaryService');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
 const { ensureCanPostInGroup } = require('../utils/chatRules');
+const { senderOnly } = require('./privacy');
 const { commit, fingerprint, visible } = require('./messageDelivery');
 
 const MESSAGE_SENDER_FIELDS = 'name avatar username';
@@ -51,18 +52,18 @@ const canDeliverScheduledMessage = async (chat, senderId, messageType = 'text') 
         return false;
     }
 
-    {
-        try {
-            await ensureCanPostInGroup(chat, senderId, {
-                messageType,
-                skipSlowMode: true,
-            });
-        } catch (error) {
-            return false;
+    try {
+        if (chat.isGroup) {
+            await ensureCanPostInGroup(chat, senderId, { messageType, skipSlowMode: true });
+        } else {
+            // A block by the recipient still permits a private copy at dispatch.
+            await senderOnly(chat, senderId);
         }
+        return true;
+    } catch (error) {
+        if (!error.statusCode) throw error;
+        return false;
     }
-
-    return true;
 };
 
 const dispatchDueReminders = async (io) => {
@@ -102,7 +103,7 @@ const dispatchDueScheduledMessages = async (io) => {
             type: 'sealed', scheduledFor: { $lte: now },
             $or: [{ leaseUntil: null }, { leaseUntil: { $lt: now } }],
         }, { $set: { leaseUntil: new Date(Date.now() + 120000) }, $inc: { __v: 1 } },
-        { sort: { scheduledFor: 1, createdAt: 1 }, new: true }).select('+privateEnvelope');
+        { sort: { scheduledFor: 1, createdAt: 1 }, new: true }).select('+privateEnvelope +senderOnly');
         if (!scheduledMessage) break;
         try {
             const chat = await Chat.findById(scheduledMessage.chatId);
@@ -128,7 +129,7 @@ const dispatchDueScheduledMessages = async (io) => {
             const scheduledMessageId = String(scheduledMessage._id);
             const { senderId, replyTo, privateEnvelope, inlineEncrypted, clientMessageId } = scheduledMessage;
             const payload = { type:'sealed', replyTo, inlineEncrypted, viewOnce:scheduledMessage.viewOnce, privateEnvelope:privateEnvelope.toObject() };
-            await commit({ io, chat, senderId, payload, scheduledMessageId,
+            await commit({ io, chat, senderId, payload, scheduledMessageId, privateAtScheduling:scheduledMessage.senderOnly,
                 clientMessageId, fingerprint: fingerprint(payload) });
             await ScheduledMessage.findByIdAndDelete(scheduledMessage._id);
         } catch (error) {

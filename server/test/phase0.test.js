@@ -174,7 +174,7 @@ test('removed group members and expired sources lose access to history and deriv
     assert.equal(result.code,403);
 });
 
-test('call identity is server-derived, block prevents direct sends and ringing, report queue is restricted',async () => {
+test('call identity is server-derived, blocking prevents ringing and the report queue is restricted',async () => {
     const call={recipientId:bob.user._id,offer:{type:'offer'},callerInfo:{name:'other'},callId:crypto.randomUUID()};
     const ring=wait(b,'incomingCall');
     a.emit('callUser',call);
@@ -184,13 +184,72 @@ test('call identity is server-derived, block prevents direct sends and ringing, 
     a.emit('callUser',{...call,callId:crypto.randomUUID()});
     await failed;
     const denied=await a.timeout(4000).emitWithAck('sendMessage',{chatId:String(chat._id),text:'test',clientMessageId:crypto.randomUUID()});
-    assert.equal(denied.code,403);
+    assert.equal(denied.code,400);
+    assert.equal(denied.error,'Encrypted messages only');
     await request('users/'+alice.user._id+'/report',bob.accessToken,{reason:'test evidence'},'POST',201);
     await request('users/moderation/reports',alice.accessToken,undefined,'GET',403);
     process.env.REVIEWER_IDS=bob.user._id;
     const {reports}=await request('users/moderation/reports',bob.accessToken);
     assert.equal(reports[0].reason,'test evidence');
     await request('users/'+alice.user._id+'/block',bob.accessToken,undefined,'DELETE');
+});
+test('a blocked sender keeps their encrypted copies without delivery, even on replay or unblock',async t => {
+    const id = chat.id, peer = bob.user._id;
+    const inbox = async account => (await request('chats',account.accessToken)).chats.find(c=>c._id===id);
+    const before = await inbox(bob);
+    const events = [];
+    const collect = data => events.push(data);
+    b.on('receiveMessage',collect);
+    a.on('blocksChanged',collect);
+    t.after(()=>{ b.off('receiveMessage',collect); a.off('blocksChanged',collect); });
+    const push = t.mock.method(require('../src/services/push'),'enqueue',async()=>{});
+    const block = 'users/'+alice.user._id+'/block';
+    const letters = 'security/letters/';
+    const payload = {...await opaque(chat),inline:true};
+    await request(block,bob.accessToken,{},'PUT');
+    const {members} = await request('security/keys/'+id,alice.accessToken);
+    assert.equal(members.length,2);
+    const {message} = await request(letters+id,alice.accessToken,payload,'POST',201);
+    const socket = await a.timeout(4000).emitWithAck('sendMessage',{chatId:id,...await opaque(chat),inline:true});
+    assert.equal(socket.message.status,'sent');
+    await request('messages/seen',alice.accessToken,{chatId:id,through:message._id},'PATCH');
+    assert.equal(message.deletedFor,undefined);
+    assert.equal(message.status,'sent');
+    assert.equal((await inbox(alice)).lastMessage._id,socket.message._id);
+    assert.equal((await request(letters+message._id,alice.accessToken)).ciphertext,payload.ciphertext);
+    await request(letters+id,bob.accessToken,{...await opaque(chat),inline:true},'POST',403);
+    const scheduled = {...await opaque(chat),inline:true,scheduledFor:new Date(Date.now()+60000)};
+    const {scheduledMessage} = await request(letters+id,alice.accessToken,scheduled,'POST',201);
+    assert.equal(scheduledMessage.senderOnly,undefined);
+    await request(block,bob.accessToken,undefined,'DELETE');
+    await mongoose.models.ScheduledMessage.updateOne({_id:scheduledMessage._id},{$set:{scheduledFor:new Date(0)}});
+    await require('../src/services/cronService').dispatchDueScheduledMessages(app.io);
+    const delayed = await Message.findOne({clientMessageId:scheduled.clientMessageId});
+    assert.equal(delayed.status,'sent');
+    assert.equal((await request(letters+id,alice.accessToken,payload,'POST',201)).message._id,message._id);
+    const ids = [message._id,socket.message._id,delayed.id];
+    const after = await inbox(bob);
+    assert.equal(after.senderPreviews,undefined);
+    assert.equal(after.lastMessage?._id,before.lastMessage?._id);
+    assert.deepEqual(after.unreadCount,before.unreadCount);
+    assert.equal(after.updatedAt,before.updatedAt);
+    assert.deepEqual((await request(letters+id+'/batch',bob.accessToken,{ids})).letters,{});
+    await request(letters+message._id,bob.accessToken,undefined,'GET',404);
+    const history = await request('messages/'+id,bob.accessToken);
+    assert.equal(history.messages.some(row=>ids.includes(row._id)),false);
+    await require('../src/services/messageDelivery').confirmDelivery(app.io,peer,id,ids);
+    assert.equal(await Message.countDocuments({_id:{$in:ids},status:'sent'}),3);
+    assert.equal(push.mock.callCount(),0);
+    // A new message reaches the peer, with no inaccessible reply metadata.
+    const next = wait(b,'receiveMessage');
+    const fresh = await request(letters+id,alice.accessToken,{...await opaque(chat),replyTo:message._id},'POST',201);
+    const result = await next;
+    assert.equal(result.message._id,fresh.message._id);
+    assert.equal(result.message.replyTo,null);
+    assert.equal((await inbox(bob)).lastMessage.replyTo,undefined);
+    await request('messages/seen',bob.accessToken,{chatId:id,through:fresh.message._id},'PATCH');
+    assert.equal(await Message.countDocuments({_id:{$in:ids},status:'sent'}),3);
+    assert.deepEqual(events.map(event=>event.message?._id),[fresh.message._id]);
 });
 test('concurrent schedulers publish one message and trigger one reminder', async () => {
     const {dispatchDueScheduledMessages,dispatchDueReminders}=require('../src/services/cronService');

@@ -9,7 +9,7 @@ const User = require('../models/User');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const { visible, commit, fingerprint } = require('../services/messageDelivery');
-const { assertDirectAccess } = require('../services/privacy');
+const { assertDirectAccess, senderOnly } = require('../services/privacy');
 
 
 const check = (condition, statusCode, error) => {
@@ -76,7 +76,6 @@ async function group(chatId,userId) {
     check(id(chatId),400,'Invalid conversation.');
     const chat = await Chat.findOne({_id:chatId,participants:userId,requestStatus:'accepted'});
     check(chat,404,'Conversation unavailable.');
-    await assertDirectAccess(chat);
     return chat;
 }
 const { MAX_MEMBERS, memberKeys, directory, messagePayload } = require('../services/encryptedContent');
@@ -121,9 +120,11 @@ router.post('/letters/:chat', require('express').json({limit:'50mb'}), route(asy
         check(typeof scheduledFor === 'string' && at > new Date(),400,'Choose a future delivery time.');
         const ScheduledMessage = require('../models/ScheduledMessage');
         const row = await ScheduledMessage.create({...payload, chatId:chat._id, senderId:req.userId,
+            senderOnly: await senderOnly(chat, req.userId),
             clientMessageId, scheduledFor:at});
         const scheduledMessage = row.toObject();
         delete scheduledMessage.privateEnvelope;
+        delete scheduledMessage.senderOnly;
         return res.status(201).json({scheduledMessage});
     }
     const message = await commit({io:req.app.get('io'),chat,senderId:req.userId,payload,
@@ -178,13 +179,16 @@ const readLetter = route(async (req,res) => {
     const row = await Message.findOne({_id:req.params.message,type:{$in:['sealed','poll']},...visible(req.userId)})
         .select('chatId senderId clientMessageId viewOnce +privateEnvelope').lean();
     check(row?.privateEnvelope?.recipients?.some(([uid])=>uid === String(req.userId)),404,'Encrypted message unavailable.');
-    const [,author] = await Promise.all([
+    const [chat,author] = await Promise.all([
         group(String(row.chatId),req.userId),
         User.findById(row.senderId).select('name username +encryptionKey +deviceKeys').lean(),
     ]);
     const envelope = envelopeFor(row, author);
     check(envelope,410,'Sender key unavailable.');
-    if (row.viewOnce?.enabled) check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
+    if (row.viewOnce?.enabled) {
+        await assertDirectAccess(chat);
+        check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
+    }
     else check(req.method === 'GET',400,'Invalid message.');
     envelope.ciphertext = await require('../services/cipherParts').load(row.chatId,envelope.ciphertext);
     if (row.viewOnce?.enabled) {

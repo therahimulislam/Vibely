@@ -15,6 +15,7 @@ const scheduledMessageSchema = new mongoose.Schema(
             ref: 'User',
             required: true,
         },
+        senderOnly: { type: Boolean, select: false },
         text: {
             type: String,
             trim: true,

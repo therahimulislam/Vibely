@@ -37,7 +37,9 @@ module.exports = (io, socket, onlineUsers) => {
             const recipientId = participantId.toString();
             if (recipientId === socketUserId) return;
 
-            io.to('user:' + recipientId).emit(eventName, typeof data === 'function' ? data(recipientId) : data);
+            const payload = typeof data === 'function' ? data(recipientId) : data;
+            if (!payload || payload.message?.isDeleted) return;
+            io.to('user:' + recipientId).emit(eventName, payload);
         });
     };
 
@@ -122,7 +124,8 @@ module.exports = (io, socket, onlineUsers) => {
 
                 if (chat.isGroup) await require('../services/planning').unlinkSource(chat._id, message._id);
                 io.to(`user:${socket.userId}`).emit('messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' });
-                await notifyChatParticipants(activeChatId, 'messageDeleted', { messageId, chatId: activeChatId, type: 'everyone' }, socket.userId);
+                await notifyChatParticipants(activeChatId, 'messageDeleted', viewerId => message.deletedFor.includes(viewerId)
+                    ? null : { messageId, chatId: activeChatId, type: 'everyone' }, socket.userId);
                 return;
             }
 

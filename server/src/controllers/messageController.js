@@ -97,7 +97,7 @@ const populateScheduledMessage = (scheduledMessageId) => ScheduledMessage.findBy
         },
     });
 
-const { assertDirectAccess } = require('../services/privacy');
+const { assertDirectAccess, canExchange } = require('../services/privacy');
 const { updateChatAfterMessage, sendText, commit, fingerprint, findCommitted } = require('../services/messageDelivery');
 
 const emitToChatParticipants = (reqOrIo, chat, eventName, payload, senderId) => {
@@ -107,7 +107,9 @@ const emitToChatParticipants = (reqOrIo, chat, eventName, payload, senderId) => 
     chat.participants.forEach((participantId) => {
         const userId = participantId.toString();
         if (senderId && userId === senderId.toString()) return;
-        io.to(`user:${userId}`).emit(eventName, typeof payload === 'function' ? payload(userId) : payload);
+        const data = typeof payload === 'function' ? payload(userId) : payload;
+        if (data.message?.isDeleted) return;
+        io.to(`user:${userId}`).emit(eventName, data);
     });
 };
 
@@ -262,7 +264,7 @@ exports.searchMessages = async (req, res) => {
         const andConditions = [getExpiryVisibilityCondition()];
         if (before) {
             if (!/^[a-f0-9]{24}$/i.test(before)) return res.status(400).json({ error: 'Invalid cursor' });
-            const cursor = await Message.findOne({ _id: before, chatId }).select('createdAt');
+            const cursor = await Message.findOne({ _id: before, chatId, ...getVisibleMessageConditions(req.userId) }).select('createdAt');
             if (!cursor) return res.status(400).json({ error: 'Search again to refresh results' });
             andConditions.push(relativeTo(cursor, '$lt'));
         }
@@ -645,10 +647,11 @@ exports.markAsSeen = async (req, res) => {
             return res.status(403).json({ error: 'Access denied' });
         }
 
-        await assertDirectAccess(chat);
+        // Suppress receipts in either direction without disclosing a block.
+        if (!await canExchange(chat)) return res.json({ success: true });
         const { through } = req.body;
         if (!through || typeof through !== 'string') return res.sendStatus(400);
-        const last = await Message.findOne({ _id: through, chatId }).select('createdAt');
+        const last = await Message.findOne({ _id: through, chatId, ...getVisibleMessageConditions(req.userId) }).select('createdAt');
         if (!last) return res.sendStatus(404);
         const changed = await markMessagesAsSeenForReader({ chatId, readerId: req.userId, last });
         const io = req.app.get('io');
@@ -909,7 +912,7 @@ exports.addReaction = async (req, res) => {
 // POST /api/messages/:id/star - Toggle starred message for current user
 exports.toggleStar = async (req, res) => {
     try {
-        const message = await Message.findById(req.params.id);
+        const message = await Message.findOne({ _id:req.params.id, deletedFor:{$ne:req.userId} });
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }

@@ -39,6 +39,8 @@ Use the back arrow or Escape to return to the overview. Select **Close panel** t
 
 ## Manage conversations
 
+In an accepted direct chat, choose **Conversation options** and **Block**. Only you see the blocked notice. The other person can still send messages and see them as sent. Those messages stay in their history and never reach you, even if you unblock them later. You can still see each other in shared groups.
+
 Hold an inbox row on a phone or double-click it on a laptop. Right-click and Shift+F10 work too. Pin, archive, block or open the conversation. **Clear chat** removes messages and call entries from your conversation across devices. Your separate **Calls** list stays intact. **Delete chat** removes the inbox entry, with a separate option to clear history. New messages can bring the chat back. Neither action alters another participant’s copy or cancels scheduled messages.
 
 Hover over a message for [quick actions](screens/message-actions.png). Hold a message or right-click it for reactions and more actions. Use **More reactions** to search. Select a reaction below a bubble to see who reacted or remove your reaction. Select a timestamp to see the message details. The sender can see individual seen times and pending readers. Recipients see their own read entry. Times follow the viewing device’s local time zone.

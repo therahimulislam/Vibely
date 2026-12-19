@@ -3,6 +3,7 @@ const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
 const { ensureCanPostInGroup, getMessageExpiryForChat } = require('../utils/chatRules');
+const { requireAccepted, senderOnly, canExchange } = require('./privacy');
 
 const invalid = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const visible = userId => ({
@@ -53,12 +54,12 @@ async function findCommitted(key, fingerprint) {
 }
 
 // All transport retries share the same durable key. Old rows have no clientMessageId.
-async function commit({ io, chat, senderId, payload, clientMessageId, fingerprint, scheduledMessageId }) {
+async function commit({ io, chat, senderId, payload, clientMessageId, fingerprint, scheduledMessageId, privateAtScheduling = false }) {
     const chatId = String(chat._id);
     const key = { senderId, chatId, clientMessageId };
     const saved = () => findCommitted(key, fingerprint);
 
-    await require('./privacy').assertDirectAccess(chat);
+    requireAccepted(chat);
     const existing = await saved();
     if (existing) return existing;
     if (chat.isGroup) await ensureCanPostInGroup(chat, senderId, {
@@ -69,11 +70,22 @@ async function commit({ io, chat, senderId, payload, clientMessageId, fingerprin
     }
     let message;
     const persist = async session => {
+        const privateCopy = await senderOnly(chat, senderId, session) || privateAtScheduling;
+        const excluded = privateCopy ? chat.participants.filter(id => String(id) !== String(senderId)) : [];
         message = new Message({
-            ...payload, ...key, intentHash: fingerprint, expiresAt: getMessageExpiryForChat(chat),
+            ...payload, ...key, deletedFor: excluded, intentHash: fingerprint, expiresAt: getMessageExpiryForChat(chat),
         });
+        if (privateCopy && payload.locationPoint) message.locationPoint.audience = [senderId];
         await message.save({ session });
-        await updateChatAfterMessage(chat, senderId, message._id, session);
+        if (privateCopy) {
+            // Never wake the other inbox, change its order, or restore an archived/deleted chat.
+            await Chat.updateOne({ _id: chatId, participants: senderId }, {
+                $max: { ['senderPreviews.' + senderId]: message._id },
+                $pull: { deletedBy: senderId, archivedBy: senderId },
+            }, { session, timestamps: false });
+        } else {
+            await updateChatAfterMessage(chat, senderId, message._id, session);
+        }
     };
     try {
         if (transactions) await Message.db.transaction(persist);
@@ -84,9 +96,10 @@ async function commit({ io, chat, senderId, payload, clientMessageId, fingerprin
         if (!duplicate) throw error;
         return duplicate;
     }
-    await require('./push').enqueue(message).catch(() => console.error('Push enqueue failed'));
+    if (!message.deletedFor.length) await require('./push').enqueue(message).catch(() => console.error('Push enqueue failed'));
     const hydrated = await populate(message._id);
     for (const peer of chat.participants) {
+        if (message.deletedFor.includes(peer)) continue;
         const mine = String(peer) === String(senderId);
         io?.to(`user:${peer}`).emit(mine ? 'messageSent' : 'receiveMessage', {
             chatId, message: sanitizeMessageForViewer(hydrated, peer),
@@ -105,7 +118,7 @@ async function sendText(io, senderId, data) {
     if (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/i.test(chatId)) throw invalid('Invalid conversation');
     const chat = await Chat.findOne({ _id: chatId, participants: senderId });
     if (!chat) throw invalid('Access denied', 403);
-    await require('./privacy').assertDirectAccess(chat);
+    requireAccepted(chat);
     if (!data.ciphertext || data.text !== undefined) throw invalid('Encrypted messages only');
     const payload = await require('./encryptedContent').messagePayload(chat, senderId, data);
     return commit({ io, chat, senderId, payload, clientMessageId, fingerprint: fingerprint(payload) });
@@ -114,8 +127,7 @@ async function sendText(io, senderId, data) {
 async function confirmDelivery(io, readerId, chatId, messageIds) {
     if (typeof chatId !== 'string' || !Array.isArray(messageIds) || !messageIds.length || messageIds.length > 100 || messageIds.some(id => typeof id !== 'string')) return;
     const chat = await Chat.findOne({ _id: chatId, participants: readerId });
-    if (!chat) return;
-    await require('./privacy').assertDirectAccess(chat);
+    if (!chat || !await canExchange(chat)) return;
     const conditions = {
         _id: { $in: messageIds }, chatId, senderId: { $ne: readerId }, ...visible(readerId),
         deliveredTo: { $ne: readerId },

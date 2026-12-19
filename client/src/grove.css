@@ -289,6 +289,12 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 .thread-header { background: var(--pane); border-bottom: 1px solid var(--line); }
 .thread-header .icon-button svg { opacity: 1; width: 19px; height: 19px; }
 .thread-header .icon-button { color: var(--muted); }
+.thread-blocked {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: fit-content;
+  margin: 10px auto max(14px, env(safe-area-inset-bottom)); padding: 7px 7px 7px 14px;
+  color: var(--muted); font-size: 13px; background: var(--pane); border: 1px solid var(--line); border-radius: 30px;
+}
+.thread-blocked button { padding: 9px 14px; background: var(--soft); color: var(--green); border-radius: 20px; font-weight: 700; }
 .thread-history { padding: 0 max(24px, (100% - 840px) / 2) 20px; }
 .bubble-sent, .bubble-received { max-width: 100%; overflow-wrap: anywhere; box-shadow: 0 1px 3px #07281d13; }
 .bubble-sent .text-primary-200, .bubble-sent .text-primary-300 { color: #dbffef; }

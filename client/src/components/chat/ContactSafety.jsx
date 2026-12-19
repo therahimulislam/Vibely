@@ -37,8 +37,8 @@ export default function ContactSafety({ person, action, close }) {
                             value={reason} onChange={e => setReason(e.target.value)} />
                     </label>
                 </> : <p>{action === 'Block'
-                    ? 'Direct messages and calls will stop. You can still see each other in shared groups.'
-                    : 'Allow direct messages and calls again, subject to your chat and privacy settings.'}</p>}
+                    ? 'They won’t be notified. Their direct messages and calls won’t reach you. You can still see each other in shared groups.'
+                    : 'You can receive new messages and calls again. Messages sent while blocked won’t arrive.'}</p>}
                 <button className="btn-primary" disabled={busy || (reporting && !reason.trim())}>{reporting ? 'Send report' : action}</button>
             </form>
         </Modal>

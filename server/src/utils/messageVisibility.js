@@ -54,7 +54,8 @@ const sanitizeMessageForViewer = (message, userId, options = {}) => {
         if (plain.deliveredTo) plain.deliveredTo=plain.deliveredTo.filter(id=>sameId(id,userId));
     }
     if (plain.replyTo && typeof plain.replyTo === 'object') {
-        plain.replyTo = sanitizeMessageForViewer(plain.replyTo, userId);
+        plain.replyTo = plain.replyTo.deletedFor?.some(id => sameId(id, userId))
+            ? null : sanitizeMessageForViewer(plain.replyTo, userId);
     }
 
     if (plain.protectedMedia && !isViewOnceMedia(plain)) {

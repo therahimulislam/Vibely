@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Archive, ArchiveRestore, Eraser, MessageCircle, Pin, PinOff, Shield, Trash2} from 'lucide-react';
+import {Archive, ArchiveRestore, Eraser, MessageCircle, Pin, PinOff, Ban, UserRoundCheck, Trash2} from 'lucide-react';
 import toast from 'react-hot-toast';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
@@ -38,7 +38,7 @@ export default function ChatActions({chat,person,open,close,initial=''}) {
         [MessageCircle,'Open conversation',()=>{close();open();}],
         [pinned?PinOff:Pin,pinned?'Unpin chat':'Pin chat',()=>{togglePin(chat._id);close();}],
         [archived?ArchiveRestore:Archive,archived?'Move to inbox':'Archive chat',()=>{toggleArchiveChat(chat._id);close();}],
-        ...(direct?[[Shield,blocked?'Unblock':'Block',()=>setAction(blocked?'Unblock':'Block')]]:[]),
+        ...(direct?[[blocked?UserRoundCheck:Ban,blocked?'Unblock':'Block',()=>setAction(blocked?'Unblock':'Block')]]:[]),
         [Eraser,'Clear chat',()=>setAction('clear')],
         [Trash2,'Delete chat',()=>setAction('delete')],
     ];

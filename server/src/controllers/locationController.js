@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const { commit, fingerprint, visible } = require('../services/messageDelivery');
-const { assertDirectAccess, isBlocked } = require('../services/privacy');
+const { assertDirectAccess, isBlocked, requireAccepted } = require('../services/privacy');
 
 const durations = new Set([10, 30, 60, 480, 720, 1440]);
 const leaseMs = 120000;
@@ -37,8 +37,8 @@ exports.share = handler(async (req, res) => {
     if (!validId(chatId) || (minutes !== 0 && !durations.has(minutes))) fail(400, 'Invalid sharing options');
     const chat = await Chat.findOne({ _id: chatId, participants: req.userId });
     if (!chat) fail(403, 'Conversation unavailable');
-    await assertDirectAccess(chat);
-    await require('../utils/chatRules').ensureCanPostInGroup(chat,req.userId,{messageType:'location'});
+    if (chat.isGroup) await require('../utils/chatRules').ensureCanPostInGroup(chat,req.userId,{messageType:'location'});
+    else requireAccepted(chat);
     const locationPoint = { ...await coordinates(chat, req.body), audience: chat.participants };
     const liveUntil = minutes ? new Date(Date.now() + minutes * 60000) : undefined;
     if (liveUntil) locationPoint.validUntil = validUntil(liveUntil);
@@ -56,7 +56,7 @@ async function access(req) {
     if (!message) fail(404, 'Location unavailable');
     const chat = await Chat.findOne({ _id: message.chatId, participants: req.userId });
     if (!chat) fail(403, 'Location unavailable');
-    await assertDirectAccess(chat);
+    if (String(message.senderId) !== String(req.userId)) await assertDirectAccess(chat);
     // A new group member cannot read a point shared before they joined.
     if (message.locationPoint && !message.locationPoint.audience.includes(req.userId)) fail(403, 'Location unavailable');
     if (chat.isGroup && (!chat.participants.includes(message.senderId) ||
@@ -82,7 +82,7 @@ exports.read = handler(async (req, res) => {
 function changed(req, chat, message, ended = false) {
     const io = req.app.get('io');
     for (const id of chat?.participants || []) {
-        if (message.locationPoint?.audience.includes(id)) {
+        if (message.locationPoint?.audience.includes(id) && !message.deletedFor?.includes(id)) {
             io?.to('user:' + id).emit('locationChanged', { messageId: String(message._id), ended });
         }
     }
@@ -93,7 +93,8 @@ exports.update = handler(async (req, res) => {
     if (String(message.senderId) !== String(req.userId)) fail(403, 'Only the sender can update a location');
     if (!message.liveUntil) fail(400, 'A fixed location cannot be changed');
     if (!(message.locationPoint?.validUntil > new Date()) || !(message.liveUntil > new Date())) fail(410, 'Location sharing ended');
-    if (chat.participants.some(id => !message.locationPoint.audience.includes(id))) fail(409, 'The location audience changed.');
+    if (chat.isGroup && chat.participants.some(id => !message.locationPoint.audience.includes(id))) fail(409, 'The location audience changed.');
+    if (!chat.isGroup && message.locationPoint.audience.length > 1) await assertDirectAccess(chat);
     const point = { ...await coordinates(chat, req.body), audience: message.locationPoint?.audience,
         validUntil: validUntil(message.liveUntil) };
     const now = new Date();

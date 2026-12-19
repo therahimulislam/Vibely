@@ -33,6 +33,7 @@ const MESSAGE_SENDER_FIELDS = 'name username avatar';
 const LINK_PATTERN = /(https?:\/\/[^\s]+|www\.[^\s]+)/i;
 const sameId = (left, right) => String(left || '') === String(right || '');
 const { isBlocked } = require('../services/privacy');
+const { visible } = require('../services/messageDelivery');
 const notifyInbox = (req, ids) => {
     const io = req.app.get('io');
     for (const id of ids) io?.to('user:' + id).emit('chatsChanged');
@@ -45,7 +46,8 @@ const chatPopulateQuery = [
     { path: 'requestedBy', select: 'name username avatar' },
     { path: 'inviteLinks.createdBy', select: 'name username avatar' },
     { path: 'pendingJoinRequests.userId', select: 'name username avatar' },
-    { path: 'lastMessage' },
+    // Reply targets are checked and populated in history, never expose raw IDs in inbox previews.
+    { path: 'lastMessage', select: '-replyTo' },
 ];
 
 const populateChatQuery = (query) => chatPopulateQuery.reduce(
@@ -68,6 +70,7 @@ const sanitizeChatForViewer = (chat, userId) => {
     return {
         ...plain,
         directKey: undefined,
+        senderPreviews: undefined,
         unreadCount: { [userId]: plain.unreadCount?.get?.(String(userId)) ?? plain.unreadCount?.[userId] ?? 0 },
         groupOwner: plain.groupOwner || plain.groupAdmin || null,
         groupAdmin: plain.groupOwner || plain.groupAdmin || null,
@@ -134,10 +137,26 @@ exports.getChats = async (req, res) => {
                 participants: req.userId,
                 deletedBy: { $ne: req.userId },
                 requestStatus: { $ne: 'rejected' },
-            }).sort({ updatedAt: -1 })
+            }).select('+senderPreviews').sort({ updatedAt: -1 })
         );
-
-        res.json({ chats: chats.map((chat) => sanitizeChatForViewer(chat, req.userId)) });
+        const uid = String(req.userId);
+        const previews = chats.map(chat => chat.senderPreviews?.get(uid)).filter(Boolean);
+        const privateRows = previews.length ? await Message.find({
+            _id: { $in: previews }, senderId: req.userId, ...visible(req.userId),
+        }).select('-replyTo').lean() : [];
+        const byChat = new Map(privateRows.map(row => [String(row.chatId), row]));
+        const inbox = chats.map(chat => {
+            const result = sanitizeChatForViewer(chat, req.userId);
+            const row = byChat.get(chat.id);
+            if (row && (!chat.lastMessage || row.createdAt > chat.lastMessage.createdAt ||
+                (+row.createdAt === +chat.lastMessage.createdAt && String(row._id) > String(chat.lastMessage._id)))) {
+                result.lastMessage = sanitizeMessageForViewer(row, req.userId);
+                if (row.createdAt > result.updatedAt) result.updatedAt = row.createdAt;
+            }
+            return result;
+        });
+        if (privateRows.length) inbox.sort((a,b) => b.updatedAt - a.updatedAt);
+        res.json({ chats: inbox });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });
     }
@@ -247,13 +266,16 @@ exports.createChat = async (req, res) => {
             participantId === String(req.userId)) {
             return res.status(400).json({error:'Choose another person'});
         }
-        if (!await User.exists({_id:participantId, isVerified:true}) || await isBlocked(req.userId, participantId)) {
+        if (!await User.exists({_id:participantId, isVerified:true})) {
             return res.status(403).json({error:'Direct messaging is unavailable'});
         }
         const participants = [String(req.userId), participantId].sort();
         const directKey = participants.join(':');
         // Existing conversations predate directKey. The unique index serializes simultaneous requests.
         let chat = await Chat.findOne({isGroup:false,participants:{$all:participants,$size:2}});
+        if (chat?.requestStatus !== 'accepted' && await isBlocked(req.userId, participantId)) {
+            return res.status(403).json({error:'Direct messaging is unavailable'});
+        }
         let isNew = false;
         if (!chat) {
             try {

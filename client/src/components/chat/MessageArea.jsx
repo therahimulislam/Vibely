@@ -7,7 +7,7 @@ import usePlanning from '../plans/usePlanning';
 import PlanCard, { PlanStrip } from '../plans/PlanCard';
 import { PlanningPanel } from '../plans/Planning';
 import usePrivacy from '../../store/usePrivacy';
-import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
+import { Eraser, Lock, CalendarDays, ArrowLeft, Phone, Video, MoreVertical, Ban, Flag, UserRoundCheck, Pin, Trash2, Search, Users, UserPlus, UserRoundMinus, Archive, ArchiveRestore, Bookmark, Clock3, Shield } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import ContactEditor from '../user/ContactEditor';
@@ -507,9 +507,9 @@ export default function MessageArea({ onBack, onProfileClick }) {
                                 {isCurrentUserGroupAdmin && <button onClick={() => { setShowMenu(false); planning.open('settings'); }}>
                                     <CalendarDays size={16} /> {activeChat.plansEnabled ? 'Planning settings' : 'Enable planning'}
                                 </button>}
-                                {direct && [blocked ? 'Unblock' : 'Block', 'Report'].map(action => (
+                                {direct && [[blocked ? 'Unblock' : 'Block', blocked ? UserRoundCheck : Ban], ['Report', Flag]].map(([action, Icon]) => (
                                     <button key={action} onClick={() => { setShowMenu(false); setSafetyAction(action); }}>
-                                        <Shield size={16} /> {action}
+                                        <Icon size={16} className={action === 'Block' ? 'text-red-400' : undefined} /> {action}
                                     </button>
                                 ))}
                                 <button
@@ -708,7 +708,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
             {/* Message Input */}
             <div ref={messageInputWrapperRef} className={blocked || isPendingRequest ? 'flex-shrink-0' : 'composer-layer'}>
                 {safetyAction && <ContactSafety action={safetyAction} person={otherUser} close={() => setSafetyAction(null)} />}
-                {blocked ? <p className="p-5 text-center text-sm">You blocked this account. <button className="underline" onClick={() => setSafetyAction('Unblock')}>Unblock</button></p> :
+                {blocked ? <p className="thread-blocked">
+                    <Ban size={17} /> You blocked this account.
+                    <button onClick={() => setSafetyAction('Unblock')}>Unblock</button>
+                </p> :
                 !isPendingRequest && <MessageInput
                     chatId={activeChat._id}
                     recipientId={isSavedMessagesChat ? null : otherUser?._id}

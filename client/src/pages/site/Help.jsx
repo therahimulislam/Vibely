@@ -20,7 +20,7 @@ const articles = [
     ['Calls', 'Where can I find a missed call?', 'Open Calls in the bottom bar to see call history. You can also find call events in the conversation with the person or group.'],
     ['Privacy', 'Are all messages encrypted?', 'New chats and scheduled messages require recipient keys. If someone hasn’t set up a key, ask them to sign in and then retry. Older messages may still be readable by Vibely. Back up your key before clearing the browser or changing devices.', '/privacy#messages', 'Read about messages and calls'],
     ['Privacy', 'How do I stop live location sharing?', 'Press Stop sharing above the inbox or Stop on the live pin in your conversation. You can also change location permissions in your browser.', '/privacy#location', 'Location and permissions'],
-    ['Privacy', 'How do I block or report someone?', 'In a direct conversation, open Conversation options and choose Block or Report. A report lets you describe the problem without attaching the full chat.', '/safety#report', 'Go to the Safety center'],
+    ['Privacy', 'How do I block or report someone?', 'In a direct conversation, open Conversation options and choose Block or Report. Only you see the block notice. Direct messages sent while blocked won’t reach you, even after you unblock the person. A report lets you describe the problem without attaching the full chat.', '/safety#report', 'Go to the Safety center'],
 ];
 
 const categories = ['All', ...new Set(articles.map(([category]) => category))];
