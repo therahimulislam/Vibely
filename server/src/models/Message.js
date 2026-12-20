@@ -56,6 +56,7 @@ const messageSchema = new mongoose.Schema(
         privateEnvelope: { type: new mongoose.Schema({ ciphertext:String, recipients:[[String]], authorKeyId:String }, { _id:false }), select:false },
         intentHash: { type: String, select: false },
         deliveredTo: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+        deliveryTimes: { type: Map, of: Date, select: false },
         text: {
             type: String,
             trim: true,

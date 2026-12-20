@@ -212,9 +212,14 @@ const readLetter = route(async (req,res) => {
     else check(req.method === 'GET',400,'Invalid message.');
     envelope.ciphertext = await require('../services/cipherParts').load(row.chatId,envelope.ciphertext);
     if (row.viewOnce?.enabled) {
+        const view = {userId:req.userId, viewedAt:null};
         const claimed = await Message.updateOne({_id:row._id, ...visible(req.userId), 'viewOnce.enabled':true,
-            'viewOnce.views.userId':{$ne:req.userId}}, {$push:{'viewOnce.views':{userId:req.userId,viewedAt:new Date()}}});
+            'viewOnce.views.userId':{$ne:req.userId}}, {$push:{'viewOnce.views':view}});
         check(claimed.modifiedCount,410,'Already viewed.');
+        const io = req.app.get('io');
+        const receipt = {chatId:row.chatId, messageId:row._id};
+        io?.to('user:'+req.userId).emit('viewOnceOpened', receipt);
+
     }
     res.set('Cache-Control','private, no-store');
     res.json(envelope);

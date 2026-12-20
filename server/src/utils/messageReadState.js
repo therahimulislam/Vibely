@@ -1,3 +1,4 @@
+const { Types } = require('mongoose');
 const Message = require('../models/Message');
 const { sameId } = require('./messageVisibility');
 
@@ -22,6 +23,18 @@ const canEditMessage = (message) => {
     return Date.now() - createdAt <= EDIT_WINDOW_MS;
 };
 
+// A read can be the first delivery confirmation. Keep earlier acknowledgements
+// intact, including legacy deliveries whose exact time was never recorded.
+function deliveryFields(readerId, at) {
+    const id = new Types.ObjectId(String(readerId));
+    const prior = { $ifNull: ['$deliveredTo', []] };
+    const path = 'deliveryTimes.' + id;
+    return {
+        deliveredTo: { $setUnion: [prior, [id]] },
+        [path]: { $cond: [{ $in: [id, prior] }, '$' + path, at] },
+    };
+}
+
 const markMessagesAsSeenForReader = async ({ chatId, readerId, last }) => {
     const seenAt = new Date();
     const filter = {
@@ -33,15 +46,21 @@ const markMessagesAsSeenForReader = async ({ chatId, readerId, last }) => {
     };
     const rows = await Message.find(filter).select('senderId').lean();
     if (rows.length) {
-        await Message.updateMany({ ...filter, _id: { $in: rows.map(m => m._id) } }, {
-            $set: { status: 'seen' }, $addToSet: { deliveredTo: readerId },
-            $push: { seenBy: { userId: readerId, seenAt } },
-        });
+        await Message.updateMany({ ...filter, _id: { $in: rows.map(m => m._id) } }, [
+            { $set: {
+                status: 'seen',
+                ...deliveryFields(readerId, seenAt),
+                seenBy: { $concatArrays: [{ $ifNull: ['$seenBy', []] }, [{
+                    userId: new Types.ObjectId(String(readerId)), seenAt,
+                }]] },
+            } },
+        ]);
     }
     return rows;
 };
 
 module.exports = {
+    deliveryFields,
     EDIT_WINDOW_MS,
     canEditMessage,
     markMessagesAsSeenForReader,

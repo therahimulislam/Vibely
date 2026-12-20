@@ -157,6 +157,15 @@ test('view-once claims allow one simultaneous open and hide stored URLs from his
     const open=()=>fetch(app.url+'/api/messages/'+media._id+'/view-once/open',{method:'POST',headers:{Authorization:'Bearer '+bob.accessToken}});
     const results=await Promise.all([open(),open()]);
     assert.deepEqual(results.map(r=>r.status).sort(),[200,410]);
+    const receipts = async () => (await request('messages/'+media._id+'/info',alice.accessToken)).messageInfo.opened;
+    assert.deepEqual(await receipts(), []);
+    const displayed = () => request('messages/'+media._id+'/view-once/displayed',bob.accessToken,{},'POST',204);
+    await displayed();
+    const first = await receipts();
+    assert.equal(first.length,1);
+    assert.ok(Date.parse(first[0].viewedAt));
+    await displayed();
+    assert.deepEqual(await receipts(), first);
 });
 test('removed group members and expired sources lose access to history and derived content', async () => {
     const group=await Chat.create({isGroup:true, groupName:'Test',participants:[alice.user._id,bob.user._id]});

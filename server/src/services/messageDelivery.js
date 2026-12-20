@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { deliveryFields } = require('../utils/messageReadState');
 const Chat = require('../models/Chat');
 const Message = require('../models/Message');
 const { sanitizeMessageForViewer } = require('../utils/messageVisibility');
@@ -136,7 +137,7 @@ async function confirmDelivery(io, readerId, chatId, messageIds) {
     if (!rows.length) return;
     await Message.updateMany({ ...conditions, _id: { $in: rows.map(row => row._id) } }, [
         { $set: {
-            deliveredTo: { $setUnion: [{ $ifNull: ['$deliveredTo', []] }, [require('mongoose').Types.ObjectId.createFromHexString(String(readerId))]] },
+            ...deliveryFields(readerId, new Date()),
             status: { $cond: [{ $eq: ['$status', 'sent'] }, 'delivered', '$status'] },
         } },
     ]);

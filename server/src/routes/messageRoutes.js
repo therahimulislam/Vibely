@@ -29,6 +29,7 @@ router.post('/poll', encryptedOnly);
 router.post('/poll/:id/vote', messageController.votePoll);
 router.post('/send', encryptedOnly);
 router.post('/:id/view-once/open', messageController.openViewOnceMessage);
+router.post('/:id/view-once/displayed', messageController.confirmViewOnce);
 router.post('/:id/forward', encryptedOnly);
 router.post('/:id/pin', messageController.togglePinMessage);
 router.post('/:id/star', messageController.toggleStar);

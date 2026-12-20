@@ -471,9 +471,18 @@ test('new direct chats require recipient approval across every send path, includ
     assert.equal((await Message.findById(message._id)).reactions.length,1);
     await request('messages/'+message._id+'/react',alice,'POST',{emoji:'invalid'},400);
     await request('messages/'+message._id+'/pin',peer,'POST',{});
+    const infoPath = 'messages/'+message._id+'/info';
+    await request(infoPath,peer,'GET',null,403);
+    const {confirmDelivery} = require('../src/services/messageDelivery');
+    await confirmDelivery(app.io,person.id,chatId,[message._id]);
+    const firstDelivery = (await request(infoPath,alice)).messageInfo.deliveryTimes[person.id];
+    assert.ok(Date.parse(firstDelivery));
+    await confirmDelivery(app.io,person.id,chatId,[message._id]);
     await request('messages/seen',peer,'PATCH',{chatId,through:message._id});
     const info=(await request('messages/'+message._id+'/info',alice)).messageInfo;
     assert.equal(info.pinnedBy._id,person.id);
+    assert.equal(info.deliveryTimes[person.id], firstDelivery);
+    assert.ok(Date.parse(firstDelivery) <= Date.parse(info.readBy[0].seenAt));
     assert.ok(info.readBy[0].seenAt);
     await request('chats/'+chatId+'/history',bob,'DELETE',null,404);
     await request('chats/'+chatId+'/history',alice,'DELETE');

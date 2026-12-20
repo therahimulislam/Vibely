@@ -31,7 +31,7 @@ const sanitizeViewOnceState = (viewOnce = {}, { hasViewed = false, preserveViews
     enabled: !!viewOnce.enabled,
     durationSeconds: Number(viewOnce.durationSeconds) || 10,
     hasViewed,
-    views: preserveViews ? (viewOnce.views || []) : [],
+    views: preserveViews ? (viewOnce.views || []).filter(view=>view.viewedAt) : [],
 });
 
 const sanitizeMessageForViewer = (message, userId, options = {}) => {

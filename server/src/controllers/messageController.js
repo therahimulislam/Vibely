@@ -158,7 +158,7 @@ const ensureCanPinMessage = (chat, userId) => {
     }
 };
 
-const populateMessageInfo = (messageId) => Message.findById(messageId)
+const populateMessageInfo = (messageId) => Message.findById(messageId).select('+deliveryTimes')
     .populate('senderId', MESSAGE_SENDER_FIELDS)
     .populate('seenBy.userId', MESSAGE_SENDER_FIELDS)
     .populate('pinnedBy', MESSAGE_SENDER_FIELDS);
@@ -721,7 +721,9 @@ exports.editMessage = async (req, res) => {
 // GET /api/messages/:id/info - Get detailed status/read info for a message
 exports.getMessageInfo = async (req, res) => {
     try {
-        const message = await Message.findById(req.params.id);
+        res.set('Cache-Control','private, no-store');
+        const message = await Message.findById(req.params.id).select('senderId chatId isDeleted deletedFor expiresAt');
+        if (message && !sameId(message.senderId, req.userId)) return res.status(403).json({error:'Only the sender can view message details'});
         if (!message) {
             return res.status(404).json({ error: 'Message not found' });
         }
@@ -738,18 +740,11 @@ exports.getMessageInfo = async (req, res) => {
         }
 
         const populatedMessage = await populateMessageInfo(message._id);
-        const isSender = sameId(populatedMessage.senderId?._id || populatedMessage.senderId, req.userId);
         const readEntries = (populatedMessage.seenBy || [])
             .filter((entry) => !sameId(entry?.userId?._id || entry?.userId, populatedMessage.senderId?._id || populatedMessage.senderId));
-        const visibleReadEntries = isSender
-            ? readEntries
-            : readEntries.filter((entry) => sameId(entry?.userId?._id || entry?.userId, req.userId));
-        const pendingReaders = isSender
-            ? (chat.participants || []).filter(Boolean).filter((participant) =>
-                !sameId(participant?._id, populatedMessage.senderId?._id || populatedMessage.senderId)
-                && !readEntries.some((entry) => sameId(entry?.userId?._id || entry?.userId, participant?._id))
-            )
-            : [];
+        const readerIds = new Set(readEntries.map(entry => String(entry.userId?._id || entry.userId)));
+        const pendingReaders = chat.participants.filter(person => person &&
+            !sameId(person._id, req.userId) && !readerIds.has(String(person._id)));
 
         res.json({
             messageInfo: {
@@ -764,11 +759,12 @@ exports.getMessageInfo = async (req, res) => {
                 pinnedBy: populatedMessage.pinnedBy,
                 pinnedAt: populatedMessage.pinnedAt,
                 sender: populatedMessage.senderId,
-                delivered: isSender ? populatedMessage.deliveredTo?.map(String) : [],
-                opened: isSender ? populatedMessage.viewOnce?.views : [],
-                canEdit: isSender && canEditMessage(populatedMessage),
-                editableUntil: isSender ? new Date(new Date(populatedMessage.createdAt).getTime() + EDIT_WINDOW_MS) : null,
-                readBy: visibleReadEntries.map((entry) => ({
+                delivered: populatedMessage.deliveredTo?.map(String),
+                deliveryTimes: populatedMessage.deliveryTimes || {},
+                opened: (populatedMessage.viewOnce?.views || []).filter(view=>view.viewedAt),
+                canEdit: canEditMessage(populatedMessage),
+                editableUntil: new Date(new Date(populatedMessage.createdAt).getTime() + EDIT_WINDOW_MS),
+                readBy: readEntries.map((entry) => ({
                     user: entry.userId,
                     seenAt: entry.seenAt,
                 })),
@@ -862,7 +858,7 @@ exports.openViewOnceMessage = async (req, res) => {
                 ...require('../services/messageDelivery').visible(req.userId),
                 'viewOnce.enabled': true,
                 'viewOnce.views.userId': { $ne: req.userId },
-            }, { $push: { 'viewOnce.views': { userId: req.userId, viewedAt: new Date() } } });
+            }, { $push: { 'viewOnce.views': { userId: req.userId, viewedAt: null } } });
             if (!claim.modifiedCount) return res.status(410).json({ error: 'This media is no longer available' });
         }
         res.set('Cache-Control', 'private, no-store');
@@ -881,6 +877,31 @@ exports.openViewOnceMessage = async (req, res) => {
         });
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message || 'Server error' });
+    }
+};
+
+// Access is consumed before decryption. Only confirm an opening after the
+// viewer reports a decoded photo or the first playable video frame.
+exports.confirmViewOnce = async (req,res) => {
+    try {
+        const filter = { _id:req.params.id, 'viewOnce.enabled':true, senderId:{$ne:req.userId},
+            ...require('../services/messageDelivery').visible(req.userId) };
+        const row = await Message.findOne(filter).select('chatId senderId').lean();
+        if (!row) return res.sendStatus(404);
+        const chat = await ensureChatParticipant(row.chatId,req.userId);
+        await assertDirectAccess(chat);
+        const view = {userId:req.userId, viewedAt:new Date()};
+        const result = await Message.updateOne({
+            ...filter, 'viewOnce.views':{$elemMatch:{userId:req.userId, viewedAt:null}},
+        }, {$set:{'viewOnce.views.$.viewedAt':view.viewedAt}});
+        if (result.modifiedCount && chat.participants.some(id=>sameId(id,row.senderId))) {
+            req.app.get('io')?.to('user:'+row.senderId).emit('viewOnceOpened',{
+                chatId:row.chatId, messageId:row._id, view,
+            });
+        }
+        res.sendStatus(204);
+    } catch (error) {
+        res.status(error.statusCode || 500).json({error:error.message || 'Server error'});
     }
 };
 
