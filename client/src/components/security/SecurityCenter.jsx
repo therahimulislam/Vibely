@@ -1,3 +1,4 @@
+import { verifiedKeys, memberKeys, isVerified, rememberVerified } from '../../utils/keyTrust';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, Check, ChevronRight, Download, EyeOff, FileKey, Fingerprint, KeyRound, Lock,
     MessageCircle, Paperclip, Phone, Send, ShieldCheck, Shield, Upload, X } from 'lucide-react';
@@ -20,7 +21,7 @@ function download(name, bytes) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-const pinSlot = (uid, id) => 'vibely:verified:' + uid + ':' + id;
+
 const format = key => key.match(/.{1,4}/g).join(' ').toUpperCase();
 const description = err => err.response?.data?.error || (err.isAxiosError ? 'Check your connection and try again.' : err.message);
 
@@ -201,24 +202,31 @@ function KeyPanel({ settings, setSettings, run, busy, user, identity, mode, acti
     </form>;
 }
 
-function Verify({ members, identity, done }) {
+function Verify({ members, identity, done, reading }) {
     const peers = members.filter(row=>row.id!==identity.uid);
     const [checked,setChecked] = useState([]);
+    const devices = peers.flatMap(row => {
+        const saved = verifiedKeys(identity.uid,row.id);
+        return memberKeys(row).filter(key => !saved.includes(key)).map(key => ({row,key,changed:saved.length>0}));
+    });
     const missing = members.filter(row=>!row.keyId);
     if (missing.length) return <div className="safe-stamp"><Lock size={28}/><b>Waiting for encryption keys</b>
         <p>{missing.map(person=>person.name).join(', ')}</p>
         <small>Your contacts get a key automatically when they sign in. Nothing has been sent.</small></div>;
+    if (devices.some(({key})=>!/^[0-9a-f]{64}$/.test(key))) return <p role="alert">Invalid fingerprint. Refresh the conversation.</p>;
     return <>
         <p>Compare each fingerprint outside Vibely before trusting it. A mismatch can indicate an impersonation attempt.</p>
-        {peers.map(row=><label key={row.id} className="safe-peer">
+        {devices.map(({row,key,changed})=>{
+            const id = row.id + ':' + key;
+            return <label key={id} className="safe-peer">
             <b>{row.name} · @{row.username}</b>
-            {localStorage.getItem(pinSlot(identity.uid,row.id)) && <strong>Check this saved identity again</strong>}
-            <code className="safe-fingerprint">{format(row.keyId)}</code>
-            <span><input type="checkbox" checked={checked.includes(row.id)} onChange={e=>setChecked(prev=>
-                e.target.checked?[...prev,row.id]:prev.filter(id=>id!==row.id))}/> Fingerprint matches</span>
-        </label>)}
-        <button className="safe-primary" disabled={checked.length !== peers.length} onClick={()=>{
-            for (const row of peers) localStorage.setItem(pinSlot(identity.uid,row.id),row.keyId);
+            {changed && <strong>New or changed device key</strong>}
+            <code className="safe-fingerprint">{format(key)}</code>
+            <span><input type="checkbox" checked={checked.includes(id)} onChange={e=>setChecked(prev=>
+                e.target.checked?[...prev,id]:prev.filter(value=>value!==id))}/> Fingerprint matches</span>
+        </label>})}
+        <button className="safe-primary" disabled={checked.length !== devices.length} onClick={()=>{
+            for (const row of peers) rememberVerified(identity.uid,row,reading);
             done();
         }}><Check size={17}/> Trust verified keys</button>
     </>;
@@ -242,10 +250,12 @@ function Letter({view,identity,run,busy,close,onNeedBackup}) {
                 onNeedBackup?.();
                 return;
             }
-            const members = reading ? [response.author] : response.members;
+            const members = reading ? [response.author] : view.tab === 'verify'
+                ? response.members.filter(row => row.id !== identity.uid && verifiedKeys(identity.uid,row.id).length && !isVerified(identity.uid,row))
+                : response.members;
             setTrusted(members.every(row=>row.keyId && (row.id===identity.uid ?
                 (row.keyId===identity.keyId || (row.deviceKeys||[]).some(k=>k.keyId===identity.keyId)) :
-                localStorage.getItem(pinSlot(identity.uid,row.id))===row.keyId)));
+                isVerified(identity.uid,row))));
             setData({...response,members});
         });
         return ()=>controller.abort();
@@ -269,7 +279,13 @@ function Letter({view,identity,run,busy,close,onNeedBackup}) {
         });
     };
     if (!data) return null;
-    if (!trusted) return <Verify members={data.members} identity={identity} done={()=>setTrusted(true)}/>;
+    const finishReview = () => {
+        close();
+        view.onVerified?.();
+    };
+    if (!trusted) return <Verify members={data.members} identity={identity} reading={reading}
+        done={view.tab==='verify' ? finishReview : ()=>setTrusted(true)}/>;
+    if (view.tab==='verify') return <button className="safe-primary" onClick={finishReview}>Keys match · Return to chat</button>;
     if (reading) return body && <>
         <div className="safe-verified"><ShieldCheck size={17}/> Signature verified · {data.author.name}</div>
         <div className="safe-letter">{body.text}</div>
@@ -337,7 +353,7 @@ export default function SecurityCenter({view}) {
     const unlocked = identity && identity.uid===user?._id && validKeyIds.includes(identity.keyId) ? identity:null;
     const activeKeyId = keyId && validKeyIds.includes(keyId) ? keyId : current?.keyId;
     const props = {settings:current,setSettings,run,busy,navigate,user,mode,identity:unlocked,activeKeyId};
-    const title = tab==='privacy'?'Privacy & recovery':tab==='key'?'Encryption key':'Encrypted message';
+    const title = tab==='verify'?'Verify encryption keys':tab==='privacy'?'Privacy & recovery':tab==='key'?'Encryption key':'Encrypted message';
     return <dialog className="safe-dialog" ref={dialog} aria-label={title} onCancel={close} onClick={e=>{if(e.target===dialog.current)close();}}>
         <section>
             <header>

@@ -1,3 +1,5 @@
+import { checkPin } from './keyTrust';
+export { checkPin };
 import { canDownload, isOffline, offlineOwner, readLocal, removeLocal, writeLocal } from './offlineStore';
 import { eligible, rememberBody, savedBody } from './offlineMessages';
 import api from '../api/axios';
@@ -229,11 +231,6 @@ export async function device() {
     if (!key) throw Error('Unlock your encryption key in Privacy & recovery.');
     current(key);
     return key;
-}
-
-export function checkPin(uid, member) {
-    const pin = localStorage.getItem('vibely:verified:' + uid + ':' + member.id);
-    if (pin && pin !== member.keyId) throw Error('A verified key changed. Check it before continuing.');
 }
 
 async function participants(chatId, identity) {

@@ -73,7 +73,8 @@ async function flush() {
         if (error.response?.status >= 400 && error.response.status < 500) {
             unstageSentContent(next.payload.chatId, id);
         }
-        change(id, { state: socket.connected ? 'failed' : 'queued', error: error.response?.data?.error || error.message || 'No confirmation', ...(error.response?.status === 409 && {envelope:null}) });
+        change(id, { state: socket.connected ? 'failed' : 'queued', needsVerification:error.code==='KEY_REVIEW_REQUIRED',
+            error: error.response?.data?.error || error.message || 'No confirmation', ...(error.response?.status === 409 && {envelope:null}) });
     }
     flush();
 }
@@ -99,7 +100,7 @@ const useOutbox = create(set => ({
         flush();
     },
     retry(id) {
-        change(id, { state: 'queued', error: null });
+        change(id, { state: 'queued', error: null, needsVerification:false });
         flush();
     },
     remove(id) {

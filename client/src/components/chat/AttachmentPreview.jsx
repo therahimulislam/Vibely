@@ -9,7 +9,7 @@ import Sheet from '../ui/Sheet';
 import VoicePlayer from './VoicePlayer';
 
 export default function AttachmentPreview({ file, src, type, voice, pending, progress, error,
-    remove, retry, viewOnce, toggleViewOnce, replace, schedule, compression, cancelCompression }) {
+    remove, retry, verify, viewOnce, toggleViewOnce, replace, schedule, compression, cancelCompression }) {
     const [expanded,setExpanded]=useState(false);
     const [crop, setCrop] = useState(false);
     const visual = type === 'image' || type === 'video';
@@ -51,9 +51,11 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
             <progress className="flex-1" max={100} value={progress} />
             {progress === 100 ? 'Processing…' : 'Uploading ' + progress + '%'}
         </div>}
-        {error && !pending && <div className="flex items-center gap-3 text-sm" role="alert">
-            <span className="flex-1">{error}</span>
-            <button className="inline-flex items-center gap-1 font-semibold" onClick={retry}><RotateCcw size={15} /> Retry</button>
+        {error && !pending && <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
+            <span className="flex-auto basis-48 min-w-0 break-words">{error.message || error}</span>
+            {error.code === 'KEY_REVIEW_REQUIRED' ?
+                <button className="v-subtle" onClick={verify}>Verify keys</button> :
+                <button className="inline-flex items-center gap-1 font-semibold" onClick={retry}><RotateCcw size={15} /> Retry</button>}
         </div>}
     </section>;
 }

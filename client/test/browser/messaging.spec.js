@@ -400,9 +400,32 @@ test('recording can be paused, discarded, previewed, sent and played in the thre
     await button('Playback speed 1×').click();
     await expect(button('Playback speed 1.25×')).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
+    let posts = 0;
+    page.on('request', req => {
+        if (req.method()==='POST' && /\/security\/letters\/[^/]+$/.test(req.url())) posts++;
+    });
+    await page.route('**/security/keys/*', async route => {
+        const response = await route.fetch();
+        const {members} = await response.json();
+        const owner = members.find(m=>m.username==='riya');
+        const contact = members.find(m=>m.username==='mira');
+        await page.evaluate(slot=>localStorage.setItem(slot,'0'.repeat(64)), 'vibely:verified:'+owner.id+':'+contact.id);
+        await route.fulfill({response});
+    }, {times:1});
+    await button('Send message').click();
+    await button('Verify keys').click();
+    const review = page.getByRole('dialog',{name:'Verify encryption keys'});
+    await expect(review).toContainText('Mira Shah');
+    await expect(button('Trust verified keys')).toBeDisabled();
+    await review.getByLabel('Fingerprint matches').check();
+    await button('Trust verified keys').click();
+    await expect(review).toHaveCount(0);
+    await expect(page.getByLabel('Attachment preview')).toBeVisible();
+    expect(posts).toBe(0);
     await button('Send message').click();
     const sent = page.getByRole('log').locator('.voice-player').last();
     await expect(sent.locator('.wave-bars > i')).toHaveCount(48);
+    expect(posts).toBe(1);
     await sent.getByLabel('Play voice note').click();
     await expect.poll(() => sent.locator('audio').evaluate(a => a.currentTime)).toBeGreaterThan(0.15);
     await sent.getByLabel('Pause voice note').click();

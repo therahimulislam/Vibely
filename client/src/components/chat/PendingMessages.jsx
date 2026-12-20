@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import useOutbox from '../../store/useOutbox';
+import usePrivacy from '../../store/usePrivacy';
 
 export default function PendingMessages({ chatId }) {
     const { items, connected, memoryOnly, retry, remove } = useOutbox();
@@ -17,11 +18,14 @@ export default function PendingMessages({ chatId }) {
         <div className="text-sm max-h-36 overflow-auto space-y-1 mb-2" aria-live="polite">
             {!connected && <p className="muted text-center">Reconnecting… Texts will send when you’re back online.</p>}
             {memoryOnly && pending.length > 0 && <p>Keep this tab open until your messages send.</p>}
-            {pending.map(({ payload, state, error }) => (
+            {pending.map(({ payload, state, error, needsVerification }) => (
                 <div className="flex items-center gap-3 rounded-xl surface-muted px-3 py-2" key={payload.clientMessageId}>
                     <span className="truncate flex-1">{payload.text}</span>
                     <span className="muted">{state === 'failed' ? error || 'Needs review' : state === 'sending' ? 'Sending…' : 'Queued'}</span>
-                    {state === 'failed' && <button className="font-semibold" onClick={() => retry(payload.clientMessageId)}>Retry</button>}
+                    {state === 'failed' && (needsVerification ?
+                        <button className="font-semibold" onClick={()=>usePrivacy.getState().open({tab:'verify',chatId,
+                            onVerified:()=>retry(payload.clientMessageId)})}>Verify &amp; retry</button> :
+                        <button className="font-semibold" onClick={() => retry(payload.clientMessageId)}>Retry</button>)}
                     {state !== 'sending' && <button onClick={() => remove(payload.clientMessageId)}>{state === 'queued' ? 'Cancel' : 'Dismiss'}</button>}
                 </div>
             ))}

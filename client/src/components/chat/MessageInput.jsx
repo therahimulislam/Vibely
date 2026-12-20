@@ -18,6 +18,7 @@ import { X, Plus, Minus, Reply } from 'lucide-react';
 import useSocket from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
+import usePrivacy from '../../store/usePrivacy';
 import api from '../../api/axios';
 import toast from 'react-hot-toast';
 import { EmojiPanel, SchedulePanel, ScheduledQueue } from './ComposeTools';
@@ -432,6 +433,7 @@ export default function MessageInput({
         } catch (error) {
             if (error.preparationError) setUploadError(error.preparationError);
             else if (media && !inputRef.current) toast.error("Attachment was not confirmed. Check the conversation.");
+            else if (error.code === 'KEY_REVIEW_REQUIRED') setUploadError(error);
             else if (media) setUploadError(error.response?.data?.error || error.message || 'Upload unconfirmed. Check your connection.');
             else toast.error('Failed to send message');
         } finally {
@@ -471,7 +473,10 @@ export default function MessageInput({
             unsavedDraft.current = null;
             persistDraft('');
         } catch (error) {
-            setScheduleError(error.preparationError || error.response?.data?.error || error.message || 'Could not save this message. Try again.');
+            if (error.code === 'KEY_REVIEW_REQUIRED') {
+                setScheduleError(error.message);
+                usePrivacy.getState().open({ tab:'verify', chatId, onVerified:()=>setScheduleError('') });
+            } else setScheduleError(error.preparationError || error.response?.data?.error || error.message || 'Could not save this message. Try again.');
         } finally {
             setIsSending(false);
         }
@@ -685,6 +690,7 @@ export default function MessageInput({
             {media && <AttachmentPreview file={media} src={mediaPreview} type={mediaType} voice={voice}
                 schedule={startSchedule} compression={compression} cancelCompression={cancelCompression}
                 pending={pending} progress={uploadProgress} error={uploadError} retry={handleSend}
+                verify={()=>usePrivacy.getState().open({tab:'verify',chatId,onVerified:()=>setUploadError('')})}
                 replace={file => {
                     if (file.size > MAX_FILE_BYTES) return toast.error('Cropped photo exceeds 25 MB');
                     setMedia(file);

@@ -556,3 +556,28 @@ test('clock formats midnight and afternoon in the selected hour cycle without ch
     assert.equal(digits(clockFormatter('24','time','America/New_York')(midnight)),'19:05');
     assert.equal(digits(clockFormatter('12','time','America/New_York')(midnight)),'7:05');
 });
+
+test('verifying a second device preserves the saved contact key and still blocks unknown devices', async () => {
+    const {checkPin, rememberVerified, isVerified} = await import('../src/utils/keyTrust.js');
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    const primary = 'a'.repeat(64), phone = 'b'.repeat(64), other = 'c'.repeat(64);
+    const entries = new Map([['vibely:verified:me:peer',primary]]);
+    Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+        getItem: key => entries.get(key), setItem: (key,value) => entries.set(key,value),
+    }});
+    try {
+        const peer = {id:'peer',keyId:primary,deviceKeys:[{keyId:phone}]};
+        assert.throws(()=>checkPin('me',peer),{code:'KEY_REVIEW_REQUIRED'});
+        rememberVerified('me',{id:'peer',keyId:phone},true);
+        assert.ok(isVerified('me',peer));
+        checkPin('me',peer);
+        checkPin('me',{id:'peer',keyId:primary});
+        assert.throws(()=>checkPin('me',{...peer,keyId:other}),{code:'KEY_REVIEW_REQUIRED'});
+        rememberVerified('me',{...peer,keyId:other},false);
+        assert.throws(()=>checkPin('me',{id:'peer',keyId:primary}),{code:'KEY_REVIEW_REQUIRED'});
+        assert.equal(isVerified('another',peer),false);
+    } finally {
+        if (previous) Object.defineProperty(globalThis,'localStorage',previous);
+        else delete globalThis.localStorage;
+    }
+});
