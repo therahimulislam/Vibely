@@ -177,18 +177,6 @@ export default function MessageArea({ onBack, onProfileClick }) {
         });
     }
 
-    const getPinnedPreview = (message) => {
-        if (!message) return 'Pinned message';
-        if (message.isDeleted) return 'Deleted message';
-        if (message.viewOnce?.enabled) return message.type === 'video' ? 'View once video' : 'View once photo';
-        if (message.type === 'poll') return message.poll?.question || 'Pinned poll';
-        if (message.type === 'image') return message.text || 'Pinned photo';
-        if (message.type === 'video') return message.text || 'Pinned video';
-        if (message.type === 'audio') return 'Pinned voice message';
-        if (message.type === 'document') return message.fileName || 'Pinned document';
-        return message.text || 'Pinned message';
-    };
-
     const closeSearch = useCallback(() => { setShowSearch(false); setContextId(null); }, []);
     useEffect(() => {
         if (!showMenu && !showSearch) return;
@@ -589,7 +577,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                         </div>
                     )}
 
-                    <PinnedStrip messages={pinnedMessages} summary={getPinnedPreview} jump={jumpToMessage}
+                    <PinnedStrip messages={pinnedMessages} jump={jumpToMessage}
                         canPin={!activeChat.isGroup || isCurrentUserGroupAdmin}/>
 
                     {activeChat.plansEnabled && <PlanStrip model={planning} />}

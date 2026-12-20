@@ -276,3 +276,10 @@ button.bubble-time:hover { text-decoration: underline; }
   .request-card { padding: 18px; }
   .file-reader nav button { min-width: 36px; padding: 0 3px; }
 }
+
+.pin-content { display: block; width: 100%; min-height: 1em; overflow-wrap: anywhere; }
+.pin-visual { display: grid; place-items: center; position: relative; width: min(100%,210px); margin: 6px 0; overflow: hidden; background: var(--chip); border-radius: 14px; }
+.pin-visual :is(img,video) { display: block; width: 100%; height: 128px; object-fit: cover; }
+.pin-visual svg { position: absolute; color: white; background: #0616148c; border-radius: 50%; padding: 9px; box-sizing: content-box; }
+:is(.pin-entry,.info-pin) .pin-text { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; font-size: 14px; margin-top: 4px; }
+.pinned-strip .pin-content { overflow: hidden; text-overflow: ellipsis; }

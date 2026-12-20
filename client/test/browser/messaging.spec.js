@@ -1608,6 +1608,34 @@ test('status video with sound blocked waits for a tap and keeps mute across upda
     } finally { await peer.close(); }
 });
 
+test('pinned gallery shows encrypted photos and silent video thumbnails', async ({page,browser})=>{
+    test.setTimeout(55000);
+    await Promise.all([signIn(page,'riya'),enrollRecipient(browser,'mira')]);
+    await page.getByRole('button',{name:/Mira Shah/}).click();
+    for (const file of ['client/public/landing/lake.jpg',await recordStatusVideo(page)]) {
+        await page.getByTitle('Attach file').click();
+        const choice=page.waitForEvent('filechooser');
+        await page.getByRole('button',{name:'Gallery',exact:true}).click();
+        await (await choice).setFiles(file);
+        await page.getByLabel('Send message').click();
+        const row=page.getByRole('log').locator('.message-touch').filter({has:page.locator(
+            typeof file === 'string' ? '.message-image' : '.chat-video')}).last();
+        await row.hover();
+        await row.getByTitle('Pin',{exact:true}).click();
+        await expect(page.getByLabel('Jump to latest pin')).toBeVisible();
+    }
+    await page.setViewportSize({width:375,height:812});
+    await page.getByRole('button',{name:'View all · 2'}).click();
+    const pins=page.getByRole('dialog',{name:'Pinned messages'});
+    await expect.poll(()=>pins.getByAltText('Pinned photo').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+    const clip=pins.getByLabel('Pinned video');
+    await expect.poll(()=>clip.evaluate(v=>v.videoWidth)).toBeGreaterThan(0);
+    await expect(clip).toHaveJSProperty('paused',true);
+    await expect(clip).toHaveJSProperty('muted',true);
+    await pins.getByAltText('Pinned photo').click();
+    await expect(pins).toHaveCount(0);
+});
+
 test('two new people approve a request, react, inspect seen times and manage pinned messages',async({page,browser})=>{
     test.setTimeout(50000);
     const peer=await browser.newPage({viewport:{width:375,height:812}});
@@ -1655,6 +1683,7 @@ test('two new people approve a request, react, inspect seen times and manage pin
         await bubble.click({button:'right'});
         await menu.getByRole('button',{name:'Pin',exact:true}).click();
         await page.getByRole('button',{name:'View all · 1'}).click();
+        await expect(page.getByRole('dialog',{name:'Pinned messages'})).toContainText('Meet at the fountain');
         await page.getByRole('dialog',{name:'Pinned messages'}).getByRole('button',{name:'Unpin'}).click();
         await expect(peer.getByLabel('Jump to latest pin')).toHaveCount(0);
 

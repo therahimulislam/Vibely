@@ -174,8 +174,7 @@
 .info-audio { padding: 14px; }
 .info-audio audio { width: 100%; margin-top: 8px; height: 42px; }
 .info-pin { display: flex; align-items: center; padding-right: 10px; }
-.info-pin button:first-child { flex: 1; text-align: left; padding: 15px; }
-.info-pin span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin-top: 5px; }
+.info-pin button:first-child { flex: 1; min-width: 0; text-align: left; padding: 15px; }
 .info-panel button:disabled { cursor: default; }
 .info-panel button:disabled:not(.info-row) { opacity: .6; }
 @media (hover:hover) {

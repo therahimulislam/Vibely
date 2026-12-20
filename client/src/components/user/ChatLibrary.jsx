@@ -1,9 +1,10 @@
+import PinPreview from '../chat/PinPreview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, FileText, ImageIcon, Link2, Mic, Pin, PinOff, Play, X } from 'lucide-react';
 import ImagePreview from '../chat/ImagePreview';
 import usePrivacy from '../../store/usePrivacy';
 import { peekChat, readChat, onChatDecrypted } from '../../utils/privateChat';
-import { attachmentLabel, resolveAttachmentMime } from '../../utils/media';
+import { resolveAttachmentMime } from '../../utils/media';
 import api from '../../api/axios';
 import useChatStore from '../../store/useChatStore';
 import { DetailRow, Empty, Problem } from './DetailRows';
@@ -221,20 +222,6 @@ export function Library({ library }) {
     </>;
 }
 
-function preview(message) {
-    if (message.isDeleted) return 'Deleted message';
-    if (message.viewOnce?.enabled) return message.type === 'video' ? 'View once video' : 'View once photo';
-    if (message.type === 'sealed') {
-        const body = peekChat(message);
-        if (body?.text) return body.text;
-        if (!body?.file) return 'Encrypted message';
-        return body.file.asDocument ? body.file.name : attachmentLabel(resolveAttachmentMime(body.file).kind, body.file.name);
-    }
-    if (message.type === 'poll') return message.poll?.question || 'Poll';
-    if (message.type === 'document' && message.fileName) return message.fileName;
-    return message.text || {audio:'Voice message', image:'Photo', video:'Video'}[message.type] || 'Pinned message';
-}
-
 export function PinnedBoard({ pins, canManage, jump, run, busy }) {
     const loading = useChatStore(s => s.isLoadingPinnedMessages);
     const toggle = useChatStore(s => s.togglePinMessage);
@@ -243,7 +230,7 @@ export function PinnedBoard({ pins, canManage, jump, run, busy }) {
         <div className="info-pin" key={message._id}>
             <button onClick={() => jump(message)}>
                 <small>{message.senderId?.name || 'Pinned message'} · {shortDate(message.pinnedAt || message.createdAt)}</small>
-                <span>{preview(message)}</span>
+                <PinPreview message={message}/>
             </button>
             {canManage && <button className="icon-button" title="Unpin message" aria-label="Unpin message"
                 disabled={busy} onClick={() => run(() => toggle(message._id), 'Message unpinned')}><PinOff size={18}/></button>}

@@ -1,3 +1,4 @@
+import PinPreview from './PinPreview';
 import { useEffect, useState } from 'react';
 import { CheckCheck, Clock3, Eye, Pin, Pencil, Send } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
@@ -210,7 +211,7 @@ export function ReactionList({reactions,react}) {
     </>;
 }
 
-export function PinnedStrip({messages,jump,summary,canPin}) {
+export function PinnedStrip({messages,jump,canPin}) {
     const stamp = useClock('full');
     const [open,setOpen]=useState(false);
     const toggle=useChatStore(s=>s.togglePinMessage);
@@ -218,7 +219,7 @@ export function PinnedStrip({messages,jump,summary,canPin}) {
     return <>
         <div className="pinned-strip">
             <button onClick={()=>jump(messages[0])} aria-label="Jump to latest pin">
-                <Pin size={18}/><span><b>Pinned message</b><small>{summary(messages[0])}</small></span>
+                <Pin size={18}/><span><b>Pinned message</b><small><PinPreview message={messages[0]} compact/></small></span>
             </button>
             <button className="v-subtle" onClick={()=>setOpen(true)}>View all · {messages.length}</button>
         </div>
@@ -226,7 +227,7 @@ export function PinnedStrip({messages,jump,summary,canPin}) {
             {messages.map(row=><div className="pin-entry" key={row._id}>
                 <button onClick={()=>{setOpen(false);jump(row);}}>
                     <small>{row.senderId?.name} · {stamp(row.pinnedAt||row.createdAt)}</small>
-                    <b>{summary(row)}</b>
+                    <PinPreview message={row}/>
                 </button>
                 {canPin && <button className="v-subtle" onClick={()=>toggle(row._id).catch(()=>{})}>Unpin</button>}
             </div>)}
