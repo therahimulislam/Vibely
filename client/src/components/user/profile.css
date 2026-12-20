@@ -116,7 +116,6 @@
     .palette-chooser button { font-size: clamp(10px, 3vw, 12px); }
 }
 
-.device-place { display:flex; gap:4px; align-items:center; color:var(--green) !important; }
 
 .offline-usage { padding: 18px; }
 .offline-usage progress { display: block; width: 100%; height: 7px; border-radius: 10px; border: 0; overflow: hidden; margin: 16px 0 10px; background: var(--soft); accent-color: var(--green); }

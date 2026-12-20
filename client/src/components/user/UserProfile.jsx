@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-    Clock3, Archive, BellRing, Bookmark, Eye, Folder, Library, MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
-    HardDrive, MonitorSmartphone, Moon, Pencil, ShieldCheck, Smartphone, Monitor, X,
+    Clock3, Archive, BellRing, Bookmark, Eye, Folder, Library, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
+    HardDrive, MonitorSmartphone, Moon, Pencil, ShieldCheck, X,
 } from 'lucide-react';
 import { defaultClock, clockFormatter } from '../../utils/formatters';
-import useClock from '../../hooks/useClock';
 import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
 import usePrivacy, { keyStatus } from '../../store/usePrivacy';
@@ -13,6 +12,7 @@ import {WallpaperEntry} from '../../wallpapers/Wallpaper';
 import ProfilePhotoEditor from './ProfilePhotoEditor';
 import AvatarFallback from '../ui/AvatarFallback';
 import Modal from '../ui/Modal';
+import DeviceList from './DeviceList';
 import OfflineStorage from './OfflineStorage';
 import SignOutDialog from './SignOutDialog';
 import { CHAT_THEME_PRESETS, DEFAULT_CHAT_THEME } from '../../utils/themePresets';
@@ -67,36 +67,15 @@ function ProfileEditor({ user, save, busy, cancel }) {
 }
 
 function Devices({ sessions, revoke, busy, retry }) {
-    const clock = useClock('short');
     const [target, setTarget] = useState(null);
-    if (!sessions) return <button className="account-cancel" onClick={retry}>Reload devices</button>;
-    const current = sessions.find(s => s.isCurrent);
-    const others = sessions.filter(s => !s.isCurrent);
-    const device = item => {
-        const mobile = /mobile|phone|android|ios/i.test([item.device, item.os].join(' '));
-        const Icon = mobile ? Smartphone : Monitor;
-        const label = [item.browser, item.os].filter(Boolean).join(' on ') || item.device || 'Unknown browser';
-        return <div key={item._id} className="account-row">
-            <span className="account-symbol"><Icon size={19}/></span>
-            <span className="account-label"><b>{label}</b><small>{item.device} · {item.ip || 'IP unavailable'}</small>
-                <small className="device-place"><MapPin size={13}/>{item.location || 'Location unavailable'}</small>
-                <small>{item.isCurrent ? 'Active now' : 'Last active ' + clock(item.lastActive)}</small>
-            </span>
-            {!item.isCurrent && <button className="account-remove" aria-label={'Sign out ' + label}
-                disabled={busy} onClick={()=>setTarget(item._id)}><LogOut size={17}/></button>}
-        </div>;
-    };
     return <>
-        <p className="account-note">Approximate sign-in locations come from each device’s IP address. A VPN or mobile network can show a different area.</p>
-        <h3>This device</h3>
-        {current && <section className="account-card">{device(current)}</section>}
-        <h3>Other devices</h3>
-        {others.length ? <>
-            <section className="account-card">{others.map(device)}</section>
-            <button className="account-exit" disabled={busy} onClick={()=>setTarget('all')}>
-                <LogOut size={17}/> Sign out all other devices
-            </button>
-        </> : <p className="account-note">You’re only signed in here.</p>}
+        <DeviceList
+            sessions={sessions}
+            busy={busy}
+            retry={retry}
+            onSignOut={id => setTarget(id)}
+            onSignOutAll={() => setTarget('all')}
+        />
         <Modal isOpen={!!target} onClose={()=>setTarget(null)}
             title={target === 'all' ? 'Sign out all other devices?' : 'Sign out this device?'}>
             <p className="text-sm muted mb-5">This browser will stay signed in. Saved encryption keys remain on those devices.</p>
