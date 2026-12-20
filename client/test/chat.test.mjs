@@ -499,3 +499,33 @@ test('sent inline messages are promoted once from memory and cleared on delete o
     auth.setState({ user: { _id: 'other' }, isAuthenticated: true });
     assert.equal(privateChat.peekChat({ ...msg, _id: 'm3', senderId: 'other', clientMessageId: 'cid-3' }), null);
 });
+
+test('offline pages exclude private, view-once, expiring and location content including referenced messages', async () => {
+    const {eligible} = await vite.ssrLoadModule('/src/utils/offlineMessages.js');
+    const row = { ...message('A','sealed-1'), type:'sealed', inlineEncrypted:true, text:'' };
+    assert.equal(eligible(row), true);
+    for (const override of [
+        {inlineEncrypted:false}, {privateEnvelope:{ciphertext:'private'}},
+        {expiresAt:'2099-01-01'}, {viewOnce:{enabled:true}}, {type:'location'},
+    ]) {
+        const sensitive = {...row,...override};
+        assert.equal(eligible(sensitive), false);
+        assert.equal(eligible({...row,replyTo:sensitive}), false);
+    }
+});
+
+test('history revisions merge only confirmed rows, discard deletions and reject incomplete deltas', async t => {
+    const {syncHistory} = await vite.ssrLoadModule('/src/utils/offlineHistory.js');
+    const a = message('A','1'), b = message('A','2'), c = message('A','3');
+    const saved = { rows:[a,b,c], versions:['v1','v2','v3'] };
+    const edited = {...c, isPinned:true};
+    let response = { messages:[edited], order:['3','1'], revisions:['v4','v1'] };
+    t.mock.method(api,'get', async (_,config) => {
+        assert.equal(config.headers['X-Vibely-History'],'v1,v2,v3');
+        return {data:response};
+    });
+    const result = await syncHistory('A',1,saved);
+    assert.deepEqual(result.messages,[edited,a]);
+    response = { messages:[], order:['2'], revisions:['unknown'] };
+    await assert.rejects(syncHistory('A',1,saved), /Incomplete history/);
+});

@@ -103,6 +103,8 @@ test('two browser sessions recover one queued text and keep it in the right thre
         await peer.getByRole('button', { name: /Weekend Club/ }).click();
         await expect(received).toHaveCount(0);
         await peer.reload();
+        await expect(peer.locator('.thread-identity')).toContainText('Weekend Club');
+        await peer.getByLabel('Back to chats').click();
         await recipientChat.click();
         await expect(received).toHaveCount(1);
         await peer.getByRole('button', { name: 'Conversation options' }).click();
@@ -220,6 +222,8 @@ test('blocked sends stay in the sender history and remain searchable only there'
         await expect(received).not.toContainText('fountain');
         await expect(received).not.toContainText('directions.txt');
         await peer.reload();
+        await expect(sent).toContainText('directions.txt');
+        await peer.getByLabel('Back to chats').click();
         await expect(peer.locator('.chat-row').filter({hasText: 'Ada West'})).toContainText('directions.txt');
         await expect(inboxRow).toContainText('Meet me at the station');
         await openChat(peer, 'Ada West');
@@ -405,7 +409,7 @@ test('recording can be paused, discarded, previewed, sent and played in the thre
     await expect.poll(() => sent.locator('audio').evaluate(a => a.currentTime)).toBeGreaterThan(0.1);
     // Reload to verify the waveform also comes from the encrypted attachment.
     await page.reload();
-    await page.getByRole('button', { name: /Mira Shah/ }).click();
+    await expect(page.locator('.thread-identity')).toContainText('Mira Shah');
     await expect(sent.locator('.wave-bars > i')).toHaveCount(48);
 });
 
@@ -556,7 +560,7 @@ test('a private draft survives reload only in this tab without uploading its tex
     await expect.poll(encrypted).toBeTruthy();
     expect(await encrypted()).not.toContain(privateDraft);
     await page.reload();
-    await chat.click();
+    await expect(page.locator('.thread-identity')).toContainText('Tara Roy');
     await expect(composer).toHaveValue(privateDraft);
     const stored = await encrypted();
     await composer.fill('');
@@ -1045,7 +1049,7 @@ test('profile settings save edits, preview themes and sign out into a fresh docu
     const button = name => profile.getByRole('button',{name});
     await open();
     await expect(profile.getByText('Only this browser')).toBeVisible();
-    await expect(profile.getByText(/Key ready/)).toBeVisible();
+    await expect(button(/Privacy & recovery/)).toContainText('End-to-end encrypted');
     await expect.poll(()=>profile.locator('.account-cover').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
     await capture(page,'profile-settings');
     await button('Edit profile').click();
@@ -1147,11 +1151,11 @@ test('two fresh tabs publish the same automatic key and reuse it without a secon
         expect(seen[0]).toEqual(seen[1]);
         for (const tab of [page,second]) {
             await tab.getByTitle('Profile and settings').click();
-            await expect(tab.getByText(/Key ready/)).toBeVisible();
+            await expect(tab.getByRole('button',{name:/Privacy & recovery/})).toContainText('End-to-end encrypted');
         }
         await second.reload();
         await second.getByTitle('Profile and settings').click();
-        await expect(second.getByText(/Key ready/)).toBeVisible();
+        await expect(second.getByRole('button',{name:/Privacy & recovery/})).toContainText('End-to-end encrypted');
         expect(seen).toHaveLength(2);
     } finally {
         release();
@@ -2448,6 +2452,16 @@ test('managed TURN carries one-to-one video and audio on both devices', async ({
     } finally { await tablet.close(); }
 });
 
+// Cold reads still need to retry and batch on browsers with no saved copies.
+async function clearOfflineCopies(page) {
+    await page.getByTitle('Profile and settings').click();
+    await page.getByRole('button',{name:/Offline storage/}).click();
+    await page.getByRole('button',{name:'Clear offline copies'}).click();
+    await page.getByRole('button',{name:'Clear copies',exact:true}).click();
+    await expect(page.getByText(/Offline copies cleared/)).toBeVisible();
+    await page.getByLabel('Close profile').click();
+}
+
 test('encrypted text and photos recover from interrupted reads without a placeholder label', async ({page,browser}) => {
     const peer = await browser.newPage({viewport:{width:390,height:800}});
     try {
@@ -2489,6 +2503,8 @@ test('encrypted text and photos recover from interrupted reads without a placeho
         await input.fill('Here is the entrance');
         await input.press('Enter');
         await expect(received).toContainText('Here is the entrance');
+        await peer.getByLabel('Back to chats').click();
+        await clearOfflineCopies(peer);
         let batches = 0;
         await peer.route('**/security/letters/*/batch', route => ++batches === 1
             ? route.fulfill({status:503,json:{error:'Try again'}}) : route.continue());
@@ -2652,6 +2668,9 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         expect((await pdfDownload).suggestedFilename()).toBe('trail-plan.pdf');
         await peer.keyboard.press('Escape');
 
+        await peer.setViewportSize({width:390,height:844});
+        await peer.getByLabel('Back to chats').click();
+        await clearOfflineCopies(peer);
         // Reuse the decrypted PDF from the inbox. All remaining inline
         // messages in this conversation should share one history batch.
         const reads = [];
@@ -2866,4 +2885,139 @@ test('offline call rings when callee comes online with ringtone, and second brow
         await secondBrowser.close();
         await calleeContext.close();
     }
+});
+
+test('offline library restores encrypted history, gallery and downloads on a phone and syncs changes', async ({ page, browser }) => {
+    test.skip(process.env.VIBELY_TEST_BUILD !== '1', 'Requires the built offline shell');
+    test.setTimeout(60000);
+    const peer = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    try {
+        const registered = p => p.waitForResponse(r => r.url().endsWith('/security/key') && r.ok() && r.request().method() === 'POST');
+        await Promise.all([registered(page), registered(peer), signIn(page, 'lara', /Omar Chen/), signIn(peer, 'omar', /Lara Dale/)]);
+        await page.locator('.chat-row').filter({hasText:'Omar Chen'}).click();
+        const warmed = peer.waitForResponse(r => /\/messages\/[a-f0-9]{24}\?page=1/.test(r.url()) && r.ok() && r.request().method() === 'GET');
+        const receipts = [];
+        peer.on('request', r => { if (r.url().endsWith('/messages/seen')) receipts.push(r); });
+        const log = peer.getByRole('log');
+        const input = page.getByRole('textbox',{name:'Message',exact:true});
+        const note = 'offline message ' + randomUUID();
+        await input.fill(note);
+        await input.press('Enter');
+        await expect(peer.locator('button.chat-row')).toContainText(note.slice(0, 28));
+        await warmed;
+        expect(receipts).toEqual([]);
+        await peer.locator('.chat-row').filter({hasText:'Lara Dale'}).click();
+        await expect(log).toContainText(note);
+        const send = async (kind, file) => {
+            const choose = page.waitForEvent('filechooser');
+            await page.getByTitle('Attach file').click();
+            await page.getByRole('button',{name:kind, exact:true}).click();
+            await (await choose).setFiles(file);
+            await page.getByLabel('Send message').click();
+        };
+        await send('Gallery','docs/screens/sign-in.png');
+        await expect(log.getByLabel('Open photo')).toBeVisible();
+        const clip = await page.evaluate(async () => {
+            const stream = await navigator.mediaDevices.getUserMedia({video:true});
+            const recorder = new MediaRecorder(stream,{mimeType:'video/webm'});
+            const data = new Promise(resolve => {
+                recorder.ondataavailable = async e => resolve([...new Uint8Array(await e.data.arrayBuffer())]);
+            });
+            recorder.start();
+            await new Promise(resolve => setTimeout(resolve, 900));
+            recorder.stop();
+            stream.getTracks().forEach(track => track.stop());
+            return data;
+        });
+        await send('Gallery',{name:'movie.webm',mimeType:'video/webm',buffer:Buffer.from(clip)});
+        await expect(log.getByLabel('Play video')).toBeVisible({timeout:15000});
+        const contents = 'A private document ' + randomUUID();
+        await send('Document',{name:'packing.txt', mimeType:'text/plain', buffer:Buffer.from(contents)});
+        await expect(log.getByLabel('Preview packing.txt')).toBeVisible();
+        await peer.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+        const inventory = () => peer.evaluate(async () => {
+            const db = await new Promise(resolve => {
+                const request = indexedDB.open('vibely-offline');
+                request.onsuccess = () => resolve(request.result);
+            });
+            const rows = await new Promise(resolve => {
+                const request = db.transaction('sizes').objectStore('sizes').getAll();
+                request.onsuccess = () => resolve(request.result);
+            });
+            db.close();
+            return rows.map(row => row.id.split(':')[1].split('/')[0]);
+        });
+        await expect.poll(async () => (await inventory()).filter(k => k === 'file').length).toBe(3);
+        expect(await inventory()).toContain('thumb');
+        const protectedCopies = await peer.evaluate(async secrets => {
+            const db = await new Promise(resolve => {
+                const request = indexedDB.open('vibely-offline');
+                request.onsuccess = () => resolve(request.result);
+            });
+            const rows = await new Promise(resolve => {
+                const request = db.transaction('records').objectStore('records').getAll();
+                request.onsuccess = () => resolve(request.result);
+            });
+            db.close();
+            const stored = await Promise.all((await caches.keys()).map(async name => (await caches.open(name)).keys()));
+            return !stored.flat().some(req => req.url.includes('/api/')) &&
+                rows.length > 5 && rows.every(row => row.iv?.length === 12 && row.data instanceof ArrayBuffer &&
+                    secrets.every(secret => !new TextDecoder().decode(row.data).includes(secret)));
+        }, [contents, note, 'packing.txt']);
+        expect(protectedCopies).toBe(true);
+        const reads = [];
+        peer.on('request', request => {
+            if (/\/security\/(letters|previews)/.test(request.url())) reads.push(request.url());
+        });
+        // Establish the server revision baseline including read receipts.
+        const refresh = peer.waitForResponse(r => /\/messages\/[a-f0-9]{24}\?page=1/.test(r.url()) && r.ok() && r.request().method() === 'GET');
+        await peer.reload({waitUntil:'domcontentloaded'});
+        await expect(log).toContainText(note);
+        await expect(log.getByLabel('Open photo')).toBeVisible();
+        expect((await (await refresh).json()).order.length).toBe(4);
+        expect(reads).toEqual([]);
+        await peer.context().setOffline(true);
+        await peer.reload({waitUntil:'domcontentloaded'});
+        await expect(log).toContainText(note);
+        await expect(log.getByLabel('Open photo').locator('img')).toHaveJSProperty('complete',true);
+        await expect.poll(() => log.locator('video').evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        await log.getByLabel('Preview packing.txt').click();
+        await expect(peer.getByRole('dialog',{name:'Document preview'})).toContainText(contents);
+        await peer.keyboard.press('Escape');
+        await peer.getByLabel('Back to chats').click();
+        await expect(peer.locator('.chat-row')).toContainText('packing.txt');
+        await peer.locator('.chat-row').click();
+        await expect(log).toContainText(note);
+        expect(reads).toEqual([]);
+        const next = 'after reconnect ' + randomUUID();
+        await input.fill(next);
+        await input.press('Enter');
+        await expect(page.getByRole('log')).toContainText(next);
+        const synced = peer.waitForResponse(r => /\/messages\/[a-f0-9]{24}\?page=1/.test(r.url()) && r.ok() && r.request().method() === 'GET');
+        await peer.context().setOffline(false);
+        await expect(log).toContainText(next, {timeout:15000});
+        const delta = await (await synced).json();
+        expect(delta.order.length).toBe(5);
+        expect(delta.messages.length).toBeLessThan(5);
+        await expect(log.getByText(note,{exact:true})).toHaveCount(1);
+        await peer.getByLabel('Back to chats').click();
+        await peer.getByTitle('Profile and settings').click();
+        await peer.getByRole('button',{name:/Offline storage/}).click();
+        await peer.getByLabel('Large attachments').selectOption('tap');
+        await expect(peer.getByLabel('Large attachments')).toBeEnabled();
+        await peer.getByLabel('Close profile').click();
+        await peer.reload();
+        await peer.locator('button.chat-row').filter({hasText:'Lara Dale'}).click();
+        await expect(log.getByLabel('Open photo')).toHaveCount(1);
+        await send('Gallery', 'docs/screens/sign-in.png');
+        await expect(log.getByText('Tap to download')).toBeVisible();
+        await log.getByText('Tap to download').click();
+        await expect(log.getByLabel('Open photo')).toHaveCount(2);
+        await peer.getByLabel('Back to chats').click();
+        await peer.getByTitle('Profile and settings').click();
+        await peer.getByRole('button',{name:'Sign out',exact:true}).click();
+        await peer.getByRole('dialog',{name:'Sign out of Vibely?'}).getByRole('button',{name:'Sign out',exact:true}).click();
+        await expect(peer.getByRole('heading',{name:'Welcome back'})).toBeVisible();
+        expect(await inventory()).toEqual([]);
+    } finally { await peer.close(); }
 });
