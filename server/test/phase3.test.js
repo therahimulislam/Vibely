@@ -393,6 +393,11 @@ test('device location uses a local IP lookup, identifies private networks and no
     assert.equal(locate('192.168.1.4').location,'Private network');
     assert.equal(locate('::1').location,'Local device');
     assert.equal(locate('untrusted').location,'Location unavailable');
+    // Reverse proxy fallback uses rightmost public IP only when req.ip is loopback/private.
+    assert.equal(locate.resolveClientIp({ip:'127.0.0.1',headers:{'x-forwarded-for':'1.2.3.4, 8.8.8.8, 10.0.0.2'}}),'8.8.8.8');
+    assert.equal(locate.resolveClientIp({ip:'::1',headers:{'x-real-ip':'8.8.8.8'}}),'8.8.8.8');
+    assert.equal(locate.resolveClientIp({ip:'49.37.148.92',headers:{'x-forwarded-for':'1.2.3.4'}}),'49.37.148.92');
+    assert.equal(locate.resolveClientIp({ip:'127.0.0.1',headers:{}}),'127.0.0.1');
 });
 
 test('status visibility, duplicate views, styling and expiry are enforced by the API',async()=>{
