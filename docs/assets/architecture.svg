@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="464" viewBox="0 0 1120 464" role="img" aria-label="Vibely architecture diagram showing browser PWA, Node.js and Socket.IO backend, MongoDB, Cloudinary, LiveKit Cloud, and Web Push">
+  <defs>
+    <linearGradient id="canvas" x1="0" y1="0" x2="1120" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#081a17"/>
+      <stop offset="100%" stop-color="#0d2622"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#7ee8c1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrowWarm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#ffb884" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="464" rx="24" fill="url(#canvas)" stroke="#8ef0c9" stroke-opacity="0.16" stroke-width="1.5"/>
+
+  <g font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+    <!-- Title -->
+    <text x="36" y="42" fill="#f3fff9" font-size="16" font-weight="700" letter-spacing="-0.2">System Architecture</text>
+    <text x="36" y="61" fill="#8db4aa" font-size="12">Client-side cryptography, session-bound signaling, and optional managed relay infrastructure</text>
+
+    <!-- Client Column -->
+    <rect x="36" y="88" width="290" height="316" rx="18" fill="#102f2a" stroke="#8ef0c9" stroke-opacity="0.28" stroke-width="1.2"/>
+    <text x="56" y="116" fill="#8ef0c9" font-size="11.5" font-weight="700" letter-spacing="0.8">CLIENT · BROWSER / PWA</text>
+
+    <rect x="56" y="132" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="72" y="156" fill="#f3fff9" font-size="13" font-weight="650">React 18 + Vite + Zustand</text>
+    <text x="72" y="175" fill="#9bc0b6" font-size="11.2">Grove UI, light/dark themes, wallpapers</text>
+
+    <rect x="56" y="202" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="72" y="226" fill="#f3fff9" font-size="13" font-weight="650">OpenPGP.js + WebCrypto</text>
+    <text x="72" y="245" fill="#9bc0b6" font-size="11.2">IndexedDB keys, .vibely backup</text>
+
+    <rect x="56" y="272" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="72" y="296" fill="#f3fff9" font-size="13" font-weight="650">WebRTC &amp; LiveKit Client</text>
+    <text x="72" y="315" fill="#9bc0b6" font-size="11.2">1:1 &amp; group E2EE calls, screen share</text>
+
+    <rect x="56" y="342" width="250" height="44" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="72" y="369" fill="#d7f6ea" font-size="12" font-weight="600">Service Worker · Outbox · Cache</text>
+
+    <!-- Backend Column -->
+    <rect x="415" y="88" width="290" height="316" rx="18" fill="#102f2a" stroke="#8ef0c9" stroke-opacity="0.28" stroke-width="1.2"/>
+    <text x="435" y="116" fill="#8ef0c9" font-size="11.5" font-weight="700" letter-spacing="0.8">BACKEND · NODE.JS 24</text>
+
+    <rect x="435" y="132" width="250" height="62" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="451" y="156" fill="#f3fff9" font-size="13" font-weight="650">Express REST API</text>
+    <text x="451" y="175" fill="#9bc0b6" font-size="11.2">Auth, chats, security, planning, status,</text>
+    <text x="451" y="188" fill="#9bc0b6" font-size="11.2">reminders, bookmarks, Helmet, rate limits</text>
+
+    <rect x="435" y="206" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="451" y="230" fill="#f3fff9" font-size="13" font-weight="650">Socket.IO Signaling &amp; Realtime</text>
+    <text x="451" y="249" fill="#9bc0b6" font-size="11.2">Session-bound rooms, call routing, receipts</text>
+
+    <rect x="435" y="276" width="250" height="56" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="451" y="300" fill="#f3fff9" font-size="13" font-weight="650">Workers &amp; Scheduler</text>
+    <text x="451" y="319" fill="#9bc0b6" font-size="11.2">node-cron jobs, reminders, Web Push queue</text>
+
+    <rect x="435" y="344" width="250" height="42" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="451" y="370" fill="#d7f6ea" font-size="12" font-weight="600">geoip-lite IP · Session Revoke</text>
+
+    <!-- Infrastructure Column -->
+    <rect x="794" y="88" width="290" height="316" rx="18" fill="#102f2a" stroke="#f29d61" stroke-opacity="0.3" stroke-width="1.2"/>
+    <text x="814" y="116" fill="#ffc194" font-size="11.5" font-weight="700" letter-spacing="0.8">DATA &amp; EXTERNAL SERVICES</text>
+
+    <rect x="814" y="132" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="830" y="156" fill="#f3fff9" font-size="13" font-weight="650">MongoDB (Mongoose)</text>
+    <text x="830" y="175" fill="#9bc0b6" font-size="11.2">Replica set, Socket.IO cluster mode</text>
+
+    <rect x="814" y="202" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="830" y="226" fill="#f3fff9" font-size="13" font-weight="650">LiveKit Cloud / coturn TURN</text>
+    <text x="830" y="245" fill="#9bc0b6" font-size="11.2">1:1 &amp; 32-seat managed TURN relay</text>
+
+    <rect x="814" y="272" width="250" height="58" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="830" y="296" fill="#f3fff9" font-size="13" font-weight="650">Cloudinary Storage</text>
+    <text x="830" y="315" fill="#9bc0b6" font-size="11.2">Media, encrypted payloads (up to 25 MiB)</text>
+
+    <rect x="814" y="342" width="250" height="44" rx="12" fill="#0a201c" stroke="#ffffff" stroke-opacity="0.1"/>
+    <text x="830" y="369" fill="#ffe1c9" font-size="11.2" font-weight="600">Google OAuth · Email OTP · Web Push</text>
+
+    <!-- Arrows Client -> Backend -->
+    <line x1="326" y1="162" x2="412" y2="162" stroke="#7ee8c1" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="369" y="153" text-anchor="middle" fill="#a8ebd2" font-size="10.5" font-weight="600">HTTPS REST</text>
+
+    <line x1="326" y1="234" x2="412" y2="234" stroke="#7ee8c1" stroke-width="1.8" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+    <text x="369" y="225" text-anchor="middle" fill="#a8ebd2" font-size="10.5" font-weight="600">WSS Socket</text>
+
+    <!-- Direct routed path WebRTC -> LiveKit below backend and up far-right gutter -->
+    <path d="M326 301H358Q370 301 370 313V414Q370 426 382 426H1088Q1100 426 1100 414V243Q1100 231 1088 231H1067" fill="none" stroke="#ffb884" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrowWarm)"/>
+    <text x="716" y="446" text-anchor="middle" fill="#ffc9a1" font-size="11" font-weight="600">Encrypted media streams (SRTP / E2EE frames)</text>
+
+    <!-- Arrows Backend -> Infra -->
+    <line x1="705" y1="161" x2="791" y2="161" stroke="#7ee8c1" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="748" y="152" text-anchor="middle" fill="#a8ebd2" font-size="10.5" font-weight="600">Mongoose</text>
+
+    <line x1="705" y1="231" x2="791" y2="231" stroke="#ffb884" stroke-width="1.6" marker-end="url(#arrowWarm)"/>
+    <text x="748" y="222" text-anchor="middle" fill="#ffc9a1" font-size="10.5" font-weight="600">Room tokens</text>
+
+    <line x1="705" y1="301" x2="791" y2="301" stroke="#7ee8c1" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="748" y="292" text-anchor="middle" fill="#a8ebd2" font-size="10.5" font-weight="600">Signed URLs</text>
+
+    <line x1="705" y1="364" x2="791" y2="364" stroke="#ffb884" stroke-width="1.6" marker-end="url(#arrowWarm)"/>
+    <text x="748" y="355" text-anchor="middle" fill="#ffc9a1" font-size="10.5" font-weight="600">Alerts &amp; OTP</text>
+  </g>
+</svg>
