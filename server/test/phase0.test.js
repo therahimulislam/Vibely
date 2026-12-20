@@ -508,6 +508,41 @@ test('new sessions last 30 days and renewal cannot extend their original deadlin
     }
 });
 
+test('accounts keep at most 5 active devices and evict the oldest inactive session', async () => {
+    const authService = require('../src/services/authService');
+    const email = 'five-limit@example.com';
+    await User.create({ username: 'fivelimit', name: 'Five Limit', email, password: 'test-pass', isVerified: true });
+    const logins = [];
+    for (let i = 1; i <= 5; i++) {
+        const res = await authService.login(email, 'test-pass', '127.0.0.1', 'Chrome', 'dev-' + i, {});
+        logins.push(res);
+        // Space out lastActive deterministically so dev-1 is strictly the oldest.
+        await User.updateOne(
+            { email, 'sessions.deviceId': 'dev-' + i },
+            { $set: { 'sessions.$.lastActive': new Date(Date.now() - (6 - i) * 60_000) } }
+        );
+    }
+    const before = await request('auth/sessions', logins[4].accessToken);
+    assert.equal(before.sessions.length, 5);
+
+    // 6th distinct device evicts dev-1 (oldest inactive session).
+    const sixth = await authService.login(email, 'test-pass', '127.0.0.1', 'Chrome', 'dev-6', {});
+    assert.equal(sixth.evictedSessionIds.length, 1);
+    const after = await request('auth/sessions', sixth.accessToken);
+    assert.equal(after.sessions.length, 5);
+    assert.equal(after.sessions[0].isCurrent, true);
+    await request('auth/sessions', logins[0].accessToken, undefined, 'GET', 401);
+    await request('auth/refresh', null, { refreshToken: logins[0].refreshToken }, 'POST', 401);
+    await request('auth/sessions', logins[1].accessToken, undefined, 'GET', 200);
+
+    // Re-logging in on an existing device does not evict anyone.
+    const repeat = await authService.login(email, 'test-pass', '127.0.0.1', 'Chrome', 'dev-2', {});
+    assert.equal(repeat.evictedSessionIds.length, 0);
+    const afterRepeat = await request('auth/sessions', repeat.accessToken);
+    assert.equal(afterRepeat.sessions.length, 5);
+    await request('auth/sessions', sixth.accessToken, undefined, 'GET', 200);
+});
+
 test('signup requires explicit agreement before creating a user or sending a code', async () => {
     const body = { name: 'Sam Lee', email: 'sam@example.com', password: 'test-pass' };
     for (const termsAccepted of [undefined, false, 'true']) {

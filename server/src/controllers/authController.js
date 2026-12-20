@@ -14,6 +14,12 @@ const endSessions = (req, target) => {
     rooms.emit('sessionRevoked');
     rooms.disconnectSockets(true);
 };
+const revokeEvicted = async (req, userId, evictedSessionIds) => {
+    for (const sessionId of evictedSessionIds || []) {
+        endSessions(req, io => io.in(`session:${userId}:${sessionId}`));
+        await clearPush({ user: userId, session: sessionId });
+    }
+};
 
 // POST /api/auth/signup
 exports.signup = async (req, res) => {
@@ -51,7 +57,8 @@ exports.verifyOTP = async (req, res) => {
         const { email, otp, deviceId, deviceInfo } = req.body;
         const ip = req.ip;
         const userAgent = req.headers['user-agent'];
-        const result = await authService.verifyOTP(email, otp, ip, userAgent, deviceId, deviceInfo);
+        const { evictedSessionIds, ...result } = await authService.verifyOTP(email, otp, ip, userAgent, deviceId, deviceInfo);
+        await revokeEvicted(req, result.user._id, evictedSessionIds);
         res.json(result);
     } catch (error) {
         res.status(error.statusCode || 500).json({ error: error.message });
@@ -77,7 +84,8 @@ exports.login = async (req, res) => {
         const { email, password, deviceId, deviceInfo } = req.body;
         const ip = req.ip;
         const userAgent = req.headers['user-agent'];
-        const result = await authService.login(email, password, ip, userAgent, deviceId, deviceInfo);
+        const { evictedSessionIds, ...result } = await authService.login(email, password, ip, userAgent, deviceId, deviceInfo);
+        await revokeEvicted(req, result.user._id, evictedSessionIds);
         res.json(result);
     } catch (error) {
         const response = { error: error.message };
@@ -92,7 +100,8 @@ exports.googleAuth = async (req, res) => {
         const { credential, deviceId, deviceInfo } = req.body;
         const ip = req.ip;
         const userAgent = req.headers['user-agent'];
-        const result = await authService.googleAuth(credential, ip, userAgent, deviceId, deviceInfo, req.body.termsAccepted);
+        const { evictedSessionIds, ...result } = await authService.googleAuth(credential, ip, userAgent, deviceId, deviceInfo, req.body.termsAccepted);
+        await revokeEvicted(req, result.user._id, evictedSessionIds);
         res.json(result);
     } catch (error) {
         if (error.code === 'TERMS_REQUIRED') {

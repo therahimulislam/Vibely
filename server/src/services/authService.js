@@ -12,6 +12,7 @@ const deviceLocation = require('./deviceLocation');
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const MAX_DEVICES = 5;
 const GENERIC_VERIFICATION_MESSAGE = 'If an account needs verification, a code has been sent to the email provided.';
 const PASSWORD_RESET_MESSAGE = 'If the address is registered, we will send a reset code.';
 const digestToken = token => createHash('sha256').update(token).digest('hex');
@@ -67,15 +68,30 @@ const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo
         ? user.sessions.find((session) => session.deviceId && session.deviceId === clientDeviceInfo.deviceId)
         : null;
 
+    let session;
     if (existingSession) {
         Object.assign(existingSession, sessionPayload);
-        await user.save();
-        return existingSession;
+        session = existingSession;
+    } else {
+        user.sessions.push(sessionPayload);
+        session = user.sessions[user.sessions.length - 1];
     }
 
-    user.sessions.push(sessionPayload);
+    const evictedSessionIds = [];
+    if (user.sessions.length > MAX_DEVICES) {
+        const keepId = session._id.toString();
+        const removable = user.sessions
+            .filter(s => s._id.toString() !== keepId)
+            .sort((a, b) => new Date(a.lastActive || a.createdAt || 0) - new Date(b.lastActive || b.createdAt || 0));
+        const dropIds = new Set(
+            removable.slice(0, user.sessions.length - MAX_DEVICES).map(s => s._id.toString())
+        );
+        user.sessions = user.sessions.filter(s => !dropIds.has(s._id.toString()));
+        evictedSessionIds.push(...dropIds);
+    }
+
     await user.save();
-    return user.sessions[user.sessions.length - 1];
+    return { session, evictedSessionIds };
 };
 
 const generateOTP = () => String(randomInt(100000, 1000000));
@@ -157,10 +173,10 @@ const verifyOTP = async (email, otp, ip, userAgent, deviceId, deviceInfo) => {
     await ensureUsername(user);
 
     const refreshToken = generateRefreshToken(user._id);
-    const session = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
+    const { session, evictedSessionIds } = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
     const accessToken = generateAccessToken(user._id, session._id);
 
-    return { user: user.toJSON(), accessToken, refreshToken };
+    return { user: user.toJSON(), accessToken, refreshToken, evictedSessionIds };
 };
 
 // Reset password with OTP
@@ -205,10 +221,10 @@ const login = async (email, password, ip, userAgent, deviceId, deviceInfo) => {
 
     await ensureUsername(user);
     const refreshToken = generateRefreshToken(user._id);
-    const session = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
+    const { session, evictedSessionIds } = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
     const accessToken = generateAccessToken(user._id, session._id);
 
-    return { user: user.toJSON(), accessToken, refreshToken };
+    return { user: user.toJSON(), accessToken, refreshToken, evictedSessionIds };
 };
 
 // Google OAuth
@@ -249,10 +265,10 @@ const googleAuth = async (credential, ip, userAgent, deviceId, deviceInfo, terms
     await user.save();
 
     const refreshToken = generateRefreshToken(user._id);
-    const session = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
+    const { session, evictedSessionIds } = await createSession(user, refreshToken, ip, userAgent, clientDeviceInfo);
     const accessToken = generateAccessToken(user._id, session._id);
 
-    return { user: user.toJSON(), accessToken, refreshToken };
+    return { user: user.toJSON(), accessToken, refreshToken, evictedSessionIds };
 };
 
 // Refresh access token
@@ -310,6 +326,7 @@ const revokeAllOtherSessions = (userId, sessionId) => User.updateOne(
 );
 
 module.exports = {
+    MAX_DEVICES,
     ensureUsername,
     signup,
     sendOTP,

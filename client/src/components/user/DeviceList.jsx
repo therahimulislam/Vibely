@@ -73,6 +73,8 @@ function DeviceCard({ session, onSignOut, busy }) {
     );
 }
 
+export const MAX_DEVICES = 5;
+
 export default function DeviceList({ sessions, onSignOut, onSignOutAll, busy, retry, showSummary = true }) {
     if (!sessions) {
         return <button type="button" className="account-cancel" onClick={retry}>Reload devices</button>;
@@ -91,8 +93,8 @@ export default function DeviceList({ sessions, onSignOut, onSignOutAll, busy, re
                 <div className="dv-summary">
                     <span className="dv-summary-icon"><ShieldCheck size={17} /></span>
                     <div>
-                        <strong>{sorted.length} {sorted.length === 1 ? 'active device' : 'active devices'}</strong>
-                        <p>Approximate locations come from each device’s IP address. A VPN or mobile network can shift the area.</p>
+                        <strong>{sorted.length} of {MAX_DEVICES} active devices</strong>
+                        <p>Up to {MAX_DEVICES} devices can stay signed in. Signing in on a new one signs out the oldest inactive device. Locations are approximate from IP.</p>
                     </div>
                 </div>
             )}
