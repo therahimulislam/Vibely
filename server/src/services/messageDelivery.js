@@ -16,7 +16,7 @@ const populate = id => Message.findById(id)
     .populate('reactions.userId', 'name')
     .populate({
         path: 'replyTo',
-        select: 'senderId text type fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted deletedFor expiresAt poll forwardedFrom viewOnce',
+        select: 'senderId text type inlineEncrypted fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted deletedFor expiresAt poll forwardedFrom viewOnce',
         populate: { path: 'senderId', select: 'name username avatar' },
     });
 

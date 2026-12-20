@@ -24,7 +24,7 @@ const {
 } = require('../utils/messageReadState');
 
 const MESSAGE_SENDER_FIELDS = 'name avatar username';
-const REPLY_PREVIEW_FIELDS = 'text type fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted poll forwardedFrom viewOnce expiresAt deletedFor';
+const REPLY_PREVIEW_FIELDS = 'text type inlineEncrypted fileUrl fileName publicId protectedMedia mediaFormat mediaResourceType createdAt isDeleted poll forwardedFrom viewOnce expiresAt deletedFor';
 const URL_PATTERN = /(https?:\/\/|www\.)/i;
 const cleanupTempFile = (filePath) => {
     if (filePath) {
@@ -197,8 +197,16 @@ exports.getMessages = async (req, res) => {
             ...getVisibleMessageConditions(req.userId),
         });
 
+        // Compare only the viewer's sanitized rows. Always return the authorized
+        // order so missing/deleted messages cannot be kept by a stale client.
+        const rows = sanitizeMessagesForViewer(messages.reverse(), req.userId);
+        const known = new Set((req.get('X-Vibely-History') || '').split(',').slice(0, limit));
+        const revisions = rows.map(row => createHash('sha256').update(JSON.stringify(row)).digest('base64url').slice(0, 22));
+        res.set('Cache-Control', 'private, no-store');
         res.json({
-            messages: sanitizeMessagesForViewer(messages.reverse(), req.userId),
+            messages: rows.filter((_, i) => !known.has(revisions[i])),
+            order: rows.map(row => row._id),
+            revisions,
             pagination: {
                 page,
                 limit,
