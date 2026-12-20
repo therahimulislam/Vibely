@@ -581,3 +581,66 @@ test('verifying a second device preserves the saved contact key and still blocks
         else delete globalThis.localStorage;
     }
 });
+
+test('wallpaper modes, overrides, intensity and ranges respect all 288 combinations',async()=>{
+    const {collections,palettes,ranges,empty,resolve,valid,validBook,colors,defaults}=await import('../src/wallpapers/catalog.js');
+    const book=empty();
+    const light=defaults('light');
+    assert.equal(collections.length,16);
+    assert.equal(palettes.length,18);
+    assert.equal(resolve(book,'dark','one').paletteId,'midnight-forest');
+    for (const {id:collectionId} of collections) for (const preset of palettes) {
+        const item={...light,collectionId,paletteId:preset.id};
+        const rgb=hex=>'rgb('+hex.match(/../g).map(v=>parseInt(v,16)).join(',')+')';
+        assert.ok(valid(item));
+        assert.equal(colors(item).ink,rgb(preset.pattern.slice(1)));
+        assert.equal(colors({...item,intensity:0}).ink,rgb(preset.background.slice(1)));
+    }
+    const custom={...light,paletteId:'custom',background:'#001133',pattern:'#FFFFFF'};
+    assert.equal(colors({...custom,intensity:150}).ink,'rgb(255,255,255)');
+    assert.ok(valid(custom));
+    assert.ok(!valid({...custom,pattern:'red'}));
+    for (const field of ['intensity','scale']) {
+        const [min,max]=ranges[field];
+        assert.ok(valid({...light,[field]:max}));
+        assert.ok(!valid({...light,[field]:min-1}));
+        assert.ok(!valid({...light,[field]:max+1}));
+    }
+    const chat='1234567890abcdef12345678';
+    book.chats[chat]={light:custom};
+    book.global.light={...light,collectionId:'evergreen'};
+    assert.deepEqual(resolve(book,'light',chat),custom);
+    assert.deepEqual(resolve(book,'light','two'),book.global.light);
+    delete book.chats[chat].light;
+    assert.deepEqual(resolve(book,'light',chat),book.global.light);
+    assert.ok(validBook(book));
+    assert.ok(!validBook({...book,version:0}));
+    assert.ok(!validBook({...book,chats:{bad:{light}}}));
+    assert.ok(!validBook({...book,global:[]}));
+    assert.ok(!validBook({...book,favorites:[{...custom,density:['airy']}]}));
+    assert.ok(!validBook({...book,favorites:[{...custom,density:'bad'}]}));
+});
+
+test('wallpaper art is deterministic with distinct density editions and wrapped corners',async()=>{
+    const {collections,densities}=await import('../src/wallpapers/catalog.js');
+    const {tiers,art}=await import('../scripts/wallpapers/plates.mjs');
+    const {copies,distance,place}=await import('../scripts/wallpapers/pattern.mjs');
+    assert.deepEqual(copies({x:1,y:2047,r:4}),[[1,2047],[1,-1],[2049,2047],[2049,-1]]);
+    assert.equal(distance({x:0,y:2},{x:2045,y:2046}),25);
+    const sets=new Set();
+    for (const group of collections) {
+        const names=tiers(group.id);
+        sets.add([...names[0]].sort().join(','));
+        for (const n of names.flat()) assert.doesNotMatch(art[n],/<(text|image|script)\b/);
+    }
+    assert.equal(sets.size,collections.length);
+    const layers=tiers(collections[0].id);
+    assert.ok(layers[0].length>=80);
+    const make=key=>place(collections[0],layers,key);
+    const classic=make('classic');
+    assert.deepEqual(classic,make('classic'));
+    for (const [key,factor] of Object.entries(densities)) {
+        const result=make(key);
+        assert.ok(Math.abs(result.length-classic.length*factor)<2);
+    }
+});
