@@ -529,3 +529,30 @@ test('history revisions merge only confirmed rows, discard deletions and reject 
     response = { messages:[], order:['2'], revisions:['unknown'] };
     await assert.rejects(syncHistory('A',1,saved), /Incomplete history/);
 });
+
+test('gallery downloads use dated Vibely names while document uploads preserve the source', async () => {
+    const {galleryFile, attachmentLabel} = await vite.ssrLoadModule('/src/utils/media.js');
+    const now = new Date(2026, 11, 20, 13, 40, 25);
+    const photo = new File(['same bytes'],'private holiday.jpeg',{type:'image/jpeg'});
+    const first = galleryFile(photo,'image',now);
+    assert.equal(first.name,'IMG-20261220-134025-VB0001.jpg');
+    assert.equal(await first.text(),await photo.text());
+    assert.equal(first.type,photo.type);
+    const clip = new File(['encoded'],'original.mp4',{type:'video/webm'});
+    assert.equal(galleryFile(clip,'video',now).name,'VID-20261220-134025-VB0002.webm');
+    assert.equal(galleryFile(clip,'document',now),clip);
+    assert.equal(galleryFile(photo,'document',now),photo);
+    assert.equal(attachmentLabel('image',photo.name),'Photo');
+    assert.equal(attachmentLabel('document',photo.name),photo.name);
+    assert.equal(galleryFile(photo,'image',new Date(2026,11,21,1,2,3)).name,'IMG-20261221-010203-VB0001.jpg');
+});
+
+test('clock formats midnight and afternoon in the selected hour cycle without changing time zones', async () => {
+    const {clockFormatter} = await vite.ssrLoadModule('/src/utils/formatters.js');
+    const midnight = '2026-12-20T00:05:00Z';
+    const digits = value => value.match(/\d+:\d+/)?.[0];
+    assert.equal(digits(clockFormatter('24','time','UTC')(midnight)),'00:05');
+    assert.equal(digits(clockFormatter('12','time','UTC')(midnight)),'12:05');
+    assert.equal(digits(clockFormatter('24','time','America/New_York')(midnight)),'19:05');
+    assert.equal(digits(clockFormatter('12','time','America/New_York')(midnight)),'7:05');
+});

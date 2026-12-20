@@ -54,6 +54,11 @@ test('resizing keeps the active group open, preserves its draft and supports dar
     await expect(page.getByRole('searchbox')).toBeHidden();
     await expect(page.getByRole('button', { name: 'Record a voice message' })).toBeInViewport();
     await capture(page, 'mobile-dark');
+    await history.locator('.message-touch').filter({hasText:'Perfect, see you at Gate 3'}).getByTitle('Message details').click();
+    const groupInfo = page.getByRole('dialog',{name:'Message details'});
+    await expect(groupInfo.locator('.group-receipt h3')).toHaveText([/Seen.*of 5/, /Delivered.*of 5/]);
+    await expect(groupInfo.getByRole('region',{name:'Seen'}).getByRole('listitem')).toHaveCount(5);
+    await page.keyboard.press('Escape');
     const input = page.getByRole('textbox', { name: 'Message', exact: true });
     await input.fill('I can bring one');
     await expect(page.getByLabel('Send message', {exact:true})).toBeInViewport();
@@ -784,6 +789,15 @@ test('group planning keeps review private and reconfirms changes across two devi
         await expect(recap.getByLabel('Remind me')).toHaveValue('30');
         expect(seen).toHaveLength(0);
 
+        // Editing an encrypted plan requires a key for every member of Weekend Club.
+        await Promise.all(['ayaan','ira','kabir','tara'].map(async username => {
+            const device = await browser.newPage();
+            try {
+                const ready = device.waitForResponse(r=>r.url().endsWith('/security/key') && r.ok() && r.request().method()==='POST');
+                await signIn(device,username);
+                await ready;
+            } finally { await device.close(); }
+        }));
         await signIn(peer, 'mira');
         await peer.getByRole('button', {name:/Weekend Club/}).click();
         await btn(peer,'Group plan').click();
@@ -1265,8 +1279,15 @@ test('view once photos open for the recipient and stay closed on a second visit'
         await expect(page.getByRole('dialog',{name:'View once'})).toHaveCount(0);
         await capture(page,'one-time-photo');
         await page.getByLabel('Send message').click();
-        const card=peer.getByRole('log').getByRole('button',{name:/View once · 10s|Already viewed/}).last();
+        const card=peer.getByRole('log').getByRole('button',{name:/Unseen · 10s|Already seen/}).last();
         await expect(card).toBeEnabled();
+        const senderCard=page.getByRole('log').locator('.once-card').last();
+        await expect(senderCard).toContainText('Unseen');
+        const received=peer.locator('.message-touch').filter({has:peer.locator('.once-card')}).last();
+        await expect(received.getByTitle('Message details')).toHaveCount(0);
+        await expect(received.getByTitle('Info')).toHaveCount(0);
+        await received.locator('.bubble-time').click();
+        await expect(peer.getByRole('dialog',{name:'Message details'})).toHaveCount(0);
         await card.click();
         const viewer=peer.getByRole('dialog',{name:'View once'});
         await expect(viewer).toBeVisible();
@@ -1275,8 +1296,18 @@ test('view once photos open for the recipient and stay closed on a second visit'
         await peer.evaluate(()=>window.dispatchEvent(new Event('blur')));
         await expect(viewer).toHaveCount(0);
         await expect(card).toBeDisabled();
+        await expect(card).toContainText('Already seen');
+        await expect(senderCard).toContainText('Opened');
+        await senderCard.locator('xpath=ancestor::div[contains(@class,"message-touch")]').getByTitle('Message details').click();
+        const senderInfo=page.getByRole('dialog',{name:'Message details'});
+        await expect(senderInfo).toContainText('Sent');
+        await expect(senderInfo.locator('.receipt-event dt')).toHaveText(['Opened','Seen','Delivered']);
+        await expect(senderInfo.locator('.receipt-event time')).toHaveCount(3);
+        await expect(senderInfo.locator('.message-image,video,.once-card')).toHaveCount(0);
+        await page.keyboard.press('Escape');
         await expect(peer.getByRole('dialog',{name:'Message options'})).toHaveCount(0);
         await peer.getByLabel('Back to chats').click();
+        await expect(peer.getByRole('button',{name:/Riya Sen/})).toContainText('Already seen');
         await peer.getByRole('button',{name:/Riya Sen/}).click();
         await expect(card).toBeDisabled();
     } finally {await peer.close();}
@@ -1391,6 +1422,7 @@ test('two new people approve a request, react, inspect seen times and manage pin
         await bubble.click({button:'right'});
         const menu=peer.getByRole('dialog',{name:'Message options'});
         await expect(menu).toBeVisible();
+        await expect(menu.getByText('Message details')).toHaveCount(0);
         await capture(peer,'message-options');
         await menu.getByRole('button',{name:'More reactions'}).click();
         await menu.getByLabel('Find an emoji').fill('coffee');
@@ -1401,9 +1433,12 @@ test('two new people approve a request, react, inspect seen times and manage pin
         const row=page.getByRole('log').locator('.message-touch').filter({hasText:'Meet at the fountain'});
         await row.getByTitle('Message details').click();
         const info=page.getByRole('dialog',{name:'Message details'});
-        await expect(info).toContainText('Seen by 1 of 1');
-        await expect(info).toContainText('Alex Soto');
-        await expect(info).toContainText(/Seen · .*\d\d:\d\d/);
+        await expect(info.getByLabel('Message content')).toContainText('Meet at the fountain');
+        await expect(info.getByText('Seen by Alex Soto',{exact:true})).toBeVisible();
+        await expect(info.getByRole('progressbar')).toHaveCount(0);
+        await expect(info).not.toContainText(/Seen by \d+ of \d+/);
+        await expect(info.locator('.receipt-event dt')).toHaveText(['Seen','Delivered']);
+        await expect(info.locator('.receipt-event time')).toHaveCount(2);
         await capture(page,'seen-time');
         await page.keyboard.press('Escape');
         await bubble.click({button:'right'});
@@ -1902,8 +1937,8 @@ test('contact details open chat actions, shared content, alerts and mutual group
     await expect(page.locator('.thread-header')).toContainText('Weekend Club');
     await expect(panel).toHaveCount(0);
 });
-test('contact details save contacts and open the correct pinned message and link', async ({page}) => {
-    await signIn(page,'riya');
+test('contact details save contacts and open the correct pinned message and link', async ({page,browser}) => {
+    await Promise.all([signIn(page,'riya'), enrollRecipient(browser,'kabir')]);
     await page.locator('.chat-row').filter({hasText:'Kabir Bose'}).click();
     const input = page.getByRole('textbox',{name:'Message',exact:true});
     await input.fill('Meet here https://example.com/park');
@@ -2616,11 +2651,15 @@ test('startup shows app skeleton, hides decrypting copy, and previews sent photo
         await expect.poll(() => page.getByAltText('Full size').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
         const photoDownload = page.waitForEvent('download');
         await page.getByLabel('Download photo').click();
-        expect((await photoDownload).suggestedFilename()).toBe('shared-shot.png');
+        const galleryName = (await photoDownload).suggestedFilename();
+        expect(galleryName).toMatch(/^IMG-\d{8}-\d{6}-VB\d{4,}\.png$/);
         await page.keyboard.press('Escape');
         await expect(peerHistory.getByLabel('Open photo')).toBeVisible();
         await peerHistory.getByLabel('Open photo').click();
         await expect.poll(() => peer.getByAltText('Full size').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+        const receivedPhoto = peer.waitForEvent('download');
+        await peer.getByLabel('Download photo').click();
+        expect((await receivedPhoto).suggestedFilename()).toBe(galleryName);
         await peer.keyboard.press('Escape');
 
         // 4. Sending encrypted TXT and PDF documents shows inline preview, modal viewer, and download on both sides.
@@ -2887,6 +2926,21 @@ test('offline call rings when callee comes online with ringtone, and second brow
     }
 });
 
+function recordClip(page) {
+    return page.evaluate(async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({video:true});
+        const recorder = new MediaRecorder(stream,{mimeType:'video/webm'});
+        const data = new Promise(resolve => {
+            recorder.ondataavailable = async e => resolve([...new Uint8Array(await e.data.arrayBuffer())]);
+        });
+        recorder.start();
+        await new Promise(resolve => setTimeout(resolve, 900));
+        recorder.stop();
+        stream.getTracks().forEach(track => track.stop());
+        return data;
+    });
+}
+
 test('offline library restores encrypted history, gallery and downloads on a phone and syncs changes', async ({ page, browser }) => {
     test.skip(process.env.VIBELY_TEST_BUILD !== '1', 'Requires the built offline shell');
     test.setTimeout(60000);
@@ -2900,12 +2954,19 @@ test('offline library restores encrypted history, gallery and downloads on a pho
         peer.on('request', r => { if (r.url().endsWith('/messages/seen')) receipts.push(r); });
         const log = peer.getByRole('log');
         const input = page.getByRole('textbox',{name:'Message',exact:true});
-        const note = 'offline message ' + randomUUID();
+        const note = 'offline message ' + randomUUID() + ' https://example.com/park, www.example.org/trip.';
         await input.fill(note);
         await input.press('Enter');
         await expect(peer.locator('button.chat-row')).toContainText(note.slice(0, 28));
         await warmed;
         expect(receipts).toEqual([]);
+        await page.locator('.message-touch').filter({hasText:note}).getByTitle('Message details').click();
+        const pending = page.getByRole('dialog',{name:'Message details'});
+        await expect(pending.locator('.receipt-event').first()).toContainText('—');
+        await expect(pending.locator('.receipt-event').last().locator('time')).toBeVisible();
+        await expect(pending).not.toContainText('Seen by');
+        await expect(pending.getByRole('progressbar')).toHaveCount(0);
+        await page.keyboard.press('Escape');
         await peer.locator('.chat-row').filter({hasText:'Lara Dale'}).click();
         await expect(log).toContainText(note);
         const send = async (kind, file) => {
@@ -2917,23 +2978,42 @@ test('offline library restores encrypted history, gallery and downloads on a pho
         };
         await send('Gallery','docs/screens/sign-in.png');
         await expect(log.getByLabel('Open photo')).toBeVisible();
-        const clip = await page.evaluate(async () => {
-            const stream = await navigator.mediaDevices.getUserMedia({video:true});
-            const recorder = new MediaRecorder(stream,{mimeType:'video/webm'});
-            const data = new Promise(resolve => {
-                recorder.ondataavailable = async e => resolve([...new Uint8Array(await e.data.arrayBuffer())]);
-            });
-            recorder.start();
-            await new Promise(resolve => setTimeout(resolve, 900));
-            recorder.stop();
-            stream.getTracks().forEach(track => track.stop());
-            return data;
-        });
+        const clip = await recordClip(page);
         await send('Gallery',{name:'movie.webm',mimeType:'video/webm',buffer:Buffer.from(clip)});
         await expect(log.getByLabel('Play video')).toBeVisible({timeout:15000});
         const contents = 'A private document ' + randomUUID();
         await send('Document',{name:'packing.txt', mimeType:'text/plain', buffer:Buffer.from(contents)});
         await expect(log.getByLabel('Preview packing.txt')).toBeVisible();
+        const details = page.getByRole('dialog',{name:'Message details'});
+        const openDetails = async label => {
+            await page.getByRole('log').locator('.message-touch').filter({has:page.getByLabel(label)}).getByTitle('Message details').click();
+            await expect(details.locator('.message-times')).toContainText('Sent');
+            await expect(details.getByLabel('Message content')).toContainText('You');
+        };
+        await openDetails('Open photo');
+        await expect.poll(() => details.locator('.message-image img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+        await details.getByLabel('Open photo').click();
+        await expect(page.getByRole('dialog',{name:'Photo viewer'})).toBeVisible();
+        await page.keyboard.press('Escape');
+        await details.getByLabel('Close Message details').click();
+        await openDetails('Play video');
+        await details.getByLabel('Play video').click();
+        await expect.poll(() => details.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(0);
+        await page.keyboard.press('Escape');
+        await openDetails('Preview packing.txt');
+        await expect(details.locator('.file-cover')).toContainText(contents);
+        await details.getByLabel('Preview packing.txt').click();
+        await expect(page.getByRole('dialog',{name:'Document preview'})).toContainText(contents);
+        await page.keyboard.press('Escape');
+        await details.getByLabel('Close Message details').click();
+        await page.context().setOffline(true);
+        await page.getByRole('log').locator('.message-touch').filter({hasText:note}).getByTitle('Message details').click();
+        await expect(details.getByLabel('Message content')).toContainText(note);
+        await expect(details.locator('.message-times')).toContainText(/Sent.*\d/);
+        await expect(details.getByRole('alert')).toContainText('Delivery details unavailable');
+        await page.context().setOffline(false);
+        await expect(details.locator('.receipt-event time')).toHaveCount(2);
+        await page.keyboard.press('Escape');
         await peer.evaluate(() => navigator.serviceWorker.ready.then(() => true));
         const inventory = () => peer.evaluate(async () => {
             const db = await new Promise(resolve => {
@@ -2981,9 +3061,46 @@ test('offline library restores encrypted history, gallery and downloads on a pho
         await expect(log).toContainText(note);
         await expect(log.getByLabel('Open photo').locator('img')).toHaveJSProperty('complete',true);
         await expect.poll(() => log.locator('video').evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        await expect(log.getByTitle('Message details')).toHaveCount(0);
         await log.getByLabel('Preview packing.txt').click();
         await expect(peer.getByRole('dialog',{name:'Document preview'})).toContainText(contents);
         await peer.keyboard.press('Escape');
+        const videoDownload = peer.waitForEvent('download');
+        await log.getByLabel('Download video').click();
+        expect((await videoDownload).suggestedFilename()).toMatch(/^VID-\d{8}-\d{6}-VB\d{4,}\.(mp4|webm)$/);
+        await peer.getByLabel('Search conversation',{exact:true}).first().click();
+        const search = peer.getByRole('search',{name:'Search conversation'});
+        await search.getByRole('button',{name:'Media',exact:true}).click();
+        const hits = search.locator('.search-hits');
+        await expect(hits.locator('button')).toHaveCount(2);
+        await expect.poll(() => hits.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+        await expect.poll(() => hits.locator('video').evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        await expect(hits).toHaveText('');
+        await search.getByRole('button',{name:'Files',exact:true}).click();
+        await expect(hits).toContainText('packing.txt');
+        await search.getByRole('button',{name:'All',exact:true}).click();
+        await search.getByRole('searchbox').fill('offline message');
+        await expect(hits).toContainText(note);
+        await search.getByLabel('Close search').click();
+        await peer.locator('.thread-identity').click();
+        const panel = peer.locator('dialog.chat-info');
+        await expect(panel.locator('.library-strip img')).toBeVisible();
+        await expect(panel.locator('.library-strip video')).toBeVisible();
+        await panel.getByText('Media, files & links').click();
+        await panel.getByRole('button',{name:'Photos'}).click();
+        await panel.getByLabel(/Open photo ·/).click();
+        await expect(panel.getByRole('dialog',{name:'Photo viewer'}).locator('img')).toHaveJSProperty('complete',true);
+        await panel.getByLabel('Close photo').click();
+        await panel.getByRole('button',{name:'Videos'}).click();
+        await panel.getByLabel(/Play video ·/).click();
+        await expect.poll(() => panel.locator('video[controls]').evaluate(v => v.videoWidth)).toBeGreaterThan(0);
+        await panel.getByLabel('Close video').click();
+        await panel.getByRole('button',{name:'Links 2'}).click();
+        await expect(panel.getByRole('link',{name:/example.com/})).toHaveAttribute('href','https://example.com/park');
+        await expect(panel.getByRole('link',{name:/example.org/})).toHaveAttribute('href','https://www.example.org/trip');
+        await panel.getByRole('button',{name:'Files 1'}).click();
+        await expect(panel.getByRole('link',{name:/packing.txt/})).toHaveAttribute('download','packing.txt');
+        await panel.getByLabel('Close panel').click();
         await peer.getByLabel('Back to chats').click();
         await expect(peer.locator('.chat-row')).toContainText('packing.txt');
         await peer.locator('.chat-row').click();
@@ -3020,4 +3137,114 @@ test('offline library restores encrypted history, gallery and downloads on a pho
         await expect(peer.getByRole('heading',{name:'Welcome back'})).toBeVisible();
         expect(await inventory()).toEqual([]);
     } finally { await peer.close(); }
+});
+
+test('group library shows an encrypted photo and its caption link on another device', async ({page,browser}) => {
+    const peer = await browser.newPage({viewport:{width:375,height:800}});
+    const member = await browser.newPage();
+    try {
+        await Promise.all([page,peer,member].map(async (device,i) => {
+            const ready = device.waitForResponse(r => r.url().endsWith('/security/key') && r.ok() && r.request().method()==='POST');
+            await signIn(device,['mona','gina','elle'][i],/Test club/);
+            await ready;
+        }));
+        for (const device of [page,peer]) await device.locator('button.chat-row').filter({hasText:'Test club'}).click();
+        const input = page.getByRole('textbox',{name:'Message',exact:true});
+        await input.fill('Meet here https://example.com/gallery');
+        const choose = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button',{name:'Gallery',exact:true}).click();
+        await (await choose).setFiles('docs/screens/sign-in.png');
+        await page.getByLabel('Send message').click();
+        await expect(peer.getByRole('log').getByLabel('Open photo')).toBeVisible();
+        await peer.locator('.thread-identity').click();
+        const panel = peer.locator('dialog.chat-info');
+        await expect(panel.locator('.library-strip img')).toBeVisible();
+        await panel.getByText('Media, files & links').click();
+        await expect(panel.getByRole('button',{name:'Media 1'})).toBeVisible();
+        await panel.getByRole('button',{name:'Links 1'}).click();
+        await expect(panel.getByRole('link',{name:/example.com/})).toHaveAttribute('href','https://example.com/gallery');
+    } finally { await peer.close(); await member.close(); }
+});
+
+test('view once video openings are independent and update group details live', async ({page,browser}) => {
+    const peer = await browser.newPage({viewport:{width:375,height:800}});
+    const member = await browser.newPage();
+    try {
+        await Promise.all([page,peer,member].map(async (device,i) => {
+            const ready = device.waitForResponse(r => r.url().endsWith('/security/key') && r.ok() && r.request().method()==='POST');
+            await signIn(device,['mona','gina','elle'][i],/Test club/);
+            await ready;
+            await device.locator('button.chat-row').filter({hasText:'Test club'}).click();
+        }));
+        const clip = await recordClip(page);
+        const choose = page.waitForEvent('filechooser');
+        await page.getByTitle('Attach file').click();
+        await page.getByRole('button',{name:'Gallery',exact:true}).click();
+        await (await choose).setFiles({name:'movie.webm',mimeType:'video/webm',buffer:Buffer.from(clip)});
+        await page.getByLabel('View once',{exact:true}).click();
+        await page.getByLabel('Send message').click();
+        const card = device => device.getByRole('log').locator('.once-card').last();
+        await expect(card(peer)).toContainText('Unseen');
+        await expect(card(member)).toContainText('Unseen');
+        await page.route('**/messages/*/info', async route => {
+            const response = await route.fetch();
+            const json = await response.json();
+            const {readBy,pendingReaders} = json.messageInfo;
+            for (const person of [...readBy.map(r=>r.user), ...pendingReaders]) {
+                person.avatar = person.name === 'Gina Sky' ? '/grove.svg' : 'data:image/png;base64,AA==';
+            }
+            await route.fulfill({response,json});
+        });
+        await page.locator('.message-touch').filter({has:page.locator('.once-card')}).last().getByTitle('Message details').click();
+        const details = page.getByRole('dialog',{name:'Message details'});
+        const opened = details.getByRole('region',{name:'Opened'});
+        await expect(details.locator('.group-receipt h3')).toHaveText([/Opened.*0 of 2/, /Seen.*2 of 2/, /Delivered.*2 of 2/]);
+        await expect(opened.locator('time')).toHaveCount(0);
+        await expect.poll(()=>details.locator('.group-receipt .v-avatar img').evaluateAll(images =>
+            images.filter(img=>img.naturalWidth > 0).length)).toBe(3);
+        await expect(details.locator('.group-receipt .v-avatar').filter({hasText:'EL'})).toHaveCount(3);
+        await expect(details.locator('.group-receipt time')).toHaveCount(4);
+        const open = async device => {
+            await card(device).click();
+            const viewer = device.getByRole('dialog',{name:'View once'});
+            await expect.poll(()=>viewer.locator('video').evaluate(v=>v.videoWidth)).toBeGreaterThan(0);
+            await viewer.getByLabel('Close view once').click();
+            await expect(card(device)).toContainText('Already seen');
+            await expect(card(device)).toBeDisabled();
+        };
+        await open(peer);
+        await expect(opened).toContainText('1 of 2');
+        await expect(opened.locator('li').filter({hasText:'Gina Sky'}).locator('time')).toBeVisible();
+        await expect(opened.locator('li').filter({hasText:'Elle Lee'})).toContainText('—');
+        await expect(card(member)).toContainText('Unseen');
+        await open(member);
+        await expect(opened).toContainText('2 of 2');
+        await page.keyboard.press('Escape');
+        await expect(card(page)).toContainText('Sent');
+    } finally { await peer.close(); await member.close(); }
+});
+
+test('account clock switches chat timestamps and persists after refresh',async({page})=>{
+    await signIn(page,'riya');
+    await page.getByRole('button',{name:/Weekend Club/}).click();
+    const sent = page.locator('.message-touch').filter({hasText:'Perfect, see you at Gate 3'}).getByTitle('Message details');
+    const change = async mode => {
+        await page.getByTitle('Profile and settings').click();
+        const choice = page.getByRole('group',{name:'Time format'}).getByRole('button',{name:mode+'-hour'});
+        await choice.click();
+        await expect(choice).toHaveAttribute('aria-pressed','true');
+        await page.getByLabel('Close profile').click();
+    };
+    await change('24');
+    await expect(sent).not.toContainText(/AM|PM/i);
+    await change('12');
+    await expect(sent).toContainText(/AM|PM/i);
+    await sent.click();
+    await expect(page.locator('.message-times')).toContainText(/AM|PM/i);
+    await page.reload();
+    await expect(sent).toContainText(/AM|PM/i);
+    await change('24');
+    await expect(sent).toHaveText(/\d\d:\d\d/);
+    await expect(sent).not.toContainText(/AM|PM/i);
 });
