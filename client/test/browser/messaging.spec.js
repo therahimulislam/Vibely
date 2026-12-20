@@ -650,7 +650,15 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         const firstCamera = await camera();
         expect(firstCamera.width).toBeGreaterThanOrEqual(1280);
         await page.getByLabel('Flip',{exact:true}).click();
-        await expect.poll(async() => (await camera()).deviceId).not.toEqual(firstCamera.deviceId);
+        const lenses = page.locator('.vc-panel .vc-row');
+        await expect(lenses).toHaveCount(3);
+        const ids = await page.evaluate(async()=> (await navigator.mediaDevices.enumerateDevices())
+            .filter(d=>d.kind==='videoinput').map(d=>d.deviceId));
+        await lenses.last().click();
+        await expect.poll(async() => (await camera()).deviceId).toEqual(ids[2]);
+        await page.getByLabel('Flip',{exact:true}).click();
+        await lenses.nth(1).click();
+        await expect.poll(async() => (await camera()).deviceId).toEqual(ids[1]);
         await page.getByLabel('Effects', {exact:true}).click();
         for (const name of ['Warm','Lagoon','Natural']) {
             const choice = page.getByRole('button',{name,exact:true});
@@ -668,6 +676,48 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await expect(entry).toBeInViewport({ratio:1});
     } finally {
         await context.close();
+    }
+});
+
+test('video call expands from two to three without interrupting the original streams',async({page,browser})=>{
+    test.setTimeout(55000);
+    const peer=await browser.newPage();
+    const guest=await browser.newPage();
+    try {
+        await Promise.all([signIn(page,'riya'),signIn(peer,'tara'),signIn(guest,'mira')]);
+        await page.setViewportSize({width:375,height:812});
+        await page.getByRole('button',{name:/Tara Roy/}).click();
+        await page.getByTitle('Video call',{exact:true}).click();
+        await page.getByRole('button',{name:'Start video call'}).click();
+        await peer.getByRole('button',{name:'Accept',exact:true}).click();
+        const stage=page.locator('.vc-stage');
+        await expect(stage.locator('.vc-tile video')).toBeVisible();
+        await expect.poll(()=>stage.evaluate(el=>el.offsetHeight===innerHeight)).toBe(true);
+        await stage.click();
+        await expect(page.locator('.vc-room')).toHaveAttribute('data-quiet','true');
+        await stage.click();
+        await page.getByRole('button',{name:'Add people'}).click();
+        await page.getByLabel('Search people to invite').fill('Mira');
+        await page.locator('.vc-row').filter({hasText:'Mira Shah'}).click();
+        await guest.getByRole('button',{name:'Join',exact:true}).click();
+        await page.getByLabel('Close panel').click();
+        for (const view of [page,peer,guest]) {
+            await expect.poll(()=>view.locator('.vc-grid video').evaluateAll(v=>v.filter(el=>el.videoWidth>0).length),
+                {timeout:12000}).toBe(3);
+        }
+        const [first,second,last] = await stage.locator('.vc-tile').evaluateAll(tiles=>tiles.map(t=>t.getBoundingClientRect().toJSON()));
+        expect(first.top).toBe(second.top);
+        expect(last.left).toBe(first.left);
+        expect(last.right).toBe(second.right);
+        await guest.keyboard.press('Shift');
+        await guest.getByLabel('End call',{exact:true}).click();
+        await expect(stage.locator('video')).toHaveCount(2);
+        await page.keyboard.press('Shift');
+        await page.getByLabel('End call',{exact:true}).click();
+        await expect(peer.locator('.vc-room')).toHaveCount(0);
+    } finally {
+        await peer.close();
+        await guest.close();
     }
 });
 

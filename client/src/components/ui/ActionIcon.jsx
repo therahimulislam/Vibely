@@ -26,9 +26,14 @@ const icons = {
     videoOff: <path d="M8.5 5.8H12q3.3 0 3.3 3.3v3.6m0-2.2 5-3.3q1.2-.7 1.2.7V16m-6.6.6q-.7 1.6-3 1.6H5.8q-3.3 0-3.3-3.3V9q0-2.2 1.5-2.9M2.6 2.6l18.8 18.8"/>,
     sound: <path d="M3 9h3l4.4-3.7q1.1-.9 1.1.5v12.4q0 1.4-1.1.5L6 15H3zM15 9a4.3 4.3 0 0 1 0 6m3-9a8.5 8.5 0 0 1 0 12"/>,
     silent: <path d="M3 9h3l4.4-3.7q1.1-.9 1.1.5v12.4q0 1.4-1.1.5L6 15H3zM16 9.5l5 5m0-5-5 5"/>,
+    invite: <>
+        <circle cx="9" cy="7" r="4" fill="currentColor" stroke="none"/>
+        <path fill="currentColor" stroke="none" d="M1.5 18.8c0-3.8 3.5-6 7.5-6s7.5 2.2 7.5 6c0 1.6-1.4 2.2-3.2 2.2H4.7c-1.8 0-3.2-.6-3.2-2.2Z"/>
+        <path d="M19 6.5v7m-3.5-3.5h7" strokeWidth="2.2"/>
+    </>,
     flip: <>
         <path d="M2.8 10A9.4 9.4 0 0 1 19 5.8l1.1 1.3m0-4.4v4.4h-4.4M21.2 14A9.4 9.4 0 0 1 5 18.2l-1.1-1.3m0 4.4v-4.4h4.4"/>
-        <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>
+        <circle cx="12" cy="12" r="4.1"/><path d="M10.4 11.6q.2-1.1 1.3-1.3" strokeWidth="1.4"/>
     </>,
     effects: <>
         <path d="M10 3.5C11.3 10 12 11 18 12.5c-6 1.4-6.7 2.5-8 9-1.3-6.5-2-7.6-8-9C8 11 8.7 10 10 3.5Z" fill="currentColor" strokeWidth="1.1"/>

@@ -63,10 +63,12 @@ export function createCallMedia(replace, notify) {
             try {
                 if (switchDevice || recover) {
                     const settings = old.getSettings();
-                    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+                    const list = await cameras();
                     if (!current()) return;
                     const index = list.findIndex(d=>d.deviceId===settings.deviceId);
-                    const device = list[(index+1)%list.length];
+                    const device = typeof switchDevice==='string' ? list.find(d=>d.deviceId===switchDevice)
+                        : list.length>1 ? list[(index+1)%list.length] : null;
+                    if (typeof switchDevice==='string' && !device) throw Error('Camera disconnected');
                     const open = async constraints => {
                         const stream = await navigator.mediaDevices.getUserMedia({audio:false,video:{...hdVideo,...constraints}});
                         return stream.getVideoTracks()[0];
@@ -76,18 +78,18 @@ export function createCallMedia(replace, notify) {
                     } else {
                         if (list.length < 2 && !settings.facingMode) return toast('No other camera found.');
                         facing = (settings.facingMode || facing) === 'user' ? 'environment' : 'user';
-                        const video = settings.facingMode || !device ? {facingMode:{exact:facing}} : {deviceId:{exact:device.deviceId}};
+                        const video = !device ? {facingMode:{exact:facing}} : {deviceId:{exact:device.deviceId}};
                         try {
                             source = await open(video);
                         } catch (error) {
                             // Some mobile devices cannot open both lenses at once.
-                            if (!current() || !settings.facingMode || !['NotReadableError','AbortError'].includes(error.name)) throw error;
+                            if (!current() || !['NotReadableError','AbortError'].includes(error.name)) throw error;
                             old.stop();
                             try {
                                 source = await open(video);
                             } catch {
                                 if (!current()) return;
-                                source = await open({facingMode:settings.facingMode});
+                                source = await open(settings.deviceId ? {deviceId:{exact:settings.deviceId}} : {facingMode:settings.facingMode});
                                 toast('Other camera unavailable. Restored your camera.');
                             }
                         }
@@ -200,7 +202,13 @@ export function createCallMedia(replace, notify) {
         useCallStore.setState({sharingAudio:track.enabled});
     }
 
-    return {dispose,toggleAudio,toggleVideo,toggleScreenShare,toggleSharedAudio,selectCamera,
+    async function cameras() {
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
+        return devices.filter(d=>d.kind==='videoinput' && d.deviceId);
+    }
+
+    return {cameras,activeCamera:()=>(original || state().localStream)?.getVideoTracks()[0]?.getSettings().deviceId,
+        dispose,toggleAudio,toggleVideo,toggleScreenShare,toggleSharedAudio,selectCamera,
         hasDisplayAudio:()=>!!display?.getAudioTracks().length,
-        switchCamera:()=>selectCamera(state().cameraEffect,true)};
+        switchCamera:(id=true)=>selectCamera(state().cameraEffect,id)};
 }

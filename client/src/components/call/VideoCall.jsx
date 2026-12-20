@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,
     Users,VideoOff,Volume2,X,ShieldCheck,Signal,Maximize2,Check,Lock } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
+import useChatStore from '../../store/useChatStore';
+import {getSocket} from '../../hooks/useSocket';
 import useWebRTC, {setVisiblePeers} from '../../hooks/useWebRTC';
 import useAuthStore from '../../store/useAuthStore';
 import { startRingback, stopRingback } from '../../utils/audio';
@@ -41,24 +43,25 @@ function DraggablePiP({
     const posRef = useRef(pos);
     const pipRef = useRef(null);
 
-    /** On first mount initialise to top-right */
+    const corner = useRef({right:true,bottom:false});
     useEffect(() => {
         const snap = () => {
             if (!containerRef.current) return;
-            const { width } = containerRef.current.getBoundingClientRect();
-            const x = width - pipW - 12;
-            setPos({ x, y: 12 });
-            posRef.current = { x, y: 12 };
+            const {width,height} = containerRef.current.getBoundingClientRect();
+            const {right,bottom} = corner.current;
+            posRef.current = snapCorner(right?width:0,bottom?height:0,width,height,pipW,pipH);
+            setPos(posRef.current);
         };
-        snap();
-        window.addEventListener('resize', snap);
-        return () => window.removeEventListener('resize', snap);
+        const observer = new ResizeObserver(snap);
+        observer.observe(containerRef.current);
+        return () => observer.disconnect();
     }, []);
 
     const doSnap = useCallback((rawX, rawY) => {
         if (!containerRef.current) return;
         const { width, height } = containerRef.current.getBoundingClientRect();
         const snapped = snapCorner(rawX, rawY, width, height, pipW, pipH);
+        corner.current = {right:rawX>=width/2,bottom:rawY>=height/2};
         setIsAnimating(true);
         setPos(snapped);
         posRef.current = snapped;
@@ -245,14 +248,14 @@ function Portrait({person}) {
     </div>;
 }
 
-function Tile({person, local, focus, multiple, calling}) {
+function Tile({person, local, focus, multiple, calling, span}) {
     const ref = useRef(null);
     const videoCall = useCallStore(state=>state.callType==='video');
     const show = person.stream?.getVideoTracks().length && (person.sharing || (videoCall && !person.isVideoOff));
     useEffect(()=>{
         if (ref.current && show) ref.current.srcObject = person.stream;
     },[person.stream,show]);
-    return <div className="vc-tile" data-live={!!show} data-share={!!person.sharing}>
+    return <div className="vc-tile" style={span ? {gridColumn:"span "+span} : undefined} data-live={!!show} data-share={!!person.sharing}>
         {show ? <video ref={ref} autoPlay muted playsInline className={local && person.mirror ? 'mirror' : ''}/> :
             <div className="vc-person">
                 <div className="vc-portrait-ring" data-calling={!!calling}>
@@ -298,12 +301,42 @@ export default function VideoCall() {
     </>;
 }
 
+function InvitePeople({call,me,people}) {
+    const chats = useChatStore(s=>s.chats);
+    const [query,setQuery] = useState('');
+    const [pending,setPending] = useState({});
+    const group = chats.find(c=>c.isGroup && c._id===call.chatId);
+    const contacts = group ? group.participants : chats.filter(c=>!c.isGroup && c.requestStatus==='accepted')
+        .flatMap(c=>c.participants);
+    const joined = new Set([me._id,...people.map(p=>p.userId)]);
+    const matches = contacts.filter(p=>p && !joined.has(p._id) && !me.blockedUsers?.includes(p._id) &&
+        [p.name,p.username].some(v=>v?.toLowerCase().includes(query.trim().toLowerCase())));
+    const invite = userId=>{
+        setPending(old=>({...old,[userId]:'Sending…'}));
+        getSocket().timeout(8000).emit('inviteToCall',{userId,callId:call.callId,chatId:call.chatId,room:call.groupRoom},
+            (error,ok)=>setPending(old=>({...old,[userId]:!error && ok?'Invited':'Retry'})));
+    };
+    return <>
+        <p>{group?'Invite a group member.':'Invite someone from your chats. Your conversation stays private.'} {people.length} of 32 joined.</p>
+        <input className="vc-search" type="search" placeholder="Search people" aria-label="Search people to invite"
+            value={query} onChange={e=>setQuery(e.target.value)}/>
+        {!matches.length && <p>No available contacts</p>}
+        {matches.slice(0,50).map(p=><button className="vc-row" key={p._id} onClick={()=>invite(p._id)}
+            disabled={people.length>=32 || ['Sending…','Invited'].includes(pending[p._id])}>
+            <Portrait person={p}/><span>{p.name}</span><b>{pending[p._id] || 'Invite'}</b>
+        </button>)}
+        {matches.length>50 && <p>Search to narrow the list.</p>}
+    </>;
+}
+
 function CallView({silenced,toggleSound}) {
     const call = useCallStore();
     const {isInCall,callType,localStream,remoteParticipants,callStartedAt,isVideoOff,isAudioMuted,
         isScreenSharing,mediaBusy,mediaServer,securing,callerInfo,isMinimized,setMinimized} = call;
     const me = useAuthStore(s=>s.user);
-    const {toggleAudio,toggleVideo,toggleScreenShare,switchCamera,selectCamera,toggleSharedAudio,hasDisplayAudio,endCall} = useWebRTC();
+    const {toggleAudio,toggleVideo,toggleScreenShare,switchCamera,cameras,activeCamera,selectCamera,toggleSharedAudio,hasDisplayAudio,endCall} = useWebRTC();
+    const [lenses,setLenses] = useState([]);
+    const [hidden,setHidden] = useState(false);
     const [seconds,setSeconds] = useState(0);
     const [panel,setPanel] = useState('');
     const [page,setPage] = useState(0);
@@ -331,6 +364,36 @@ function CallView({silenced,toggleSound}) {
     const visible = tiles.map(p=>p.userId).join(',');
     const open = name => setPanel(panel===name?'':name);
     const blocked = mediaBusy || securing || call.mediaReconnecting || !isInCall || (group && !call.groupRoom);
+    const immersive = video && isInCall && !securing;
+    const quiet = immersive && hidden && !panel;
+    const columns = tiles.length===1 || (compact && tiles.length===2) ? 1 : tiles.length<=4 ? 2 : 3;
+    const rows = Math.ceil(tiles.length/columns);
+    const lastRow = tiles.length%columns || columns;
+    const flip = async ()=>{
+        const list = await cameras();
+        if (list.length<=2) return switchCamera();
+        setLenses(list);
+        setPanel('Choose camera');
+    };
+    useEffect(()=>{
+        if (!immersive || panel || isMinimized) { setHidden(false); return; }
+        let timer;
+        const reset = ()=>{
+            clearTimeout(timer);
+            timer = setTimeout(()=>{
+                if (!document.querySelector('.vc-room button:focus-visible')) setHidden(true);
+            },6000);
+        };
+        const key = ()=>{setHidden(false);reset();};
+        reset();
+        window.addEventListener('pointerdown',reset);
+        window.addEventListener('keydown',key);
+        return ()=>{
+            clearTimeout(timer);
+            window.removeEventListener('pointerdown',reset);
+            window.removeEventListener('keydown',key);
+        };
+    },[immersive,panel,isMinimized]);
     const sharing = peers.find(p=>p.sharing)?.userId;
     const main = swapped ? self : peer || {name:title,avatar:callerInfo?.avatar,isMuted:true};
     const pip = !group && (video || isScreenSharing || (swapped && peer?.sharing));
@@ -377,29 +440,35 @@ function CallView({silenced,toggleSound}) {
         <button type="button" aria-label="End call" onClick={endCall}><ActionIcon name="hangup" size={19}/></button>
     </div>;
 
-    return <section className="vc-room" role="dialog" aria-modal="true" aria-label="Active call">
-        <header className="vc-head">
+    return <section className="vc-room" data-immersive={immersive} data-quiet={quiet} role="dialog" aria-modal="true" aria-label="Active call">
+        <header className="vc-head" inert={quiet ? '' : undefined}>
             <button type="button" autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
             <div className="vc-title"><strong>{title}</strong><small><i data-live={isInCall && !securing}/>{status}</small></div>
             <button type="button" className="vc-route" aria-label="Connection quality" onClick={()=>open('Security')}>
                 <Signal size={16}/><span>{mediaServer?'Encrypted room':peer?.relayed?'Relay':peer?.relayed===false?'Direct':'Connecting'}
                     {Number.isFinite(peer?.latency)?' · '+peer.latency+' ms':''}</span>
             </button>
+            {isInCall && <button type="button" aria-label="Add people" className="vc-add" disabled={blocked || people.length>=32}
+                onClick={()=>open('Add people')}><ActionIcon name="invite" size={21}/></button>}
             <button type="button" aria-label="Participants" onClick={()=>open('Participants')}><Users size={19}/></button>
         </header>
-        <div className="vc-stage" ref={stage} onClick={()=>setPanel('')}>
-            {group ? <div className="vc-grid" style={{'--cols':tiles.length===1 || (compact && tiles.length===2) ? 1 : tiles.length<=4 ? 2 : 3}}>
-                {tiles.map(p=><Tile key={p.userId} person={p} local={p===self}
+        <div className="vc-stage" onClick={event=>{
+            if (event.target.closest('button,[role="button"]')) return;
+            if (panel) setPanel('');
+            else if (immersive) setHidden(v=>!v);
+        }}>
+            {group ? <div className="vc-grid" data-single={tiles.length===1} style={{'--rows':rows}}>
+                {tiles.map((p,index)=><Tile key={p.userId} span={6/(index>=tiles.length-lastRow ? lastRow : columns)} person={p} local={p===self}
                     multiple={tiles.length>1} focus={()=>setFocus(p.userId)} calling={!isInCall && p!==self}/>)}
             </div> : <Tile person={main} local={swapped} calling={!isInCall && !swapped}/>}
-            {pip && <DraggablePiP localVideoRef={preview} remoteParticipant={peer} isVideoCall={video||isScreenSharing}
+            {pip && <div className="vc-pip-area" ref={stage}><DraggablePiP localVideoRef={preview} remoteParticipant={peer} isVideoCall={video||isScreenSharing}
                 isVideoOff={self.isVideoOff} isAudioMuted={isAudioMuted} isScreenSharing={isScreenSharing} mirror={self.mirror}
-                isSwapped={swapped} onSwap={()=>peer && setSwapped(s=>!s)} containerRef={stage}/>}
+                isSwapped={swapped} onSwap={()=>peer && setSwapped(s=>!s)} containerRef={stage}/></div>}
             {selected ? <button className="vc-page" onClick={()=>setFocus('')}>Show grid</button> : group && pages>1 &&
                 <div className="vc-page"><button aria-label="Previous page" onClick={()=>setPage((currentPage+pages-1)%pages)}><ChevronLeft/></button>
                     {currentPage+1} / {pages}<button aria-label="Next page" onClick={()=>setPage((currentPage+1)%pages)}><ChevronRight/></button></div>}
         </div>
-        <footer className="vc-footer">
+        <footer className="vc-footer" inert={quiet ? '' : undefined}>
             <div className="vc-note">
                 {isScreenSharing ? <><MonitorUp size={15}/>Sharing screen
                     {hasDisplayAudio() ? <button onClick={toggleSharedAudio}>{call.sharingAudio?'Mute shared audio':'Share audio'}</button> : ' · No system audio'}</> :
@@ -410,7 +479,7 @@ function CallView({silenced,toggleSound}) {
                 {video ? <Tool icon={isVideoOff?'videoOff':'video'} label={isVideoOff?'Cam on':'Cam off'} onClick={toggleVideo}
                     disabled={mediaBusy||securing||isScreenSharing} active={isVideoOff}/> :
                     <Tool icon={silenced?'silent':'sound'} label={silenced?'Listen':'Silence'} onClick={toggleSound} active={silenced}/>}
-                {video && <Tool icon="flip" label="Flip" disabled={blocked||isScreenSharing} onClick={switchCamera}/>}
+                {video && <Tool icon="flip" label="Flip" disabled={blocked||isScreenSharing} onClick={flip}/>}
                 {video && <Tool icon="effects" label="Effects" active={panel==='Effects'||call.cameraEffect!=='Natural'}
                     disabled={blocked||isScreenSharing||isVideoOff} onClick={()=>open('Effects')}/>}
                 <Tool icon={isScreenSharing?'stop':'share'} label={isScreenSharing?'Stop':'Share'} active={isScreenSharing}
@@ -420,6 +489,13 @@ function CallView({silenced,toggleSound}) {
         </footer>
         {panel && <aside className="vc-panel spring-in" aria-label={panel}>
             <header><h3>{panel}</h3><button aria-label="Close panel" onClick={()=>setPanel('')}><X size={18}/></button></header>
+            {panel==='Add people' && <InvitePeople call={call} me={me} people={people}/>}
+            {panel==='Choose camera' && lenses.map((lens,index)=>
+                <button key={lens.deviceId} className="vc-row" disabled={blocked} aria-pressed={activeCamera()===lens.deviceId}
+                    onClick={()=>{setPanel('');if (activeCamera()!==lens.deviceId) switchCamera(lens.deviceId);}}>
+                    <ActionIcon name="camera" size={20}/><span>{lens.label || 'Camera '+(index+1)}</span>
+                    {activeCamera()===lens.deviceId && <Check size={18}/>}
+                </button>)}
             {panel==='Share screen' && (navigator.mediaDevices?.getDisplayMedia ? <>
                 <p>Choose a tab, window or screen. Turn on audio in the browser picker to share sound when available.</p>
                 <button className="vc-primary" onClick={()=>{setPanel('');toggleScreenShare();}}><MonitorUp size={17}/>Choose screen</button>
