@@ -5,7 +5,7 @@ import { MAX_MEMBERS } from '../../utils/vault';
 
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ChevronRight, Camera, Mail, Search, Plus, Folder, Archive, PenLine, X, Users, Check, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Camera, Mail, Search, Plus, Folder, Archive, X, Users, Check, Trash2 } from 'lucide-react';
 import CallHistory from '../call/CallHistory';
 import useCallHistory from '../../hooks/useCallHistory';
 import UserProfile from '../user/UserProfile';
@@ -644,7 +644,14 @@ export default function Sidebar({
                 <div className="inbox-dock">
                     {chatFilter !== 'status' && !showFolderManager &&
                         <button className="new-chat" aria-label="New chat" title="New chat" onClick={openNew}>
-                            <PenLine size={23} strokeWidth={2.1}/>
+                            <svg viewBox="0 0 32 32" width="30" height="30" fill="none" aria-hidden="true">
+                                <path d="M16.8 5.3C15.2 5.2 13 5.2 11.1 5.4C6.6 5.8 4 8.5 3.7 13c-.1 1.5-.1 3.5.1 5.1.2 2.2 1.2 4 2.9 5.3l-.9 4.2c-.1.6.5 1 1 .8l5.7-2.8c2.4.2 4.8.2 7.1-.1 4.5-.5 7-3.2 7.3-7.6l.1-2.2"
+                                    stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                <g className="compose-nib" fill="currentColor">
+                                    <path d="m13.4 14.9 8.5-8.5 3.8 3.8-8.5 8.5a2 2 0 0 1-.9.5l-3.1.8a.9.9 0 0 1-1.1-1.1l.8-3.1a2 2 0 0 1 .5-.9Z"/>
+                                    <path d="m23.2 5.1 1.6-1.6a2.69 2.69 0 0 1 3.8 3.8L27 8.9Z"/>
+                                </g>
+                            </svg>
                         </button>}
                     <InboxNavigation active={chatFilter} unread={unread} freshStatus={freshStatus} onFilter={selectFilter}/>
                 </div>

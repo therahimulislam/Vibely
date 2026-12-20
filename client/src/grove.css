@@ -146,17 +146,28 @@ html:not(.dark) :is(.text-amber-200, .text-amber-300) { color: var(--gold); }
 .new-chat {
   position: absolute; bottom: calc(100% + 16px); right: 8px;
   display: grid; place-items: center; width: 56px; height: 56px;
-  border-radius: 21px; color: white; background: linear-gradient(145deg,#13a583,#056655);
-  border: 1px solid #ffffff45; box-shadow: inset 0 1px 1px #ffffff55, 0 7px 20px #014b393d, 0 2px 5px #042c2321;
-  transition: transform .22s, box-shadow .22s;
+  border-radius: 20px; color: #f5fff9;
+  background: radial-gradient(100% 85% at 15% 0%, #5de7b560, transparent 80%), linear-gradient(150deg,#099575,#005442);
+  border: 1px solid #00654c29;
+  box-shadow: inset 0 1px 1px #ffffff70, inset 0 -2px 4px #00382d22, 0 7px 16px -5px #00534065, 0 2px 4px #042c2314;
+  transition: transform .22s ease-out;
 }
 .dark .new-chat {
-  color: #092d26; background: linear-gradient(145deg,#adf7d8,#5ed6af 82%);
-  box-shadow: inset 0 1px 2px #ffffffad,0 6px 18px #041f1b80,0 0 25px #46e9ac14;
+  color: #043c33;
+  background: radial-gradient(105% 90% at 15% 0%, #e0ffed99, transparent 80%), linear-gradient(150deg,#91f5ce,#41d1ab);
+  border-color: #d7fff066;
+  box-shadow: inset 0 1px 1px #ffffffaa, inset 0 -2px 4px #067b5c25, 0 7px 18px -5px #001c16aa, 0 0 22px #46e9ac12;
 }
-@media (hover: hover) { .new-chat:hover { transform: translateY(-3px); } }
-.new-chat:active { transform: scale(.92); }
-.new-chat:hover, .btn-primary:hover, .send-button:hover:not(:disabled) { filter: brightness(1.1); }
+.new-chat:focus-visible { outline: 3px solid var(--green); outline-offset: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .compose-nib { transition: transform .22s ease-out; }
+  @media (hover: hover) {
+    .new-chat:hover { transform: translateY(-2px); }
+    .new-chat:hover .compose-nib { transform: translate(1px,-1px); }
+  }
+  .new-chat:active { transform: scale(.94); }
+}
+.btn-primary:hover, .send-button:hover:not(:disabled) { filter: brightness(1.1); }
 @container (max-width: 300px) {
   .inbox-top .brand { font-size: 25px; }
   .inbox-top .brand img { width: 31px; height: 31px; }
