@@ -10,6 +10,7 @@ const upload = require('../middleware/upload');
 const privacy = require('../controllers/privacyController');
 const rateLimit = require('express-rate-limit');
 router.use(authenticate);
+router.use('/wallpapers', require('./wallpapers'));
 router.put('/privacy/presence', privacy.presence);
 router.put('/:id/block', privacy.setBlock);
 router.delete('/:id/block', privacy.setBlock);

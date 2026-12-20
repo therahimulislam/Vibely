@@ -902,3 +902,60 @@ test('expanding a managed call keeps the same room and restricts the new key to 
         Object.assign(process.env,old);
     }
 });
+
+test('wallpapers belong to the authenticated owner, validate edits and reject stale writes',async()=>{
+    // Both fixture accounts share the same local IP with all preceding integration tests.
+    await require('../src/middleware/rateLimiter').apiLimiter.resetKey('127.0.0.1');
+    const {defaults,collections,palettes}=await import('../../client/src/wallpapers/catalog.js');
+    const endpoint='users/wallpapers';
+    const url=app.url+'/api/'+endpoint;
+    const token=account=>({Authorization:'Bearer '+account.accessToken});
+    const put=async (settings,status=200,photo)=>{
+        const body=new FormData();
+        body.append('settings',JSON.stringify({version:1,revision:0,changes:{},...settings}));
+        if (photo) body.append(photo.id,new Blob([photo.data],{type:'image/jpeg'}),'lake.jpg');
+        const res=await fetch(url,{method:'PUT',headers:token(alice),body});
+        assert.equal(res.status,status);
+        return res.json().catch(()=>({}));
+    };
+    const base=defaults('light');
+    assert.equal((await fetch(url)).status,401);
+    const malformed=[
+        {type:'script'},{density:'tight'},{collectionId:'unknown'},{scale:181},{intensity:-1},
+        {paletteId:'custom',background:'url(example)',pattern:'#002211'},{paletteId:'unknown'},
+    ];
+    for (const patch of malformed) await put({changes:{light:{...base,...patch}}},400);
+    await put({chatId:new mongoose.Types.ObjectId().toString(),changes:{light:base}},403);
+    const favorites=palettes.map((palette,i)=>({...base,collectionId:collections[i%collections.length].id,paletteId:palette.id}));
+    const first=await put({changes:{light:base,dark:defaults('dark')},favorites});
+    assert.deepEqual(first.favorites,favorites);
+    await put({changes:{light:null}},409);
+    const room=await Chat.create({participants:[alice.user._id,bob.user._id],isGroup:true,groupName:'Wallpaper study'});
+    const chatId=String(room._id);
+    const changed=await put({revision:1,chatId,changes:{dark:favorites[3]}});
+    assert.deepEqual(changed.chats[chatId].dark,favorites[3]);
+    assert.deepEqual(changed.global,first.global);
+    assert.equal((await request(endpoint,bob)).revision,0);
+    assert.deepEqual(await request(endpoint,alice),changed);
+    const id=randomUUID();
+    const options={revision:2,changes:{light:{type:'image',imageId:id,x:50,y:80,zoom:150,dimming:35,blur:2}}};
+    await put(options,400,{id,data:'<svg onload="alert(1)"/>'});
+    const sharp=require('sharp');
+    const jpeg=(width,height)=>sharp({create:{width,height,channels:3,background:'#205060'}}).jpeg().toBuffer();
+    await put(options,400,{id,data:await jpeg(2,2)});
+    await put(options,200,{id,data:await jpeg(300,200)});
+    await put({revision:3,changes:{light:{...options.changes.light,zoom:170}}});
+    const get=account=>fetch(url+'/photo/'+id,{headers:token(account)});
+    assert.equal((await get(bob)).status,404);
+    const photo=await get(alice);
+    assert.equal(photo.status,200);
+    assert.equal(photo.headers.get('content-type'),'image/webp');
+    assert.equal((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).width,300);
+    await put({revision:4,changes:{light:null},favorites:[options.changes.light]});
+    assert.equal((await get(alice)).status,200);
+    await put({revision:5,changes:{},favorites:[]});
+    assert.equal((await get(alice)).status,404);
+    const result=await put({revision:6,chatId,changes:{dark:null}});
+    assert.deepEqual(result.chats,{});
+    assert.deepEqual(result.global,{dark:defaults('dark')});
+});
