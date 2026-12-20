@@ -1,0 +1,17 @@
+.wp-surface { position:absolute; inset:0; pointer-events:none; overflow:hidden; user-select:none; }
+.wp-surface > div { position:absolute; inset:0; mask-repeat:repeat; -webkit-mask-repeat:repeat; }
+@supports not ((mask-image:none) or (-webkit-mask-image:none)) {
+    .wp-surface > div { display:none; }
+}
+.wp-image { background:#0d1f1b; }
+.wp-image img { position:absolute; top:calc(-1 * var(--bleed)); left:calc(-1 * var(--bleed)); width:calc(100% + 2 * var(--bleed)); height:calc(100% + 2 * var(--bleed)); max-width:none; object-fit:cover; }
+.thread { isolation:isolate; }
+.thread > .wp-surface { z-index:-1; }
+/* Switch the text and its opaque surface together, even during the body's theme transition. */
+.thread .bubble-received { color:var(--ink); }
+.thread .message-touch > p.muted { background:var(--pane); padding:3px 8px; border-radius:12px; align-self:flex-start; }
+.thread-history > p[role=status],.thread-history > .older-calls,.thread-history > div > button.text-primary-400 {
+    width:fit-content; max-width:100%; margin-inline:auto; background:var(--pane);
+    border-radius:18px; padding:6px 12px; color:var(--muted);
+}
+.wp-loader { position:fixed; inset:45% auto auto 50%; transform:translateX(-50%); background:var(--pane); padding:16px; border-radius:22px; z-index:90; }

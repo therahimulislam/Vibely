@@ -9,6 +9,7 @@ import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
 import usePrivacy, { keyStatus } from '../../store/usePrivacy';
 import useThemeStore from '../../store/useThemeStore';
+import {WallpaperEntry} from '../../wallpapers/Wallpaper';
 import ProfilePhotoEditor from './ProfilePhotoEditor';
 import AvatarFallback from '../ui/AvatarFallback';
 import Modal from '../ui/Modal';
@@ -127,6 +128,7 @@ function Appearance({ selected, choose, busy, timeFormat = defaultClock, setTime
                         disabled={busy} onClick={()=>setTimeFormat(mode)}>{mode}-hour</button>)}
                 </div>
             </div>
+            <WallpaperEntry/>
             <div className="palette-chooser" role="group" aria-label="Chat theme">
                 {palettes.map(({id, label, variables, description})=><button key={id} title={description}
                     aria-pressed={id === selected} onClick={()=>choose(id)} disabled={busy}>

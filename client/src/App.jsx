@@ -8,6 +8,7 @@ import { Toaster } from 'react-hot-toast';
 import useAuthStore, { hasStoredSession } from './store/useAuthStore';
 import usePrivacy from './store/usePrivacy';
 import useThemeStore from './store/useThemeStore';
+import {useWallpaperSession} from './wallpapers/store';
 import useSocket from './hooks/useSocket';
 import { applyChatThemePreset, DEFAULT_CHAT_THEME } from './utils/themePresets';
 import AppSkeleton from './components/layout/AppSkeleton';
@@ -138,6 +139,7 @@ function AppContent() {
 
 export default function App() {
     const { initialize, user } = useAuthStore();
+    useWallpaperSession(user?._id);
     const theme = useThemeStore((state) => state.theme);
     const initializeTheme = useThemeStore((state) => state.initializeTheme);
     const toggleTheme = useThemeStore((state) => state.toggleTheme);

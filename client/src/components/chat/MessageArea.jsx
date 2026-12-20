@@ -1,3 +1,4 @@
+import {ChatWallpaper} from '../../wallpapers/Wallpaper';
 import { MAX_MEMBERS } from '../../utils/vault';
 // client/src/components/chat/MessageArea.jsx
 // Main chat message area with header, messages, and input
@@ -450,6 +451,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
 
     return (
         <div onKeyDown={e => { if (e.key === 'Escape') { setShowMenu(false); closeSearch(); } }} className="thread flex-1 min-h-0 flex flex-col h-full relative overflow-hidden">
+            <ChatWallpaper chatId={activeChat._id}/>
             <div ref={headerRef} className="thread-top">
                 {showSearch ? <ConversationSearch chat={activeChat} title={chatInfo.name} contextId={contextId}
                     close={closeSearch} jump={jumpToMessage} loadOlder={requestOlderMessages} /> : <>

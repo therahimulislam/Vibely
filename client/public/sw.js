@@ -20,7 +20,8 @@ self.addEventListener('fetch', event => {
     if (request.method !== 'GET' || url.origin !== self.location.origin ||
         request.headers.has('Authorization') || /^\/(api|socket\.io)(\/|$)/.test(url.pathname)) return;
     const navigation = request.mode === 'navigate';
-    if (!navigation && (url.search || !SHELL.includes(url.pathname))) return;
+    const pattern = /^\/wallpapers\/v1\/[a-z-]+-(airy|classic|rich|thumb)\.webp$/.test(url.pathname);
+    if (!navigation && (url.search || (!pattern && !SHELL.includes(url.pathname)))) return;
     event.respondWith((async () => {
         const cache = await caches.open(CACHE_NAME);
         // Keep the fallback HTML pinned to its installed chunk set during updates.
@@ -28,7 +29,13 @@ self.addEventListener('fetch', event => {
             try { return await fetch(request); }
             catch { return (await cache.match('/')) || Response.error(); }
         }
-        return (await cache.match(url.pathname)) || fetch(request);
+        const cached = await cache.match(url.pathname);
+        if (cached) return cached;
+        const result = await fetch(request);
+        if (pattern && result.ok && result.headers.get('content-type')?.startsWith('image/webp')) {
+            await cache.put(url.pathname,result.clone()).catch(()=>{});
+        }
+        return result;
     })());
 });
 

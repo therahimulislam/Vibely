@@ -15,6 +15,7 @@ import { DetailRow, Empty, Portrait, Problem, Toggle } from './DetailRows';
 import { AddMembers, GroupOverview, groupInfo, Invites, Members, Permissions } from './GroupDetails';
 import { Library, MediaGrid, PinnedBoard, useLibrary } from './ChatLibrary';
 import './chatDetails.css';
+import {WallpaperEntry} from '../../wallpapers/Wallpaper';
 
 const screens = {
     add:'Add members', members:'Members & roles', permissions:'Group permissions', invites:'Invites & requests',
@@ -253,6 +254,7 @@ export default function ChatDetailsDrawer({ chat, user, addMembers, onClose, onC
                             {actions.map(([Icon,label,click,disabled]) =>
                                 <button key={label} onClick={click} disabled={disabled}><Icon size={21}/>{label}</button>)}
                         </div>
+                        {!groupContact && <div className="info-card"><WallpaperEntry chatId={chat._id} name={name}/></div>}
                         {info ? <GroupOverview info={info} go={go}/> : <>
                             {failed && <Problem retry={retry}>Couldn’t load this profile.</Problem>}
                             <ContactOverview person={person} saved={saved} go={go} edit={()=>setEditing(true)}/>

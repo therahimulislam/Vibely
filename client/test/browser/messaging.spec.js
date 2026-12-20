@@ -3662,3 +3662,264 @@ test('profile photo editor preserves edits on upload failure and can reopen a sa
     await expect(editor).toHaveCount(0);
     await expect(profile).toBeVisible();
 });
+
+test('wallpaper fallback keeps text readable in both themes even without the artwork',async ({browser})=>{
+    const context=await browser.newContext({serviceWorkers:'block'});
+    const page=await context.newPage();
+    const requests=new Set();
+    await page.route('**/wallpapers/v1/**',route=>{
+        requests.add(new URL(route.request().url()).pathname);
+        return route.abort();
+    });
+    try {
+        await signIn(page,'riya');
+        await page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
+        await expect(page.getByRole('log')).toContainText('spare camera');
+        await expect.poll(()=>[...requests]).toEqual(['/wallpapers/v1/vibely-signature-classic.webp']);
+        const skin=page.locator('.thread > .wp-surface');
+        for (const background of ['rgb(238, 244, 236)','rgb(13, 31, 27)']) {
+            if (background==='rgb(13, 31, 27)') {
+                await page.getByTitle('Profile and settings').click();
+                await page.getByRole('switch',{name:'Dark mode'}).click();
+                await page.getByLabel('Close profile').click();
+            }
+            await expect(skin).toHaveCSS('background-color',background);
+            for (const selector of ['.bubble-sent','.bubble-received','.floating-separator','.message-touch > p.muted']) {
+                const target=page.locator('.thread '+selector).first();
+                await expect(target).toBeVisible();
+                const contrast=await target.evaluate(node=>{
+                    const style=getComputedStyle(node);
+                    const luminance=rgb=>{
+                        const [r,g,b]=rgb.match(/[\d.]+/g).map(value=>{
+                            const v=Number(value)/255;
+                            return v<=.04045?v/12.92:((v+.055)/1.055)**2.4;
+                        });
+                        return .2126*r+.7152*g+.0722*b;
+                    };
+                    if (style.backgroundImage!=='none' || !style.backgroundColor.startsWith('rgb(')) return 0;
+                    const [a,b]=[luminance(style.backgroundColor),luminance(style.color)].sort((x,y)=>x-y);
+                    return (b+.05)/(a+.05);
+                });
+                expect(contrast,selector).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+        await page.setViewportSize({width:390,height:480});
+        const input=page.getByRole('textbox',{name:'Message',exact:true});
+        await input.fill('A long draft 🌳 '.repeat(24));
+        await expect(input).toBeInViewport();
+        await expect(input).toHaveValue(/🌳/);
+    } finally { await context.close(); }
+});
+
+test('wallpaper studio previews themes, applies favorites and keeps chat overrides private', async ({page})=>{
+    test.setTimeout(70000);
+    const button=name=>page.getByRole('button',{name,exact:true});
+    const editor=page.getByRole('dialog',{name:'Chat wallpaper'});
+    const choose=name=>editor.getByRole('button',{name,exact:true}).click();
+    const profile=()=>page.getByTitle('Profile and settings').click();
+    const open=()=>page.getByRole('button',{name:/Chat wallpaper/}).click();
+    const skin=page.locator('.thread > .wp-surface');
+    const captureWallpaper=async name=>{
+        if (process.env.VIBELY_CAPTURE==='1') {
+            await page.waitForTimeout(400);
+            await capture(page,'wallpaper-'+name);
+        }
+    };
+    await signIn(page,'riya');
+    await page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
+    await expect(page.getByRole('log')).toContainText('camera');
+    await expect(page.getByText('Welcome back!',{exact:true})).toHaveCount(0);
+    await expect(skin).toHaveCSS('background-color','rgb(238, 244, 236)');
+    await expect(skin).toHaveCSS('pointer-events','none');
+    const node=await skin.elementHandle();
+    await page.getByRole('textbox',{name:'Message',exact:true}).fill('Draft 🌿');
+    await expect.poll(()=>node.evaluate(n=>n.isConnected)).toBe(true);
+    await captureWallpaper('signature');
+    if (process.env.VIBELY_CAPTURE==='1') {
+        await page.setViewportSize({width:390,height:844});
+        await captureWallpaper('mobile');
+        await page.setViewportSize({width:1280,height:800});
+    }
+    await profile();
+    await open();
+    for (const [width,height] of [[360,800],[390,844],[430,932],[844,390],[390,480],[768,1024],[1024,1366],[1440,900],[1920,1080]]) {
+        await page.setViewportSize({width,height});
+        await expect(editor).toBeInViewport({ratio:.99});
+        await expect(button('Apply to all chats')).toBeInViewport();
+        await expect(button('Full preview')).toBeInViewport();
+        await expect.poll(()=>editor.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+        if (height===844 || width===1440) await captureWallpaper('editor-'+width);
+    }
+    await choose('Full preview');
+    await expect(button('Close full preview')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button('Full preview')).toBeVisible();
+    await choose('Abstract');
+    await choose('Cosmic Dreams');
+    await choose('Colors');
+    await choose('Midnight Navy');
+    await choose('Adjust');
+    await editor.getByLabel('Intensity',{exact:true}).press('End');
+    await editor.getByLabel('Pattern size',{exact:true}).press('Home');
+    await choose('rich');
+    await choose('Save favorite');
+    await choose('Dark');
+    await choose('Evergreen');
+    await choose('Apply to all chats');
+    await expect(editor).toHaveCount(0);
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/cosmic-dreams-rich/);
+    await expect(skin.locator('div')).toHaveCSS('mask-size',/^672px/);
+    await page.getByRole('switch',{name:'Dark mode'}).click();
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/evergreen-classic/);
+    await button('Close profile').click();
+    await captureWallpaper('dark');
+    await page.locator('.thread-identity').click();
+    await open();
+    await choose('Botanical Journal');
+    await choose('Apply to this chat');
+    await expect(editor).toHaveCount(0);
+    await button('Close panel').click();
+    await page.reload();
+    await page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/botanical-journal/);
+    if (process.env.VIBELY_TEST_BUILD==='1') {
+        await page.evaluate(()=>navigator.serviceWorker.ready);
+        const mask='/wallpapers/v1/botanical-journal-classic.webp';
+        await expect.poll(()=>page.evaluate(async path=>!!(await caches.match(path)),mask)).toBe(true);
+        await page.context().setOffline(true);
+        await page.reload();
+        await page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
+        await expect(skin.locator('div')).toHaveCSS('mask-image',/botanical-journal/);
+        expect(await page.evaluate(async path=>{
+            const image=new Image();
+            image.src=path;
+            await image.decode();
+            return image.naturalWidth;
+        },mask)).toBe(2048);
+        await page.context().setOffline(false);
+    }
+    await profile();
+    await open();
+    await choose('Favorites');
+    await expect(editor.locator('.wp-tiles')).toContainText('Cosmic Dreams');
+    await choose('Patterns');
+    await choose('Retro Nostalgia');
+    await choose('Apply to all chats');
+    await expect(editor).toHaveCount(0);
+    await button('Close profile').click();
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/botanical-journal/);
+    await page.locator('.thread-identity').click();
+    await open();
+    await choose('Use global wallpaper');
+    await choose('Apply to this chat');
+    await expect(editor).toHaveCount(0);
+    await button('Close panel').click();
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/retro-nostalgia/);
+    await page.locator('.chat-row').filter({hasText:'Tara Roy'}).click();
+    await page.locator('.thread-identity').click();
+    await open();
+    await choose('Colors');
+    await choose('Solid color');
+    const hex=editor.getByLabel('Background hex');
+    await hex.fill('bad');
+    await expect(button('Apply to this chat')).toBeDisabled();
+    await hex.fill('#aabbcc');
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(skin.locator('div')).toHaveCSS('mask-image',/retro-nostalgia/);
+    await open();
+    await choose('Colors');
+    await choose('Solid color');
+    await hex.fill('#aabbcc');
+    await page.route('**/users/wallpapers',r=>r.fulfill({status:503,json:{}}),{times:1});
+    await choose('Apply to this chat');
+    await expect(editor.getByRole('status')).toContainText('Couldn’t save');
+    await choose('Apply to this chat');
+    await expect(editor).toHaveCount(0);
+    await expect(skin).toHaveCSS('background-color','rgb(170, 187, 204)');
+    await expect(skin.locator('div')).toHaveCount(0);
+});
+
+test('wallpaper photo rejects disguised files and survives refresh, offline use and removal',async ({page})=>{
+    test.setTimeout(50000);
+    const dialog=page.getByRole('dialog',{name:'Chat wallpaper'});
+    const open=async()=>{
+        await page.getByTitle('Profile and settings').click();
+        await page.getByRole('button',{name:/Chat wallpaper/}).click();
+    };
+    const choose=name=>dialog.getByRole('button',{name,exact:true}).click();
+    const image=page.locator('.thread > .wp-image img');
+    const chat=()=>page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
+    await signIn(page,'riya');
+    await chat();
+    await open();
+    await choose('Photo');
+    const file=dialog.getByLabel('Wallpaper image');
+    await file.setInputFiles({name:'test.png',mimeType:'image/png',buffer:Buffer.from('<svg/>')});
+    await expect(dialog.locator('footer')).toContainText('Choose a JPEG');
+    await file.setInputFiles('client/public/landing/lake.jpg');
+    await dialog.getByLabel('Blur',{exact:true}).press('ArrowRight');
+    await dialog.getByLabel('Zoom',{exact:true}).press('ArrowRight');
+    const preview=dialog.locator('.wp-preview');
+    const bounds=await preview.boundingBox();
+    await page.mouse.move(bounds.x+100,bounds.y+100);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x+155,bounds.y+155);
+    await page.mouse.up();
+    await expect.poll(()=>dialog.getByLabel('Horizontal position',{exact:true}).inputValue().then(Number)).toBeLessThan(50);
+    await choose('Patterns');
+    await expect(dialog.locator('.wp-preview .wp-image img')).toBeVisible();
+    await choose('Colors');
+    await expect(dialog.locator('.wp-preview .wp-image img')).toBeVisible();
+    await choose('Apply to all chats');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(()=>image.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+    await expect(image).toHaveCSS('filter','blur(1px)');
+    await page.reload();
+    await chat();
+    await expect.poll(()=>image.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+    if (process.env.VIBELY_TEST_BUILD==='1') {
+        await page.evaluate(()=>navigator.serviceWorker.ready);
+        await page.context().setOffline(true);
+        await page.reload();
+        await chat();
+        await expect.poll(()=>image.evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
+        await page.context().setOffline(false);
+    }
+    await open();
+    await choose('Photo');
+    await choose('Remove photo');
+    await choose('Apply to all chats');
+    await expect(dialog).toHaveCount(0);
+    await expect(image).toHaveCount(0);
+});
+
+test('wallpaper edits in a second browser protect newer settings and reset to the default',async ({page,browser})=>{
+    const second=await browser.newPage();
+    const editor=p=>p.getByRole('dialog',{name:'Chat wallpaper'});
+    const open=p=>p.getByRole('button',{name:/Chat wallpaper/}).click();
+    const choose=(p,name)=>editor(p).getByRole('button',{name,exact:true}).click();
+    try {
+        for (const p of [page,second]) {
+            await signIn(p,'nora',null);
+            await p.getByTitle('Profile and settings').click();
+            await open(p);
+        }
+        await choose(second,'Evergreen');
+        await choose(page,'Golden Hour');
+        await choose(page,'Apply to all chats');
+        await expect(editor(page)).toHaveCount(0);
+        await choose(second,'Apply to all chats');
+        await expect(editor(second).getByRole('status')).toContainText('Another device saved changes');
+        await choose(second,'Cancel');
+        await open(second);
+        await expect(editor(second).locator('.wp-caption')).toContainText('Golden Hour');
+        await choose(second,'Reset to default');
+        await choose(second,'Apply to all chats');
+        await expect(editor(second)).toHaveCount(0);
+        await page.reload();
+        await page.getByTitle('Profile and settings').click();
+        await open(page);
+        await expect(editor(page).locator('.wp-caption')).toContainText('Little Moments');
+    } finally { await second.close(); }
+});
