@@ -130,7 +130,7 @@ const bindSocketListeners = () => {
     if (!socketInstance || listenersBound) return;
 
     const socket = socketInstance;
-    let connectedBefore = false;
+    let connectedBefore = useAuthStore.getState().restoredOffline;
     const renew = async () => {
         if (socket !== socketInstance) return;
         clearTimeout(retryTimer);

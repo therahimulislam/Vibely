@@ -1,6 +1,9 @@
 // client/src/store/useChatStore.js
 // Chat and messaging state management
 
+import { isOffline, offlineOwner, readLocal, removeLocal } from '../utils/offlineStore';
+import { cancelPrefetch, membership, prefetchRecent, readHistory, recordVisit, rememberHistory, rememberInbox, syncHistory } from '../utils/offlineHistory';
+import { eligible } from '../utils/offlineMessages';
 import { create } from 'zustand';
 import toast from 'react-hot-toast';
 import api from '../api/axios';
@@ -112,18 +115,11 @@ const replaceChatEverywhere = (state, nextChat) => ({
 const sortMessagesByCreatedAt = (messages = []) =>
     [...messages].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt) || String(a._id).localeCompare(String(b._id)));
 
-// Identity of each controller is the request generation, even across A → B → A.
-// A bounded, account-local first paint. Never persist message bodies to disk.
+// First paint in this tab, backed by the encrypted IndexedDB replica.
 const recent = new Map();
-// Store only server metadata for inline letters. Reuse their existing,
-// account-scoped memory cache only while the verified body is still present.
-const cacheable = row => (row.type !== 'sealed' || (row.inlineEncrypted && !row.text)) &&
-    !row.expiresAt && !row.viewOnce?.enabled && !row.privateEnvelope &&
-    (!row.replyTo || cacheable(row.replyTo));
-const membership = chat => (chat.participants || []).map(p => String(p?._id || p)).sort().join(',');
 function cachePage(chat, messages) {
     if (!chat || !getCurrentUserId()) return;
-    const rows = messages.slice(-30).filter(cacheable);
+    const rows = messages.slice(-30).filter(eligible);
     recent.delete(chat._id);
     if (!rows.length) return;
     recent.set(chat._id, { rows, members:membership(chat), until:Date.now() + 180000 });
@@ -141,7 +137,7 @@ function readPage(chat) {
 function revisePages(edit) {
     for (const [id,entry] of recent) {
         if (entry.until <= Date.now()) recent.delete(id);
-        else entry.rows = edit(entry.rows,id).slice(-30).filter(cacheable);
+        else entry.rows = edit(entry.rows,id).slice(-30).filter(eligible);
     }
 }
 const reads = new Map();
@@ -209,10 +205,19 @@ const useChatStore = create((set, get) => ({
 
     // Fetch all chats for current user
     fetchChats: async (retry = true) => {
+        cancelPrefetch();
         const startingVersion = inboxVersion;
         set({ isLoadingChats: true, error: null });
         const request = beginRead('inbox');
         try {
+            if (offlineOwner() && !get().chats.length) {
+                const saved = await readLocal('inbox');
+                if (!request.current()) return [];
+                if (saved && startingVersion === inboxVersion && !get().chats.length) {
+                    set({ chats: saved, isLoadingChats: false });
+                }
+            }
+            if (isOffline()) return set({ isLoadingChats: false });
             const { data } = await api.get('/chats', request.config);
             if (!request.current()) return [];
             // The server snapshot may predate a concurrent socket event.
@@ -226,9 +231,12 @@ const useChatStore = create((set, get) => ({
                 }
                 return applyPresenceToChat(chat, onlineUsers);
             });
-            for (const id of recent.keys()) {
-                const chat = chats.find(row => row._id === id);
-                if (!chat || membership(chat) !== recent.get(id).members) {
+            const byId = new Map(chats.map(chat => [chat._id, chat]));
+            const known = new Map(local.map(chat => [chat._id, membership(chat)]));
+            for (const [id, entry] of recent) known.set(id, entry.members);
+            for (const [id, members] of known) {
+                const chat = byId.get(id);
+                if (!chat || membership(chat) !== members) {
                     recent.delete(id);
                     evictDecryptedChat(id);
                 }
@@ -237,6 +245,8 @@ const useChatStore = create((set, get) => ({
             const next = chats.find(chat => sameId(chat._id, active?._id));
             if (active && !next) get().setActiveChat(null);
             set({ chats, activeChat: next || null, isLoadingChats: false });
+            rememberInbox(chats);
+            prefetchRecent(chats, () => get().activeChat?._id);
         } catch (error) {
             if (!request.current()) return [];
             set({
@@ -267,6 +277,8 @@ const useChatStore = create((set, get) => ({
             error: null,
         });
         if (chat) {
+            recordVisit(chat._id);
+            if (isOffline()) return get().fetchMessages(chat._id, 1, cached);
             await Promise.allSettled([
                 get().fetchMessages(chat._id, 1, cached),
                 get().fetchScheduledMessages(chat._id),
@@ -281,7 +293,18 @@ const useChatStore = create((set, get) => ({
         set({ isLoadingMessages: true, error: null });
         const request = beginRead('history', chatId);
         try {
-            const { data } = await api.get(`/messages/${chatId}?page=${page}&limit=30`, request.config);
+            const chat = get().activeChat;
+            const saved = offlineOwner() && chat ? await readHistory(chat, page) : null;
+            if (!request.current()) return [];
+            if (saved && membership(get().activeChat) === saved.members) {
+                for (const row of saved.rows) snapshot.add(row);
+                set(state => ({
+                    messages: mergePage(saved.rows, state.messages),
+                    currentPage: page, hasMoreMessages: saved.hasMore,
+                }));
+            }
+            if (isOffline()) return set({ isLoadingMessages: false, hasMoreMessages: !!saved?.hasMore });
+            const data = await syncHistory(chatId, page, saved, request.config);
             if (!request.current()) return [];
             set((state) => ({
                 // Remove stale snapshot rows absent from the authoritative page,
@@ -292,6 +315,13 @@ const useChatStore = create((set, get) => ({
                 isLoadingMessages: false,
             }));
             if (page === 1) cachePage(get().activeChat, get().messages);
+            const rows = page === 1 ? get().messages.slice(-30) : mergePage(data.messages, []);
+            rememberHistory(get().activeChat, page, rows, data.pagination.hasMore);
+            const gone = new Set((saved?.rows || []).filter(row => !row.isDeleted &&
+                (!data.pagination.hasMore || row.createdAt >= data.messages[0]?.createdAt) &&
+                !data.messages.some(fresh => !fresh.isDeleted && fresh._id === row._id)
+            ).map(row => row._id));
+            if (gone.size) removeLocal(name => gone.has(name.split('/')[2]));
         } catch (error) {
             if (!request.current()) return [];
             if ([401,403,404].includes(error.response?.status)) {
@@ -590,6 +620,23 @@ const useChatStore = create((set, get) => ({
         if (!recent.has(message.chatId) && get().activeChat?._id === message.chatId) {
             cachePage(get().activeChat, get().messages);
         }
+        if (offlineOwner()) {
+            cancelPrefetch();
+            rememberInbox(get().chats);
+            const active = get().activeChat;
+            if (active?._id === message.chatId) {
+                rememberHistory(active, 1, get().messages.slice(-30), get().hasMoreMessages || get().messages.length > 30);
+            } else if (existing && eligible(message)) {
+                const owner = offlineOwner();
+                readHistory(existing, 1).then(saved => {
+                    if (owner !== offlineOwner() || !saved || removed.has(message._id) ||
+                        get().chats.find(chat => chat._id === message.chatId)?.lastMessage?._id !== message._id) return;
+                    const rows = mergePage([message], saved.rows);
+                    rememberHistory(existing, 1, rows.slice(-30), saved.hasMore || rows.length > 30);
+                });
+            }
+            prefetchRecent(get().chats, () => get().activeChat?._id);
+        }
         return !alreadyListed;
     },
 
@@ -623,6 +670,10 @@ const useChatStore = create((set, get) => ({
                 activeChat: updateChatLastMessageIfMatching(state.activeChat, updatedMessage),
             };
         });
+        rememberInbox(get().chats);
+        if (get().activeChat?._id === updatedMessage.chatId) {
+            rememberHistory(get().activeChat, 1, get().messages.slice(-30), get().hasMoreMessages || get().messages.length > 30);
+        }
     },
 
     openViewOnceMessage: async (messageId) => {
@@ -651,6 +702,7 @@ const useChatStore = create((set, get) => ({
     // Delete message
     removeMessage: (messageId, type = 'me') => {
         removed.add(messageId);
+        cancelPrefetch();
         evictDecryptedMessage(messageId);
         inboxVersion++;
         const clean = rows => rows
@@ -669,6 +721,8 @@ const useChatStore = create((set, get) => ({
             chats: state.chats.map(preview),
             activeChat: preview(state.activeChat),
         }));
+        rememberInbox(get().chats);
+        if (get().activeChat) rememberHistory(get().activeChat, 1, get().messages.slice(-30), get().hasMoreMessages || get().messages.length > 30);
     },
 
     // Mark messages as seen
@@ -750,7 +804,10 @@ const useChatStore = create((set, get) => ({
     },
 
     historyCleared: chatId => {
+        cancelPrefetch();
         recent.delete(chatId);
+        set(state => ({chats:state.chats.map(chat => chat._id === chatId ? {...chat, lastMessage:null} : chat)}));
+        rememberInbox(get().chats);
         evictDecryptedChat(chatId);
         const active = get().activeChat;
         if (active?._id === chatId) get().setActiveChat(active);
@@ -766,6 +823,7 @@ const useChatStore = create((set, get) => ({
     deleteChat: async (chatId) => {
         try {
             await api.delete(`/chats/${chatId}`);
+            cancelPrefetch();
             recent.delete(chatId);
             evictDecryptedChat(chatId);
             set((state) => ({
@@ -773,6 +831,7 @@ const useChatStore = create((set, get) => ({
                 activeChat: state.activeChat?._id === chatId ? null : state.activeChat,
                 messages: state.activeChat?._id === chatId ? [] : state.messages,
             }));
+            rememberInbox(get().chats);
         } catch (error) {
             throw error;
         }
@@ -1069,7 +1128,7 @@ const useChatStore = create((set, get) => ({
             const body = { text: question, poll, inline: true, once: false };
             stageSentContent(chatId, clientMessageId, body);
             const { data } = await api.post('/security/letters/' + chatId, payload);
-            primeChat(data.message, body);
+            primeChat(data.message, body, payload);
             get().addMessage(data.message);
             return data.message;
         } catch (error) {
@@ -1146,6 +1205,7 @@ useAuthStore.subscribe((next, previous) => {
     if (next.user?._id !== previous.user?._id ||
         String(next.user?.blockedUsers || []) !== String(previous.user?.blockedUsers || [])) recent.clear();
     if (next.user?._id === previous.user?._id) return;
+    cancelPrefetch();
     cancelConversation();
     cancelRead('inbox');
     received.clear();

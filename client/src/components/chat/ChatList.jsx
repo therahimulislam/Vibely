@@ -21,7 +21,7 @@ const emptyViews = {
 export default function ChatList({ latestCalls = [], filterMode = 'all', showSavedMessages = true, onSelect }) {
     const { chats, activeChat, setActiveChat, searchQuery, isLoadingChats, onlineUsers, typingUsers } = useChatStore();
     const [catchUpId, setCatchUpId] = useState(null);
-    const { user } = useAuthStore();
+    const { user, restoredOffline } = useAuthStore();
     const chatFolders = Array.isArray(user?.preferences?.chatFolders) ? user.preferences.chatFolders : [];
     const chatDrafts = Array.isArray(user?.preferences?.chatDrafts) ? user.preferences.chatDrafts : [];
 
@@ -110,7 +110,9 @@ export default function ChatList({ latestCalls = [], filterMode = 'all', showSav
 
     if (sortedChats.length === 0) {
         if (searchQuery.trim()) return null;
-        const [Icon, title, detail] = activeFolder
+        const [Icon, title, detail] = restoredOffline && !chats.length
+            ? [MessageCircle, 'No saved chats yet', 'Connect to load your conversations on this device.']
+            : activeFolder
             ? [Folder, 'No chats in ' + activeFolder.name + ' yet', 'Assign chats to this folder from the folder manager.']
             : emptyViews[filterMode] || emptyViews.all;
         return (

@@ -636,7 +636,10 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     </div>
                 )}
 
-                {history.error && <button className="older-calls" onClick={history.reload}>Couldn’t load calls · Retry</button>}
+                {!connected && !navigator.onLine && <p className="text-center text-xs muted py-3" role="status">
+                    {messages.length ? 'Offline · Showing saved messages' : 'Connect to load this chat'}
+                </p>}
+                {connected && history.error && <button className="older-calls" onClick={history.reload}>Couldn’t load calls · Retry</button>}
                 {plan && !anchor && !hasMoreMessages && <PlanCard model={planning} inline />}
                 {Object.entries(groupedMessages).map(([date, msgs]) => (
                     <div key={date}>

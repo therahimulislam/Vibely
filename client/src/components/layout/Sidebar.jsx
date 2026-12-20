@@ -454,7 +454,7 @@ export default function Sidebar({
             onKeyDown={e => { if (e.key === 'Escape' && !e.target.closest('dialog') && !creating) { if(avatarCrop){setAvatarCrop(null);return;} closeCreationPanels(); setShowFolderManager(false); setShowCollections(false); setShowReminders(false); } }}>
             <header className="inbox-top flex items-center gap-1" inert={creatingChat ? '' : undefined}>
                 <Brand />
-                {!connected && <p className="inbox-reconnect" role="status">Reconnecting…</p>}
+                {!connected && <p className="inbox-reconnect" role="status">{navigator.onLine ? 'Reconnecting…' : 'Offline'}</p>}
                 <button className="inbox-account" title="Profile and settings" onClick={onProfileClick}
                     aria-label={'Profile and settings for @' + user.username}>
                     <span>{user.avatar ? <img src={user.avatar} alt=""/> : <AvatarFallback name={user.name}/>}</span>

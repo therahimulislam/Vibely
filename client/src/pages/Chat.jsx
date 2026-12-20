@@ -18,7 +18,7 @@ import ErrorBoundary from '../components/ErrorBoundary';
 
 export default function Chat() {
     const privacy = usePrivacy(state=>state.view);
-    const { fetchChats, activeChat } = useChatStore();
+    const { fetchChats, activeChat, chats } = useChatStore();
     const { user } = useAuthStore();
     const { myStatuses, statuses, fetchStatuses } = useStatusStore();
     const [composeRequest, setComposeRequest] = useState(0);
@@ -28,6 +28,7 @@ export default function Chat() {
     const navigation = useNavigationType();
     const lastLocation = useRef(location.key);
     const readingHistory = useRef(false);
+    const resumeId = useRef(location.state?.conversation);
     const [showStatusComposer, setShowStatusComposer] = useState(false);
     const [activeStatusUserId, setActiveStatusUserId] = useState(null);
     const [isOwnStatusGroup, setIsOwnStatusGroup] = useState(false);
@@ -45,6 +46,17 @@ export default function Chat() {
         fetchChats();
         fetchStatuses();
     }, [fetchChats, fetchStatuses]);
+
+    // Restore the current tab's thread on reload, after the local inbox arrives.
+    useEffect(() => {
+        if (!resumeId.current || !chats.length) return;
+        const chat = chats.find(row => row._id === resumeId.current);
+        resumeId.current = null;
+        if (!chat || activeChat) return;
+        readingHistory.current = true;
+        useChatStore.getState().setActiveChat(chat);
+        readingHistory.current = false;
+    }, [chats, activeChat]);
 
     // Keep a single browser history entry above the inbox. Switching threads
     // replaces that entry, so Back on a phone always returns to the list.
