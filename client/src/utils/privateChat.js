@@ -1,8 +1,10 @@
+import { canDownload, isOffline, offlineOwner, readLocal, removeLocal, writeLocal } from './offlineStore';
+import { eligible, rememberBody, savedBody } from './offlineMessages';
 import api from '../api/axios';
 import useAuthStore from '../store/useAuthStore';
 import usePrivacy from '../store/usePrivacy';
 import { openDeviceIdentity } from './deviceIdentity';
-import { clearPublicKeyCache, keySlot, seal, unseal } from './vault';
+import { clearPublicKeyCache, keySlot, pack, seal, unseal } from './vault';
 
 export function resolveAuthorKey(member, authorKeyId) {
     if (!member) return null;
@@ -77,6 +79,7 @@ export function clearPrivateCaches() {
 }
 
 export function evictDecryptedMessage(messageId) {
+    removeLocal((name, ids) => name.endsWith('/' + messageId) || ids?.includes(messageId));
     const entry = decryptedCache.get(messageId);
     if (entry) {
         cachedBytes -= entry.size;
@@ -86,6 +89,7 @@ export function evictDecryptedMessage(messageId) {
 }
 
 export function evictDecryptedChat(chatId) {
+    removeLocal(name => name.split('/')[1] === String(chatId));
     for (const [id, entry] of inFlightReads) {
         if (String(entry.chatId) === String(chatId)) inFlightReads.delete(id);
     }
@@ -122,13 +126,27 @@ export function unstageSentContent(chatId, clientMessageId) {
     stagedSent.delete(stagedKey(uid, chatId, clientMessageId));
 }
 
-export function primeChat(message, body) {
+const envelopePath = message => 'manual/' + message.chatId + '/' + message._id;
+
+export function primeChat(message, body, envelope) {
     if (!message?._id || !message.inlineEncrypted || message.viewOnce?.enabled || !body) return;
     const uid = useAuthStore.getState().user?._id;
     const senderId = message.senderId?._id || message.senderId;
     if (!uid || String(senderId) !== String(uid)) return;
     unstageSentContent(message.chatId, message.clientMessageId);
     cacheDecrypted(message._id, message.chatId, { ...body, inline: true, once: false });
+    const { mode, keyId, identity } = usePrivacy.getState();
+    if (offlineOwner() !== uid) return;
+    if (mode === 'ready') rememberBody(message, body, keyId);
+    // Passphrase devices retain only the signed envelope, never a copy
+    // that could be opened with the login alone.
+    if (mode === 'manual' && identity && envelope && eligible(message) && !body.once && !message.isDeleted) {
+        const { ciphertext, recipients, clientMessageId } = envelope;
+        writeLocal(envelopePath(message), {
+            chatId:message.chatId, ciphertext, recipients, clientMessageId,
+            author:{ id:uid, keyId:identity.keyId, publicKey:pack(identity.key.toPublic().write()) },
+        });
+    }
 }
 
 export function peekChat(message) {
@@ -261,7 +279,7 @@ async function fetchPage(chatId, batch) {
     if (batch.owner !== useAuthStore.getState().user?._id) throw new DOMException('Aborted', 'AbortError');
     const ids = [...batch.reads.keys()];
     const previews = batch.previewOnly;
-    if (!previews && ids.length === 1) return null;
+    if (!previews && ids.length === 1 && !batch.reads.get(ids[0]).smallOnly) return null;
     const url = previews ? '/security/previews' : '/security/letters/' + chatId + '/batch';
     const payload = previews ? { ids, chatIds: ids.map(id => batch.reads.get(id).chatId) } : { ids };
     let page;
@@ -295,7 +313,8 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
         batch = { owner, previewOnly: entry.previewOnly, reads: new Map() };
         pendingBatches.set(scope, batch);
         // Visibility callbacks for adjacent inbox rows can span several microtasks.
-        const ready = entry.previewOnly ? new Promise(resolve => setTimeout(resolve, 16)) : Promise.resolve();
+        const delay = entry.previewOnly ? 16 : offlineOwner() ? 8 : 0;
+        const ready = delay ? new Promise(resolve => setTimeout(resolve, delay)) : Promise.resolve();
         batch.result = ready.then(() => fetchPage(scope, batch));
     }
     batch.reads.set(_id, entry);
@@ -308,6 +327,7 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
     if (page && !page.separate.includes(_id)) throw Error('Encrypted message unavailable.');
     // A separate envelope can contain a 25 MB file. Only fetch it in the thread.
     if (entry.previewOnly) return null;
+    if (entry.smallOnly) throw Object.assign(Error('Tap to download'), { code: 'DOWNLOAD_REQUIRED' });
     if (entry.after) await entry.after.catch(() => {});
     if (owner !== useAuthStore.getState().user?._id || inFlightReads.get(_id) !== entry) {
         throw new DOMException('Aborted', 'AbortError');
@@ -319,7 +339,7 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
     return data;
 }
 
-export async function readChat(message, signal, { previewOnly = false } = {}) {
+export async function readChat(message, signal, { previewOnly = false, prefetch = false, forceDownload = false, onThumbnail } = {}) {
     const once = !!message.viewOnce?.enabled;
     if (previewOnly && (once || !message.inlineEncrypted || message.isDeleted || Date.parse(message.expiresAt) <= Date.now())) return null;
     if (!once) {
@@ -327,19 +347,37 @@ export async function readChat(message, signal, { previewOnly = false } = {}) {
         if (cached) return cached;
         const existing = inFlightReads.get(message._id);
         // A full chat read must never be limited by a racing inbox request.
-        if (existing && (previewOnly || !existing.previewOnly)) return withAbort(existing.promise, signal);
+        if (existing && (previewOnly || (!existing.previewOnly && !existing.prefetch && !(forceDownload && existing.smallOnly)))) {
+            return withAbort(existing.promise, signal);
+        }
     }
     const owner = useAuthStore.getState().user?._id;
-    const entry = { chatId: message.chatId, previewOnly };
+    const entry = { chatId: message.chatId, previewOnly, prefetch, smallOnly: prefetch || (!forceDownload && !canDownload()) };
     entry.promise = (async () => {
-        // Overlap device-key loading with the network. A view-once claim
-        // must still wait until the device is able to open it.
+        // View-once claims wait for a usable device and bypass every cache.
         let key, data;
         if (once) {
             key = await device();
             ({ data } = await api.post('/security/letters/' + message._id + '/open', {}, { signal }));
         } else {
-            [key, data] = await Promise.all([device(), inlineEnvelope(message, owner, entry)]);
+            if (owner && offlineOwner() === owner) {
+                key = await device();
+                const saved = await savedBody(message, key, checkPin, {
+                    previewOnly: previewOnly || prefetch, onThumbnail, current: () => inFlightReads.get(message._id) === entry,
+                });
+                current(key);
+                if (entry !== inFlightReads.get(message._id)) throw new DOMException('Aborted', 'AbortError');
+                if (saved) {
+                    // A preview can include the filename without reading the whole video.
+                    if (!saved.file || saved.file.blob) cacheDecrypted(message._id, message.chatId, saved);
+                    return saved;
+                }
+                if (!key.automatic && eligible(message) && !message.isDeleted) data = await readLocal(envelopePath(message));
+                if (!data && isOffline()) throw Object.assign(Error('Not downloaded'), {code: 'ERR_NETWORK'});
+                if (!data) data = await inlineEnvelope(message, owner, entry);
+            } else {
+                [key, data] = await Promise.all([device(), inlineEnvelope(message, owner, entry)]);
+            }
             if (!data) return null;
         }
         current(key);
@@ -349,6 +387,8 @@ export async function readChat(message, signal, { previewOnly = false } = {}) {
         if (!body.inline || !!body.once !== once) throw Error('Open privately');
         if (!once && inFlightReads.get(message._id) === entry) {
             cacheDecrypted(message._id, message.chatId, body);
+            if (key.automatic) rememberBody(message, body, key.keyId, data.author);
+            else if (eligible(message) && message.inlineEncrypted && !message.isDeleted) writeLocal(envelopePath(message), data);
         }
         return body;
     })();

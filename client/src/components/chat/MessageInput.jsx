@@ -406,7 +406,7 @@ export default function MessageInput({
                     throw postError;
                 }
                 if (stagedBody && data.message) {
-                    primeChat(data.message, stagedBody);
+                    primeChat(data.message, stagedBody, payload);
                 }
                 addMessage(data.message);
                 if (useChatStore.getState().activeChat?._id !== chatId || !inputRef.current) {

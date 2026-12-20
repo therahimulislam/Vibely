@@ -10,9 +10,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Lock, Download, RotateCw } from 'lucide-react';
 import usePrivacy from '../../store/usePrivacy';
 import { isTemporaryReadError, peekChat, readChat } from '../../utils/privateChat';
+import { saveThumbnail } from '../../utils/offlineMessages';
+import { isOffline } from '../../utils/offlineStore';
 import { downloadAttachment, resolveAttachmentMime } from '../../utils/media';
 
-function Attachment({ file, isOwn, messageId }) {
+function Attachment({ file, isOwn, message, onFrame, thumbnail }) {
+    const messageId = message._id;
     const [url, setUrl] = useState('');
     const [showImage, setShowImage] = useState(false);
     const [mediaFailed, setMediaFailed] = useState(false);
@@ -78,11 +81,12 @@ function Attachment({ file, isOwn, messageId }) {
                         src={url}
                         alt={file.name || 'Shared photo'}
                         className="block w-full max-h-[min(44dvh,380px)] object-cover rounded-[14px]"
+                        onLoad={onFrame}
                         onError={() => setMediaFailed(true)}
                     />
                 </button>
             )}
-            {info.kind === 'video' && <ChatVideo key={url} src={url} name={file.name} blob={blob}
+            {info.kind === 'video' && <ChatVideo poster={thumbnail} onFrame={onFrame} key={url} src={url} name={file.name} blob={blob}
                 onError={() => setMediaFailed(true)}/>}
             {info.kind === 'audio' && (isNote
                 ? <VoicePlayer src={url} voice={voice} id={messageId}/>
@@ -167,21 +171,26 @@ function MessageRecovery({ message, retry }) {
 }
 
 function InlineMessage({ message, isOwn }) {
-    const { _id, chatId, clientMessageId, inlineEncrypted } = message;
+    const { _id, chatId, clientMessageId, inlineEncrypted, expiresAt } = message;
     const senderId = message.senderId?._id || message.senderId;
     const [content, setContent] = useState(() => peekChat(message));
     const [failure, setFailure] = useState(null);
     const [attempt, setAttempt] = useState(0);
+    const [thumbnail, setThumbnail] = useState(null);
+    const [download, setDownload] = useState(false);
 
     useEffect(() => {
-        const reference = { _id, chatId, clientMessageId, senderId, inlineEncrypted };
+        const reference = { _id, chatId, clientMessageId, senderId, inlineEncrypted, expiresAt };
         const cached = peekChat(reference);
         if (cached) {
             setContent(cached);
             return;
         }
         const controller = new AbortController();
-        readChat(reference, controller.signal)
+        readChat(reference, controller.signal, {
+            forceDownload: download,
+            onThumbnail: src => { if (!controller.signal.aborted) setThumbnail(src); },
+        })
             .then(body => { if (!controller.signal.aborted) setContent(body); })
             .catch(err => {
                 if (controller.signal.aborted) return;
@@ -189,10 +198,11 @@ function InlineMessage({ message, isOwn }) {
                 // echo was still loading. Prefer the confirmed local copy.
                 const sent = peekChat(reference);
                 if (sent) setContent(sent);
+                else if (err.code === 'DOWNLOAD_REQUIRED') setFailure('download');
                 else setFailure(isTemporaryReadError(err) ? 'retry' : 'locked');
             });
         return () => controller.abort();
-    }, [attempt, inlineEncrypted, _id, chatId, clientMessageId, senderId]);
+    }, [attempt, download, expiresAt, inlineEncrypted, _id, chatId, clientMessageId, senderId]);
 
     const retry = useCallback(() => {
         setFailure(null);
@@ -204,11 +214,19 @@ function InlineMessage({ message, isOwn }) {
         return () => window.removeEventListener('online', retry);
     }, [failure, retry]);
 
+    const preview = thumbnail && <img src={thumbnail} alt="" className="w-full max-h-56 object-cover rounded-xl"/>;
+    if (!content && failure === 'download') return <button type="button"
+        className="flex gap-2 flex-col items-center text-sm p-2" onClick={() => { setDownload(true); setFailure(null); }}>
+        {preview}<span className="inline-flex gap-2 items-center"><Download size={16}/>Tap to download</span>
+    </button>;
+    if (!content && failure === 'retry' && isOffline()) return <>{preview}<small>Available when online</small></>;
+    if (!content && !failure && preview) return preview;
     if (!content && failure) return <MessageRecovery message={message} retry={failure === 'retry' ? retry : null}/>;
     if (!content) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
     return <>
-        {content.file && <Attachment file={content.file} isOwn={isOwn} messageId={_id} />}
+        {content.file && <Attachment file={content.file} isOwn={isOwn} message={message} thumbnail={thumbnail}
+            onFrame={!thumbnail && usePrivacy.getState().mode === 'ready' ? event => saveThumbnail(message, event.currentTarget) : undefined} />}
         {content.text && <p dir="auto" className={`${content.file ? 'msg-encrypted-caption' : 'msg-inline-text'} text-[15px] leading-[1.48] whitespace-pre-wrap break-words`}>{content.text}</p>}
     </>;
 }

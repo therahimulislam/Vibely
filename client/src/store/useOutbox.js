@@ -61,7 +61,7 @@ async function flush() {
         const {data:result} = await api.post('/security/letters/' + chatId, {...envelope, replyTo}, {timeout:20000});
         if (attempt !== connection || transport !== socket) return;
         if (result?.message) {
-            primeChat(result.message, { text, inline: true, once: false });
+            primeChat(result.message, { text, inline: true, once: false }, envelope);
             useChatStore.getState().addMessage(result.message);
             useOutbox.getState().remove(id);
         } else {

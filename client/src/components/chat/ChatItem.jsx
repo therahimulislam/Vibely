@@ -52,7 +52,9 @@ function InlinePreview({ message, active }) {
         const load = () => {
             observer?.disconnect();
             readChat(reference, controller.signal, { previewOnly: true }).then(body => {
-                if (!body && !controller.signal.aborted) setPreview({ text: 'Attachment' });
+                if (controller.signal.aborted) return;
+                if (body) update(body);
+                else setPreview({ text: 'Attachment' });
             }).catch(() => {
                 if (controller.signal.aborted) return;
                 setPreview({ text: 'Message' });

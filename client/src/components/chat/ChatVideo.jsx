@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Download, Play } from 'lucide-react';
 import { downloadAttachment } from '../../utils/media';
 
-export default function ChatVideo({ src, name, blob, onError }) {
+export default function ChatVideo({ src, name, blob, onError, onFrame, poster }) {
     const video = useRef(null);
     const [started, setStarted] = useState(false);
     const play = () => {
@@ -11,7 +11,7 @@ export default function ChatVideo({ src, name, blob, onError }) {
         video.current.play().catch(() => {});
     };
     return <div className="chat-video">
-        <video ref={video} playsInline controls={started} preload="metadata" src={src}
+        <video ref={video} poster={poster || undefined} playsInline controls={started} preload="metadata" src={src} onLoadedData={onFrame}
             onPlay={() => setStarted(true)} onEnded={() => setStarted(false)} onError={onError}/>
         {!started && <button type="button" className="video-start" aria-label="Play video" onClick={play}>
             <span className="media-icon"><Play size={20} fill="currentColor"/></span>
