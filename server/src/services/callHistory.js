@@ -39,7 +39,9 @@ function finish(io,call,{owner,declined=false}={}) {
     if (!call?.trace) return;
     const owners = owner ? [owner] : [call.host,...(call.to ? [call.to] :
         [...call.invited,...call.peers.map(peer=>peer.id)])];
-    return save(io,call.chatId,new Set(owners),()=>History.updateMany({
+    // Only the original two callers have a history entry in the private chat.
+    const viewers = call.originalChatId ? [call.host,call.originalRecipient] : new Set(owners);
+    return save(io,call.originalChatId || call.chatId,viewers,()=>History.updateMany({
         trace:call.trace,endedAt:null,...(owner ? {owner} : {}),
     },{$set:{endedAt:new Date(),declined}}));
 }

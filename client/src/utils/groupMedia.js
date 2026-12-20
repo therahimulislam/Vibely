@@ -144,7 +144,8 @@ export function groupMedia({server, room, hostId, chatId, callId}, socket, confi
                 const key = crypto.getRandomValues(new Uint8Array(32));
                 const envelope = await seal(identity,context(data.revision),members,pack(key));
                 if (!current() || revision !== data.revision) return;
-                socket.emit('callKey',{chatId,callId,room,revision,envelope});
+                const address = state().callMode==='group' ? {chatId:state().chatId} : {chatId,callId};
+                socket.emit('callKey',{...address,room,revision,envelope});
                 await install(key,data.revision);
             });
         },

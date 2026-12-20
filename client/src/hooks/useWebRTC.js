@@ -288,7 +288,7 @@ const useWebRTC = () => {
         return nextStream;
     }, [getMedia]);
 
-    const createPeerConnection = useCallback((userId, { isGroup = false, chatId = null, answering = false } = {}) => {
+    const createPeerConnection = useCallback((userId, { answering = false } = {}) => {
         closeConnection(userId, true);
 
         const stream = useCallStore.getState().localStream;
@@ -314,9 +314,10 @@ const useWebRTC = () => {
         pc.onicecandidate = (event) => {
             if (!event.candidate) return;
 
-            if (isGroup && chatId) {
+            const active = useCallStore.getState();
+            if (active.callMode === 'group') {
                 getSocket()?.emit('groupCallIceCandidate', {
-                    chatId,
+                    chatId:active.chatId,
                     targetUserId: userId,
                     candidate: event.candidate,
                 });
@@ -331,7 +332,7 @@ const useWebRTC = () => {
         };
 
         // Bound initial connection attempts even if ICE stays in "checking".
-        const lost = () => handlePeerLost(userId, pc, isGroup);
+        const lost = () => handlePeerLost(userId, pc, useCallStore.getState().callMode==='group');
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === 'connecting') {
                 clearTimeout(graceTimers.get(pc));
@@ -342,7 +343,7 @@ const useWebRTC = () => {
                 clearInterval(networkTimers.get(pc));
                 connectionStats(pc,userId);
                 verifyCode(pc,userId).catch(()=>{});
-                if (isGroup) balanceGroup();
+                if (useCallStore.getState().callMode==='group') balanceGroup();
                 networkTimers.set(pc,setInterval(()=>connectionStats(pc,userId),5000));
                 const state = useCallStore.getState();
                 state.upsertRemoteParticipant({ userId, isConnected: true, reconnecting: false });
@@ -353,7 +354,11 @@ const useWebRTC = () => {
                 useCallStore.getState().upsertRemoteParticipant({ userId, reconnecting: true });
                 clearTimeout(graceTimers.get(pc));
                 clearTimeout(restartTimers.get(pc));
-                restartTimers.set(pc,setTimeout(()=>isGroup ? restartGroup(pc,userId,chatId).catch(()=>{}) : restartDirect(userId),1800));
+                restartTimers.set(pc,setTimeout(()=>{
+                    const active = useCallStore.getState();
+                    if (active.callMode==='group') restartGroup(pc,userId,active.chatId).catch(()=>{});
+                    else restartDirect(userId);
+                },1800));
                 graceTimers.set(pc, setTimeout(lost, 15000));
             } else if (pc.connectionState === 'closed') lost();
         };
@@ -367,7 +372,7 @@ const useWebRTC = () => {
         if (!userId || userId === user?._id || peerConnections.has(userId)) return;
 
         useCallStore.getState().upsertRemoteParticipant(participant);
-        const pc = createPeerConnection(userId, { isGroup: true, chatId });
+        const pc = createPeerConnection(userId);
         offerers.add(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -421,7 +426,9 @@ const useWebRTC = () => {
             const {room,server,callId,hostId,members} = payload;
             const peer = call.callerId || call.recipientId;
             const fail = message => {
-                socket.emit('endCall',{callId});
+                const active = useCallStore.getState();
+                if (active.callMode==='group') socket.emit('leaveGroupCall',{chatId:active.chatId});
+                else socket.emit('endCall',{callId});
                 resetCall();
                 toast.error(message);
             };
@@ -491,7 +498,7 @@ const useWebRTC = () => {
 
             try {
                 useCallStore.getState().upsertRemoteParticipant(buildParticipant(senderId, senderInfo));
-                const pc = peerConnections.get(senderId) || createPeerConnection(senderId, { isGroup: true, chatId, answering:true });
+                const pc = peerConnections.get(senderId) || createPeerConnection(senderId, { answering:true });
                 await applyRemoteDescription(pc, offer);
                 const answer = await pc.createAnswer();
                 await pc.setLocalDescription(answer);
@@ -585,6 +592,12 @@ const useWebRTC = () => {
         socket.on('restartAnswer',forCurrentCall(({senderId,description})=>{
             const pc = peerConnections.get(senderId);
             if (pc?.signalingState==='have-local-offer') applyRemoteDescription(pc,description).catch(()=>{});
+        }));
+        socket.on('callExpanded',forCurrentCall(({chatId,room})=>{
+            const current = useCallStore.getState();
+            if (current.callMode!=='direct' || (current.groupRoom && current.groupRoom!==room)) return;
+            useCallStore.setState({callId:null,chatId,groupRoom:room,callMode:'group',chatName:'Group call'});
+            announceMedia(useCallStore.getState());
         }));
         socket.on('directRoomJoined',forCurrentCall(handleDirectRoom));
         socket.on('callKey',forCurrentCall(data=>serverRoom?.accept(data)));

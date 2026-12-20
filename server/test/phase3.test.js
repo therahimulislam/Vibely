@@ -843,3 +843,62 @@ test('LiveKit Cloud requires relay for all calls and grants one-to-one access on
         Object.assign(process.env,old);
     }
 });
+
+test('expanding a managed call keeps the same room and restricts the new key to admitted devices',async t=>{
+    const media=require('../src/services/mediaRoom');
+    t.mock.method(media,'remove',async()=>{});
+    const {generateIdentity,seal}=await import('../../client/src/utils/vault.js');
+    await User.create({username:'guestvideo',name:'Guest',email:'guestvideo@example.com',password:'test-pass',isVerified:true});
+    const third=await login('guestvideo');
+    const userId=third.user._id;
+    const key=await generateIdentity(userId,'guest recovery phrase for testing');
+    await request('security/key',third,'POST',{publicKey:key.publicKey});
+    await Chat.create({participants:[alice.user._id,userId],requestStatus:'accepted'});
+    const settings={LIVEKIT_URL:'wss://test.livekit.cloud',LIVEKIT_API_KEY:randomUUID(),LIVEKIT_API_SECRET:randomBytes(32).toString('hex')};
+    const old=Object.fromEntries(Object.keys(settings).map(k=>[k,process.env[k]]));
+    const clients=[alice,bob,third,bob].map(account=>io(app.url,{transports:['websocket'],reconnection:false,
+        auth:{token:account.accessToken},autoConnect:false}));
+    const [host,peer,guest,other]=clients;
+    try {
+        Object.assign(process.env,settings);
+        const ready=Promise.all(clients.map(s=>wait(s,'connect')));
+        clients.forEach(s=>s.connect());
+        await ready;
+        const callId=randomUUID();
+        const incoming=wait(peer,'incomingCall');
+        host.emit('callUser',{callId,recipientId:bob.user._id,callType:'video',managed:true});
+        await incoming;
+        const joined=wait(host,'directRoomJoined');
+        peer.emit('answerCall',{callId,managed:true});
+        const original=await joined;
+        assert.equal(await other.timeout(3000).emitWithAck('inviteToCall',{callId,userId}),false);
+        const invitation=wait(guest,'incomingCall');
+        const expanded=wait(peer,'callExpanded');
+        assert.equal(await host.timeout(3000).emitWithAck('inviteToCall',{callId,userId}),true);
+        const {chatId,room}=await expanded;
+        assert.equal(room,original.room);
+        assert.notEqual(chatId,original.chatId);
+        assert.equal((await invitation).chatId,chatId);
+        const rejected=wait(other,'callError');
+        other.emit('joinGroupCall',{chatId});
+        await rejected;
+        const roster=wait(host,'callRoster');
+        const welcome=wait(guest,'groupCallJoined');
+        guest.emit('joinGroupCall',{chatId});
+        assert.equal((await welcome).room,room);
+        const {revision,members}=await roster;
+        assert.equal(members.length,3);
+        assert.ok(revision>original.revision);
+        const envelope=await seal(signingKey,'call:'+room+':'+revision,members,randomBytes(32).toString('base64'));
+        const delivered=Promise.all([wait(peer,'callKey'),wait(guest,'callKey')]);
+        host.emit('callKey',{room,chatId,revision,envelope});
+        for (const message of await delivered) assert.equal(message.revision,revision);
+        const done=wait(guest,'groupCallEnded');
+        host.emit('leaveGroupCall',{chatId});
+        await done;
+        assert.equal(await mongoose.models.CallHistory.exists({chatId:original.chatId,owner:userId}),null);
+    } finally {
+        clients.forEach(s=>s.disconnect());
+        Object.assign(process.env,old);
+    }
+});
