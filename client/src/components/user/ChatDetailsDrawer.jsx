@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import { useEffect, useRef, useState } from 'react';
 import {
     ArrowLeft, ArrowUpRight, AtSign, Bell, BellOff, CalendarDays, Camera, Check, Crown,
@@ -24,6 +25,7 @@ const muteOptions = [[0,'Off'],[1,'1 hour'],[8,'8 hours'],[168,'1 week'],[-1,'Al
 const hour = 3600000;
 
 function Notifications({ chat, settings, busy, run }) {
+    const clock = useClock('full');
     const remaining = (Date.parse(settings.mutedUntil) - Date.now()) / hour;
     const preset = !(remaining > 0) ? 0 : remaining > 168 ? -1 : remaining <= 1 ? 1 : remaining <= 8 ? 8 : 168;
     const save = changes => run(async () => {
@@ -45,7 +47,7 @@ function Notifications({ chat, settings, busy, run }) {
             {muteOptions.map(([value,label]) => <button className="info-choice" key={value} disabled={busy}
                 aria-pressed={preset === value} onClick={() => mute(value)}>{label}{preset === value && <Check size={18}/>}</button>)}
         </div>
-        {preset > 0 && <p className="info-note">Muted until {new Date(settings.mutedUntil).toLocaleString()}.</p>}
+        {preset > 0 && <p className="info-note">Muted until {clock(settings.mutedUntil)}.</p>}
         <h3>Chat alerts</h3>
         <div className="info-card">
             {chat.isGroup && <Toggle title="Mentions only" icon={AtSign} tone="blue"

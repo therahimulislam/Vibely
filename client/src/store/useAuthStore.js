@@ -353,9 +353,9 @@ if (typeof window !== 'undefined') {
         startOfflineSession();
         if (offlineOwner() !== user._id) return;
         const { _id, name, username, avatar, bio, blockedUsers, hidePresence, preferences } = user;
-        const { chatTheme, chatFolders } = preferences || {};
+        const { chatTheme, chatFolders, timeFormat } = preferences || {};
         writeLocal('session', { _id, name, username, avatar, bio, blockedUsers, hidePresence,
-            preferences: { chatTheme, chatFolders } });
+            preferences: { chatTheme, chatFolders, timeFormat } });
     });
     window.addEventListener('vibely:expired', endSession);
     window.addEventListener('online', () => {

@@ -1,13 +1,14 @@
+import { usePlanTime } from '../../hooks/useClock';
 import { Bell, CalendarDays, Check, ChevronRight, Clock3, MapPin, Minus, Sparkles, X } from 'lucide-react';
 import { attendance, choices, previousDetails } from '../../utils/plans';
 import AvatarFallback from '../ui/AvatarFallback';
 
 const icons = { going: Check, maybe: Minus, no: X };
 export const when = (row, options) => new Date(row.startsAt).toLocaleString('en-US', { ...options, timeZone: row.timeZone });
-export const time = row => when(row, { hour: 'numeric', minute: '2-digit' });
 export const date = row => when(row, { weekday: 'short', month: 'short', day: 'numeric' });
 
 export function PlanStrip({ model }) {
+    const time = usePlanTime();
     const { board, open, updates } = model;
     const plan = board?.plan;
     const count = updates.length + (board?.questions?.length || 0);
@@ -23,6 +24,7 @@ export function PlanStrip({ model }) {
 }
 
 export default function PlanCard({ model, inline = false }) {
+    const time = usePlanTime();
     const { uid, board, name, open, submit, busy, page } = model;
     const { plan } = board;
     const participantName = id => model.chat.participants.find(person => person?._id === id)?.name || name(id);

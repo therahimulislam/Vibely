@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 // client/src/components/chat/ChatItem.jsx
 
 
@@ -7,7 +8,7 @@ import ChatActions from './ChatActions';
 import usePrivacy from '../../store/usePrivacy';
 import { onChatDecrypted, peekChat, readChat } from '../../utils/privateChat';
 import { resolveAttachmentMime } from '../../utils/media';
-import { formatTime, formatMessagePreview } from '../../utils/formatters';
+import { formatMessagePreview } from '../../utils/formatters';
 import { MapPin, Phone, PhoneMissed, Pin, Archive, Bookmark, Users, Camera, Mic, FileText, Video, BarChart3, Forward, Check, CheckCheck } from 'lucide-react';
 import AvatarFallback from '../ui/AvatarFallback';
 
@@ -114,6 +115,7 @@ export default function ChatItem({
     currentUserId,
     onClick,
 }) {
+    const formatTime = useClock();
     const [options,setOptions] = useState(false);
     const clickTimer = useRef();
     const showOptions = () => {

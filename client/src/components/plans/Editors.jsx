@@ -1,7 +1,8 @@
+import { usePlanTime } from '../../hooks/useClock';
 import { useState } from 'react';
 import { AlertCircle, ArrowRight, Link2 } from 'lucide-react';
 import { wallTime, instants } from '../../utils/plans';
-import { date, time } from './PlanCard';
+import { date } from './PlanCard';
 
 const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const zones = [...new Set([localZone, 'UTC', 'Asia/Kolkata', ...(Intl.supportedValuesOf?.('timeZone') || [])])];
@@ -27,6 +28,7 @@ function Conflict({ onClick, children }) {
 }
 
 export function PlanEditor({ model }) {
+    const time = usePlanTime();
     const { open, page, submit, busy, board } = model;
     const { source } = page;
     // Freeze the revision until the editor is closed, even if a live update arrives.

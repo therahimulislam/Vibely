@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import { MAX_MEMBERS } from '../../utils/vault';
 // client/src/components/layout/Sidebar.jsx
 // Left sidebar with header, search, chat list, and status shortcuts
@@ -35,6 +36,7 @@ export default function Sidebar({
     composeRequest,
     initialInvite,
 }) {
+    const clock = useClock('short');
     const { user, saveChatFolders } = useAuthStore();
     const {
         chats,
@@ -837,12 +839,7 @@ export default function Sidebar({
                                                     {getReminderPreview(reminder.messageId)}
                                                 </p>
                                                 <p className="text-[11px] opacity-40">
-                                                    {new Date(reminder.status === 'triggered' ? (reminder.triggeredAt || reminder.remindAt) : reminder.remindAt).toLocaleString([], {
-                                                        month: 'short',
-                                                        day: 'numeric',
-                                                        hour: 'numeric',
-                                                        minute: '2-digit',
-                                                    })}
+                                                    {clock(reminder.status === 'triggered' ? (reminder.triggeredAt || reminder.remindAt) : reminder.remindAt)}
                                                 </p>
                                             </button>
                                             <button

@@ -205,6 +205,12 @@ exports.updateProfile = async (req, res) => {
                 x: (socialLinks?.x || '').trim(),
             };
         }
+        if (req.body.timeFormat !== undefined) {
+            if (!['12','24'].includes(req.body.timeFormat)) {
+                return res.status(400).json({error:'Select a 12-hour or 24-hour clock.'});
+            }
+            updates['preferences.timeFormat'] = req.body.timeFormat;
+        }
         if (req.body.chatTheme) {
             updates['preferences.chatTheme'] = req.body.chatTheme;
         }

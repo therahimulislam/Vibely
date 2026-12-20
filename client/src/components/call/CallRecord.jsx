@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import { ArrowDownLeft, ArrowUpRight, Phone, PhoneMissed, Video } from 'lucide-react';
 
 export function CallOutcome({ call }) {
@@ -15,6 +16,7 @@ export function CallOutcome({ call }) {
 }
 
 export default function CallRecord({ call, canCall, onCall }) {
+    const clock = useClock();
     const video = call.kind === 'video';
     const Icon = video ? Video : Phone;
     const time = new Date(call.startedAt);
@@ -26,7 +28,7 @@ export default function CallRecord({ call, canCall, onCall }) {
                 title={canCall && !live ? 'Call again' : undefined}>
                 <span className="call-symbol"><Icon size={19}/></span>
                 <span><strong>{label}</strong><CallOutcome call={call}/></span>
-                <time dateTime={call.startedAt}>{time.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</time>
+                <time dateTime={call.startedAt}>{clock(time)}</time>
             </button>
         </div>
     );

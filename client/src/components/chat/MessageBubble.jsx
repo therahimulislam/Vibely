@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import EncryptedBubble from './EncryptedBubble';
 // client/src/components/chat/MessageBubble.jsx
 
@@ -14,7 +15,6 @@ import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import useReminderStore from '../../store/useReminderStore';
 import useLongPress from '../../hooks/useLongPress';
-import { formatTime } from '../../utils/formatters';
 import { MessageDetails, ReactionList } from './MessageDetails';
 import AvatarFallback from '../ui/AvatarFallback';
 import VoicePlayer from './VoicePlayer';
@@ -59,6 +59,8 @@ function positionActions(event) {
 export default memo(MessageBubble);
 
 function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar, jumpToMessage, onOpenUserProfile, onPlanAction, planActionType }) {
+    const reminderTime = useClock('short');
+    const formatTime = useClock();
     const formatDateTimeLocal = (d) => {
         const p = (v) => `${v}`.padStart(2, '0');
         return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -480,7 +482,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                             <button key={p.label} onClick={() => handleCreateReminderAt(p.date.toISOString())} disabled={isCreatingReminder}
                                 className="w-full rounded-[18px] border border-white/8 bg-white/4 px-4 py-3 text-left hover:bg-white/7 transition-colors disabled:opacity-50">
                                 <p className="text-sm font-semibold">{p.label}</p>
-                                <p className="text-xs opacity-42 mt-0.5">{p.date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>
+                                <p className="text-xs opacity-42 mt-0.5">{reminderTime(p.date)}</p>
                             </button>
                         ))}
                     </div>

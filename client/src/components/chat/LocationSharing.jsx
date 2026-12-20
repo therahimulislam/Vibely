@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import {encryptPoint, readPoint} from '../../utils/privateChat';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, LocateFixed, MapPin, MapPinOff, Radio, Send } from 'lucide-react';
@@ -8,7 +9,7 @@ import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import { getDisplayName } from '../../utils/userDisplay';
 import Sheet from '../ui/Sheet';
-import { endpoint, options, point, time, useLiveLocation } from './LiveLocation';
+import { endpoint, options, point, useLiveLocation } from './LiveLocation';
 
 const durations = [[10,'10 min'], [30,'30 min'], [60,'1 hour'], [480,'8 hours'], [720,'12 hours'], [1440,'24 hours']];
 
@@ -79,6 +80,7 @@ export function LocationPanel({ chatId, close }) {
 }
 
 export function LocationCard({ message, isOwn }) {
+    const time = useClock();
     const id = message._id;
     const { stop } = useLiveLocation();
     const [data, setData] = useState(null);

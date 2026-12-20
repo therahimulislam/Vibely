@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import {useState} from 'react';
 import { CompressionProgress } from './AttachmentPreview';
 import {Image, FileText, ArrowRight, CalendarClock, Clock3, Sun, Moon, Pencil, Search, Trash2, X, Check} from 'lucide-react';
@@ -38,6 +39,8 @@ export function EmojiPanel({choose,close}) {
 
 export function SchedulePanel({editing, text, changeText, file, once, when, changeTime, format, pending, disabled,
     send, close, error, pick, preview, type, remove, compression, cancelCompression}) {
+    const clock = useClock();
+    const scheduleTime = useClock('schedule');
     const time = new Date(when);
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate()+1);
@@ -53,12 +56,12 @@ export function SchedulePanel({editing, text, changeText, file, once, when, chan
     return <Sheet title={editing?'Edit scheduled message':'Schedule message'} close={close} busy={pending} className="schedule-sheet">
         <div className="schedule-date">
             <CalendarClock size={24}/>
-            <div><strong>{valid ? time.toLocaleString([],{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : 'Choose a future time'}</strong>
+            <div><strong>{valid ? scheduleTime(time) : 'Choose a future time'}</strong>
                 <small>{Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_',' ')}</small></div>
         </div>
         <div className="schedule-presets">{options.map(([Icon,label,value])=>
             <button key={label} aria-pressed={format(value)===when} disabled={pending} onClick={()=>changeTime(format(value))}>
-                <Icon size={17}/><b>{label}</b><small>{value.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small>
+                <Icon size={17}/><b>{label}</b><small>{clock(value)}</small>
             </button>)}</div>
         <div className="schedule-fields">
             <label>Date<input type="date" min={format(new Date()).slice(0,10)} value={when.slice(0,10)} disabled={pending}

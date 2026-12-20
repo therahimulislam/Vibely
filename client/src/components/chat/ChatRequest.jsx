@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import { useState } from 'react';
 import { Check, Clock3, MessageCircle, Send } from 'lucide-react';
 import Sheet from '../ui/Sheet';
@@ -22,6 +23,7 @@ export function RequestPreview({person,send,close,busy}) {
 }
 
 export default function ChatRequest({chat,person,outgoing}) {
+    const clock = useClock('short');
     const respond = useChatStore(s=>s.respondToRequest);
     const [busy,setBusy] = useState(false);
     const [error,setError] = useState('');
@@ -37,7 +39,7 @@ export default function ChatRequest({chat,person,outgoing}) {
         return <div className="request-accepted">
             <Check size={16}/>
             <span>{(chat.acceptedBy?._id||chat.acceptedBy)===person._id ? person.name+' accepted your request' : 'You accepted '+person.name+'’s request'}</span>
-            <time dateTime={time.toISOString()}>{time.toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</time>
+            <time dateTime={time.toISOString()}>{clock(time)}</time>
         </div>;
     }
     return <section className="request-card request-wait">

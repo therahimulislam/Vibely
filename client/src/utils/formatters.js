@@ -1,9 +1,28 @@
 // client/src/utils/formatters.js
 // Date and time formatting utilities
 
-export const formatTime = (date) => {
-    return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const defaultClock = new Intl.DateTimeFormat(undefined, {hour:'numeric'}).resolvedOptions().hour12 ? '12' : '24';
+
+const clockStyles = {
+    time: {},
+    short: {day:'numeric', month:'short'},
+    schedule: {weekday:'short', day:'numeric', month:'short'},
+    full: {day:'numeric', month:'short', year:'numeric', second:'2-digit'},
 };
+const clocks = new Map();
+
+export function clockFormatter(mode = defaultClock, style = 'time', timeZone) {
+    const key = [mode,style,timeZone].join('|');
+    if (!clocks.has(key)) {
+        const formatter = new Intl.DateTimeFormat(undefined, {
+            ...clockStyles[style], hour: mode === '12' ? 'numeric' : '2-digit', minute:'2-digit',
+            hourCycle: mode === '12' ? 'h12' : 'h23', timeZone,
+        });
+        if (clocks.size >= 64) clocks.clear();
+        clocks.set(key, value => value == null ? '' : formatter.format(new Date(value)));
+    }
+    return clocks.get(key);
+}
 
 export const formatDate = (date) => {
     const now = new Date();

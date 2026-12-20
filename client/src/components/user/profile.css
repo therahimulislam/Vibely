@@ -123,3 +123,11 @@
 .offline-usage progress::-webkit-progress-bar { background: var(--soft); }
 .offline-usage progress::-webkit-progress-value { background: var(--green); }
 .account-row select { font-size: 13px; font-weight: 600; color: var(--green); background: var(--soft); border-radius: 12px; max-width: 54%; padding: 9px 6px; min-height: 40px; }
+
+.clock-choice { display: flex; padding: 3px; border-radius: 14px; background: var(--chip); }
+.clock-choice button { font-size: 12px; font-weight: 650; border-radius: 11px; min-height: 36px; padding: 0 10px; color: var(--muted); transition: background .16s; }
+.clock-choice button[aria-pressed=true] { color: var(--green); background: var(--pane); box-shadow: 0 1px 5px #001e191c; }
+@media(max-width:360px) {
+  .account-row:has(.clock-choice) { gap: 8px; }
+  .clock-choice button { padding: 0 6px; }
+}

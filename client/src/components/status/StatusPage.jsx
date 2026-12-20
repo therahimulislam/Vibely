@@ -1,9 +1,11 @@
+import useClock from '../../hooks/useClock';
 import { ArrowLeft, Plus, RefreshCw, CircleDashed, Play, ImagePlus, ChevronRight } from 'lucide-react';
 import { getDisplayName } from '../../utils/userDisplay';
 import AvatarFallback from '../ui/AvatarFallback';
 import useStatusStore from '../../store/useStatusStore';
 
 export default function StatusPage({user,myStatuses,statuses,isLoading,onCreate,onOpenGroup,onRefresh,onBack}) {
+    const clock = useClock();
     const error = useStatusStore(s=>s.error);
     const groups = [myStatuses,...statuses].filter(group=>group?.items?.length);
     return <main className="status-page">
@@ -31,7 +33,7 @@ export default function StatusPage({user,myStatuses,statuses,isLoading,onCreate,
                     <span className="v-person">
                         <span className="v-avatar" data-fresh={group.hasUnviewed}>{group.user.avatar?
                             <img src={group.user.avatar} alt=""/>:<AvatarFallback name={name}/>}</span>
-                        <span><b>{name}</b><small>{group.hasUnviewed?'New · ':''}{new Date(group.latestAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small></span>
+                        <span><b>{name}</b><small>{group.hasUnviewed?'New · ':''}{clock(group.latestAt)}</small></span>
                     </span>
                 </button>;
             })}</div>

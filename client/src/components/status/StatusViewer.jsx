@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import {useEffect, useRef, useState} from 'react';
 import {ChevronLeft,ChevronRight,Play,Pause,Volume2,VolumeX,Eye,X,Trash2} from 'lucide-react';
 import useStatusStore from '../../store/useStatusStore';
@@ -56,6 +57,7 @@ function Moment({item,own,paused,muted,advance,stop}) {
 }
 
 export default function StatusViewer({group,isOwn,onClose}) {
+    const clock = useClock();
     const {items,user}=group;
     const [selected,select]=useState(()=>items.find(i=>!i.isViewed)?._id || items[0]._id);
     const index= Math.max(0,items.findIndex(i=>i._id===selected));
@@ -109,7 +111,7 @@ export default function StatusViewer({group,isOwn,onClose}) {
         <article style={{background:item.type==='text'?item.background:'#10201f'}}>
             <header><div className="story-count">{items.map((i,k)=><span key={i._id} data-active={k<=index}/>)}</div>
                 <span className="v-avatar">{user.avatar?<img src={user.avatar} alt=""/>:<AvatarFallback name={name}/>}</span>
-                <div><b>{name}</b><small>{new Date(item.createdAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</small></div>
+                <div><b>{name}</b><small>{clock(item.createdAt)}</small></div>
                 {item.type==='video' && <button aria-label={muted?'Unmute':'Mute'} onClick={()=>mute(!muted)}>{muted?<VolumeX/>:<Volume2/>}</button>}
                 <button aria-label={paused?'Play status':'Pause status'} onClick={()=>pause(!paused)}>{paused?<Play/>:<Pause/>}</button>
                 <button aria-label="Close status viewer" onClick={onClose}><X/></button>
@@ -146,7 +148,7 @@ export default function StatusViewer({group,isOwn,onClose}) {
             {panel && <section className="story-info">
                 <button aria-label="Dismiss" disabled={busy} onClick={()=>setPanel('')}><X/></button>
                 {panel==='views'?<><b>Viewed by</b>{item.viewers.length?item.viewers.map(v=>
-                    <p key={v.userId}>{v.name} · {new Date(v.viewedAt).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</p>):<p>No views yet</p>}</>:
+                    <p key={v.userId}>{v.name} · {clock(v.viewedAt)}</p>):<p>No views yet</p>}</>:
                     <><b>Delete this status?</b><p>It will disappear for everyone.</p>
                         {error && <p role="alert">{error}</p>}
                         <button disabled={busy} onClick={remove}>{busy?'Deleting…':'Delete for everyone'}</button></>}

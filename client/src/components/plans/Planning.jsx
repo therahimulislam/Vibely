@@ -1,9 +1,10 @@
+import useClock, { usePlanTime } from '../../hooks/useClock';
 import { useEffect, useRef } from 'react';
 import { ArrowLeft, ArrowRight, Bell, CalendarDays, Check, CheckCircle2, CheckCheck, ChevronRight,
     HelpCircle, Edit3, History, Link2, ListChecks, Plus, RotateCcw, Sparkles, X } from 'lucide-react';
 import { attendance, choices } from '../../utils/plans';
 import { Context } from '../chat/ConversationSearch';
-import PlanCard, { date, time } from './PlanCard';
+import PlanCard, { date } from './PlanCard';
 import { DecisionEditor, PlanEditor } from './Editors';
 import usePlanning from './usePlanning';
 import './plans.css';
@@ -14,7 +15,6 @@ const titles = { updates: 'Smart Catch Up', plan: 'Group plan', decisions: 'Deci
 const tabs = { updates: 'Catch up', plan: 'Plan', decisions: 'Decisions' };
 const kinds = { created: 'Plan posted', edited: 'Plan changed', cancelled: 'Plan cancelled', completed: 'Plan completed',
     decided: 'Decision', reopened: 'Reopened', revised: 'Decision updated' };
-const timestamp = iso => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 function SourceLink({ model, row }) {
     if (!row.sourceId) return null;
@@ -30,6 +30,8 @@ function HistoryLink({ model, id }) {
 }
 
 function Changes({ model, rows }) {
+    const timestamp = useClock('short');
+    const time = usePlanTime();
     return <div className="plan-timeline">{rows.map(row => {
         const before = row.previous;
         const moved = before && (row.startsAt !== before.startsAt || row.timeZone !== before.timeZone);
@@ -60,6 +62,7 @@ function Changes({ model, rows }) {
 }
 
 function CatchUp({ model }) {
+    const timestamp = useClock('short');
     const { board, updates, open, submit, busy } = model;
     const { plan, questions } = board;
     const pending = plan && attendance(plan, model.uid).reconfirm;
@@ -88,6 +91,7 @@ function CatchUp({ model }) {
 }
 
 function Decisions({ model }) {
+    const timestamp = useClock('short');
     const { open, board, busy, submit } = model;
     return <>
         <button className="plan-primary" onClick={() => open('decide')}><Plus size={17} /> Record decision</button>

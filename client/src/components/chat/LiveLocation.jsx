@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import {encryptPoint} from '../../utils/privateChat';
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Radio } from 'lucide-react';
@@ -11,11 +12,11 @@ export const useLiveLocation = () => useContext(Sharing);
 export const endpoint = id => '/messages/' + id + '/location';
 export const options = { enableHighAccuracy: true, maximumAge: 8000, timeout: 15000 };
 export const point = ({ coords: { latitude, longitude, accuracy } }) => ({ latitude, longitude, accuracy });
-export const time = date => new Date(date).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 // Owned by the signed-in chat page, so navigating to another conversation
 // neither restarts a GPS watch nor hides the stop button.
 export default function LiveLocation({ children }) {
+    const time = useClock();
     const [active, setActive] = useState(null);
     const connected = useOutbox(state => state.connected);
     const clear = useCallback(id => setActive(current => current?.id === id ? null : current), []);

@@ -169,6 +169,7 @@ const userSchema = new mongoose.Schema(
             },
         },
         preferences: {
+            timeFormat: { type: String, enum: ['12', '24'] },
             chatTheme: {
                 type: String,
                 enum: ['grove', 'aurora', 'ocean', 'ember', 'forest'],

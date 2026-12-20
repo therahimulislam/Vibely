@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-    Archive, BellRing, Bookmark, Eye, Folder, Library, MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
+    Clock3, Archive, BellRing, Bookmark, Eye, Folder, Library, MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
     HardDrive, MonitorSmartphone, Moon, Pencil, ShieldCheck, Smartphone, Monitor, X,
 } from 'lucide-react';
+import { defaultClock, clockFormatter } from '../../utils/formatters';
+import useClock from '../../hooks/useClock';
 import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
 import usePrivacy, { keyStatus } from '../../store/usePrivacy';
@@ -64,6 +66,7 @@ function ProfileEditor({ user, save, busy, cancel }) {
 }
 
 function Devices({ sessions, revoke, busy, retry }) {
+    const clock = useClock('short');
     const [target, setTarget] = useState(null);
     if (!sessions) return <button className="account-cancel" onClick={retry}>Reload devices</button>;
     const current = sessions.find(s => s.isCurrent);
@@ -76,9 +79,7 @@ function Devices({ sessions, revoke, busy, retry }) {
             <span className="account-symbol"><Icon size={19}/></span>
             <span className="account-label"><b>{label}</b><small>{item.device} · {item.ip || 'IP unavailable'}</small>
                 <small className="device-place"><MapPin size={13}/>{item.location || 'Location unavailable'}</small>
-                <small>{item.isCurrent ? 'Active now' : 'Last active ' + new Date(item.lastActive).toLocaleString([], {
-                    month:'short', day:'numeric', hour:'numeric', minute:'2-digit',
-                })}</small>
+                <small>{item.isCurrent ? 'Active now' : 'Last active ' + clock(item.lastActive)}</small>
             </span>
             {!item.isCurrent && <button className="account-remove" aria-label={'Sign out ' + label}
                 disabled={busy} onClick={()=>setTarget(item._id)}><LogOut size={17}/></button>}
@@ -106,7 +107,7 @@ function Devices({ sessions, revoke, busy, retry }) {
     </>;
 }
 
-function Appearance({ selected, choose, busy }) {
+function Appearance({ selected, choose, busy, timeFormat = defaultClock, setTimeFormat }) {
     const { theme, toggleTheme } = useThemeStore();
     return <>
         <h3>Appearance</h3>
@@ -116,6 +117,16 @@ function Appearance({ selected, choose, busy }) {
                 <span className="account-label"><b>Dark mode</b></span>
                 <span className="account-toggle"/>
             </button>
+            <div className="account-row">
+                <span className="account-symbol"><Clock3 size={18}/></span>
+                <span className="account-label"><b>Time format</b>
+                    <small>{clockFormatter(timeFormat)(new Date(2026,0,1,17,30))}</small>
+                </span>
+                <div role="group" aria-label="Time format" className="clock-choice">
+                    {['12','24'].map(mode=><button key={mode} aria-pressed={mode===timeFormat}
+                        disabled={busy} onClick={()=>setTimeFormat(mode)}>{mode}-hour</button>)}
+                </div>
+            </div>
             <div className="palette-chooser" role="group" aria-label="Chat theme">
                 {palettes.map(({id, label, variables, description})=><button key={id} title={description}
                     aria-pressed={id === selected} onClick={()=>choose(id)} disabled={busy}>
@@ -214,6 +225,11 @@ export default function UserProfile({ onClose, onInboxAction }) {
         navigate('home');
         setMessage('Profile saved');
     });
+    const setTimeFormat = timeFormat => run(async () => {
+        if (timeFormat === user.preferences?.timeFormat) return;
+        const {data} = await api.put('/users/profile',{timeFormat},{timeout:10000});
+        updateUser({preferences:{timeFormat:data.user.preferences.timeFormat}});
+    });
     const choose = id => run(async () => {
         if (id === currentTheme) return;
         setPendingTheme(id);
@@ -308,7 +324,8 @@ export default function UserProfile({ onClose, onInboxAction }) {
                         </button>
                     ))}
                 </section>
-                <Appearance selected={pendingTheme || currentTheme} choose={choose} busy={busy}/>
+                <Appearance selected={pendingTheme || currentTheme} choose={choose} busy={busy}
+                    timeFormat={user.preferences?.timeFormat} setTimeFormat={setTimeFormat}/>
                 <button className="account-exit" onClick={()=>setLogout(true)}><LogOut size={17}/>Sign out</button>
                 <nav aria-label="Help and legal" className="account-public-links">
                     <a href="/help" target="_blank" rel="noopener noreferrer">Help center</a>

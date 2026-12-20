@@ -2,10 +2,11 @@ import { useState, useEffect } from 'react';
 import useAuthStore from '../store/useAuthStore';
 import { Smartphone, Monitor, X, Shield, Clock, MapPin } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { format } from 'date-fns';
+import useClock from '../hooks/useClock';
 import ThemeToggle from '../components/layout/ThemeToggle';
 
 const ManageSessions = () => {
+    const clock = useClock('short');
     const { getSessions, revokeSession, revokeAllOtherSessions } = useAuthStore();
     const [sessions, setSessions] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -106,7 +107,7 @@ const ManageSessions = () => {
                                             {session.isCurrent ? (
                                                 <span className="text-[#2ecc71]">Active now</span>
                                             ) : (
-                                                <span>Last active {format(new Date(session.lastActive), 'MMM dd, hh:mm a')}</span>
+                                                <span>Last active {clock(session.lastActive)}</span>
                                             )}
                                         </div>
                                     </div>

@@ -1,3 +1,4 @@
+import useClock from '../../hooks/useClock';
 import { useEffect, useState } from 'react';
 import { Phone, Search, Trash2, Video } from 'lucide-react';
 import api from '../../api/axios';
@@ -12,6 +13,7 @@ import CallSetup from './CallSetup';
 import { CallOutcome } from './CallRecord';
 
 export default function CallHistory() {
+    const clock = useClock('short');
     const me = useAuthStore(s => s.user);
     const chats = useChatStore(s => s.chats);
     const busy = useCallStore(s => s.isInCall || s.isCalling || s.isReceivingCall);
@@ -71,8 +73,7 @@ export default function CallHistory() {
                     <span>
                         <b>{name}</b>
                         <small><CallOutcome call={call}/></small>
-                        <small>{new Date(call.startedAt).toLocaleString([],
-                            {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</small>
+                        <small>{clock(call.startedAt)}</small>
                     </span>
                 </button>
                 <button className="history-call" disabled={!canCall} aria-label={'Call '+name+' again'}
