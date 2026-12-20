@@ -25,6 +25,21 @@ const ensureUsername = async user => {
     user.username = (updated || await User.findById(user._id).select('username')).username;
 };
 
+const resolveDeviceModel = (clientDeviceInfo, result, userAgent = '', osName = '') => {
+    const model = String(clientDeviceInfo.model || '').trim();
+    if (model) return model;
+    if (result.device.model) {
+        return [result.device.vendor, result.device.model].filter(Boolean).join(' ').trim();
+    }
+    const hint = `${result.device.type || ''} ${osName} ${userAgent}`;
+    if (/ipad/i.test(hint)) return 'iPad';
+    if (result.device.type === 'tablet') return 'Tablet';
+    if (/iphone/i.test(hint)) return 'iPhone';
+    if (result.device.type === 'mobile' || /\bandroid\b/i.test(osName)) return 'Mobile';
+    if (/\bios\b/i.test(osName)) return 'iPhone';
+    return 'Desktop';
+};
+
 // Helper: Create and add session
 const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo = {}) => {
     const parser = new UAParser(userAgent);
@@ -36,7 +51,7 @@ const createSession = async (user, refreshToken, ip, userAgent, clientDeviceInfo
     const browserVersion = clientDeviceInfo.browserVersion || result.browser.version || '';
     const osName = clientDeviceInfo.platformName || result.os.name || 'Unknown';
     const osVersion = clientDeviceInfo.osVersion || result.os.version || '';
-    const deviceModel = clientDeviceInfo.model || (result.device.model ? `${result.device.vendor || ''} ${result.device.model}` : 'Desktop');
+    const deviceModel = resolveDeviceModel(clientDeviceInfo, result, userAgent, osName);
 
     const sessionPayload = {
         refreshToken: digestToken(refreshToken),
@@ -265,18 +280,25 @@ const refreshAccessToken = async (refreshToken) => {
     return { accessToken };
 };
 
-// Get active sessions
+// Get active sessions (current device first, then most recently active)
 const getSessions = async (userId, currentSessionId) => {
     const user = await User.findById(userId).select('+sessions');
-    return user.sessions.map(s => ({
-        _id: s._id,
-        device: s.device,
-        browser: s.browser,
-        os: s.os,
-        ...deviceLocation(s.ip),
-        lastActive: s.lastActive,
-        isCurrent: currentSessionId ? s._id.toString() === currentSessionId.toString() : false
-    }));
+    const currentId = currentSessionId ? currentSessionId.toString() : null;
+    return (user.sessions || [])
+        .map(s => ({
+            _id: s._id,
+            device: s.device,
+            browser: s.browser,
+            os: s.os,
+            ...deviceLocation(s.ip),
+            lastActive: s.lastActive,
+            createdAt: s.createdAt,
+            isCurrent: currentId ? s._id.toString() === currentId : false,
+        }))
+        .sort((a, b) => {
+            if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+            return new Date(b.lastActive || b.createdAt || 0) - new Date(a.lastActive || a.createdAt || 0);
+        });
 };
 
 const revokeSession = (userId, sessionId) => User.updateOne(

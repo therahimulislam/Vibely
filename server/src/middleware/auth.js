@@ -2,6 +2,7 @@
 // JWT authentication middleware
 
 const { verifyAccessToken } = require('../services/tokenService');
+const deviceLocation = require('../services/deviceLocation');
 const User = require('../models/User');
 
 const authenticate = async (req, res, next) => {
@@ -26,9 +27,17 @@ const authenticate = async (req, res, next) => {
                 return res.status(401).json({ error: 'Session has been revoked.', code: 'SESSION_REVOKED' });
             }
 
-            if (Date.now() - (activeSession.lastActive?.getTime() || 0) > 60_000) {
-                await User.updateOne({ _id: user._id, 'sessions._id': activeSession._id },
-                    { $set: { 'sessions.$.lastActive': new Date() } });
+            const isStale = Date.now() - (activeSession.lastActive?.getTime() || 0) > 60_000;
+            const needsIp = !activeSession.ip;
+            if (isStale || needsIp) {
+                const updates = { 'sessions.$.lastActive': new Date() };
+                const loc = deviceLocation(req.ip);
+                const isLocalOrPrivate = loc.location === 'Local device' || loc.location === 'Private network';
+                if (loc.ip && (needsIp || (!isLocalOrPrivate && loc.ip !== activeSession.ip))) {
+                    updates['sessions.$.ip'] = loc.ip;
+                    updates['sessions.$.location'] = loc.location;
+                }
+                await User.updateOne({ _id: user._id, 'sessions._id': activeSession._id }, { $set: updates });
             }
         }
 
