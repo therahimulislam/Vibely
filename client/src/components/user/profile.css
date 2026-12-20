@@ -117,3 +117,9 @@
 }
 
 .device-place { display:flex; gap:4px; align-items:center; color:var(--green) !important; }
+
+.offline-usage { padding: 18px; }
+.offline-usage progress { display: block; width: 100%; height: 7px; border-radius: 10px; border: 0; overflow: hidden; margin: 16px 0 10px; background: var(--soft); accent-color: var(--green); }
+.offline-usage progress::-webkit-progress-bar { background: var(--soft); }
+.offline-usage progress::-webkit-progress-value { background: var(--green); }
+.account-row select { font-size: 13px; font-weight: 600; color: var(--green); background: var(--soft); border-radius: 12px; max-width: 54%; padding: 9px 6px; min-height: 40px; }

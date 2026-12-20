@@ -68,7 +68,9 @@ const cookies = {
         </>],
         ['drafts', 'Drafts and offline use', <>
             <p>Session storage can hold a pending invitation, an unsent draft or messages waiting for a connection. Some of these entries are protected with a key tied to the current login. New drafts stay in this tab and are cleared on sign-out.</p>
-            <p>A service worker caches public application files such as scripts, styles and icons. The service worker skips authenticated API requests. The app also keeps a short-lived in-memory cache of recently opened chats.</p>
+            <p>A service worker caches public application files such as scripts, styles and icons. The service worker skips authenticated API requests. Recently opened chats can also stay in memory for quick access.</p>
+            <p>While you’re signed in, Vibely can save an encrypted profile, inbox, messages, thumbnails and downloaded files in IndexedDB. A local index tracks identifiers, sizes and dates for cleanup. View-once and disappearing messages are excluded. Anyone with access to your unlocked browser session may be able to read saved conversations.</p>
+            <p>Open <strong>Profile &amp; settings → Offline storage</strong> to clear copies, adjust downloads or change the default 256 MB and 30-day limits. Signing out clears these copies. While you’re offline, changes such as a remote sign-out or a deleted message can take effect only when you reconnect.</p>
         </>],
         ['keys', 'Keys on this device', <>
             <p>Vibely uses IndexedDB to store key material for encrypted messages. Local storage may also keep key verification choices or a passphrase-protected key. Signing out does not erase this material.</p>

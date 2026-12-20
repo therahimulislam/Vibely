@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
     Archive, BellRing, Bookmark, Eye, Folder, Library, MapPin, ArrowLeft, AtSign, Camera, Check, ChevronRight, Globe, Instagram, LogOut,
-    MonitorSmartphone, Moon, Pencil, ShieldCheck, Smartphone, Monitor, X,
+    HardDrive, MonitorSmartphone, Moon, Pencil, ShieldCheck, Smartphone, Monitor, X,
 } from 'lucide-react';
 import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
@@ -10,12 +10,13 @@ import useThemeStore from '../../store/useThemeStore';
 import AvatarCropModal from './AvatarCropModal';
 import AvatarFallback from '../ui/AvatarFallback';
 import Modal from '../ui/Modal';
+import OfflineStorage from './OfflineStorage';
 import SignOutDialog from './SignOutDialog';
 import { CHAT_THEME_PRESETS, DEFAULT_CHAT_THEME } from '../../utils/themePresets';
 import './profile.css';
 
 const palettes = Object.values(CHAT_THEME_PRESETS);
-const labels = { home: 'Profile & settings', edit: 'Edit profile', devices: 'Active devices' };
+const labels = { home: 'Profile & settings', edit: 'Edit profile', devices: 'Active devices', offline: 'Offline storage' };
 const links = [
     ['website', 'Website', Globe, 'your-site.com'],
     ['instagram', 'Instagram', Instagram, '@username'],
@@ -283,6 +284,11 @@ export default function UserProfile({ onClose, onInboxAction }) {
                         <span className="account-label"><b>Active devices</b><small>{sessionLabel}</small></span>
                         <ChevronRight size={18}/>
                     </button>
+                    <button className="account-row" onClick={()=>navigate('offline')}>
+                        <span className="account-symbol"><HardDrive size={19}/></span>
+                        <span className="account-label"><b>Offline storage</b><small>Downloads and storage limits</small></span>
+                        <ChevronRight size={18}/>
+                    </button>
                     <button className="account-row" role="switch" aria-checked={!user.hidePresence}
                         aria-label="Show online status" disabled={busy} onClick={togglePresence}>
                         <span className="account-symbol lilac"><Eye size={19}/></span>
@@ -314,6 +320,7 @@ export default function UserProfile({ onClose, onInboxAction }) {
                 })}</small>}</footer>
             </>}
             {screen === 'edit' && <ProfileEditor user={user} save={save} busy={busy} cancel={back}/>}
+            {screen === 'offline' && <OfflineStorage/>}
             {screen === 'devices' && <Devices sessions={sessions} revoke={revoke} busy={busy} retry={()=>loadDevices()}/>}
         </div>
         <SignOutDialog open={logout} onClose={()=>setLogout(false)}/>
