@@ -73,6 +73,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const [showSearch, setShowSearch] = useState(false);
     const [contextId, setContextId] = useState(null);
     const highlightTimer = useRef(null);
+    const jumpFrame = useRef(null);
     const lastRow = useRef(null);
     const [highlightedMessageId, setHighlightedMessageId] = useState(null);
     const [showScrollFab, setShowScrollFab] = useState(false);
@@ -197,23 +198,30 @@ export default function MessageArea({ onBack, onProfileClick }) {
     const jumpToMessage = useCallback(message => {
         const id = message?._id;
         if (!id) return;
-        const target = messageRefs.current[id];
-        if (!target) {
+        if (!messageRefs.current[id]) {
             setContextId(id);
             setShowSearch(true);
             return;
         }
+        // Closing search resizes the header. Stop following the latest message
+        // before that resize can cancel the jump back into history.
+        if (showSearch) shouldStickToBottomRef.current = false;
         closeSearch();
         setHighlightedMessageId(id);
-        requestAnimationFrame(() => {
-            target.scrollIntoView({
-                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        cancelAnimationFrame(jumpFrame.current);
+        jumpFrame.current = requestAnimationFrame(() => {
+            messageRefs.current[id]?.scrollIntoView({
+                behavior: showSearch || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
                 block: 'center',
             });
+            const list = messagesContainerRef.current;
+            if (showSearch && list) {
+                shouldStickToBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
+            }
         });
         clearTimeout(highlightTimer.current);
         highlightTimer.current = setTimeout(() => setHighlightedMessageId(null), 2200);
-    }, [closeSearch]);
+    }, [closeSearch, showSearch]);
     const openSender = useCallback(person => {
         if (person?._id) setDetails({user:person});
     }, []);
@@ -231,6 +239,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
         window.addEventListener('keydown', shortcut);
         return () => {
             window.removeEventListener('keydown', shortcut);
+            cancelAnimationFrame(jumpFrame.current);
             clearTimeout(highlightTimer.current);
         };
     }, [callBusy]);
@@ -335,7 +344,8 @@ export default function MessageArea({ onBack, onProfileClick }) {
     }, [isLoadingMessages, messages.length]);
 
     // Keep the first and last messages readable at rest while the history
-    // scrolls under both floating controls. Group strips and replies can resize.
+    // scrolls under both floating controls. Re-measure on search changes so
+    // the new scroll padding is in place before a result jump runs.
     useLayoutEffect(() => {
         const wrapper = messageInputWrapperRef.current;
         const header = headerRef.current;
@@ -357,7 +367,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
         observer.observe(wrapper);
         observer.observe(header);
         return () => observer.disconnect();
-    }, [scrollToBottom, blocked, isPendingRequest]);
+    }, [scrollToBottom, blocked, isPendingRequest, showSearch]);
 
     // Loading history is a delivery confirmation, even in a background tab.
     const receipts = useRef(new Set());

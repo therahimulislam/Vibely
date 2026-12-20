@@ -3316,12 +3316,32 @@ test('offline library restores encrypted history, gallery and downloads on a pho
         await expect.poll(() => hits.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
         await expect.poll(() => hits.locator('video').evaluate(v => v.videoWidth)).toBeGreaterThan(0);
         await expect(hits).toHaveText('');
+        const checkJump = async target => {
+            await expect(search).toHaveCount(0);
+            await expect.poll(() => target.evaluate(el => {
+                const rect = el.getBoundingClientRect();
+                const y = rect.top + rect.height / 2;
+                return y > document.querySelector('.thread-top').getBoundingClientRect().bottom &&
+                    y < document.querySelector('.composer-layer').getBoundingClientRect().top;
+            }), {timeout:2000}).toBe(true);
+        };
+        const highlight = log.locator('.jump-highlight');
+        await hits.locator('img').click();
+        await checkJump(highlight.getByLabel('Open photo'));
+        await peer.getByLabel('Search conversation',{exact:true}).first().click();
+        await search.getByRole('button',{name:'Media',exact:true}).click();
+        await hits.locator('video').click();
+        await checkJump(highlight.getByLabel('Play video'));
+        await peer.getByLabel('Search conversation',{exact:true}).first().click();
         await search.getByRole('button',{name:'Files',exact:true}).click();
         await expect(hits).toContainText('packing.txt');
-        await search.getByRole('button',{name:'All',exact:true}).click();
+        await hits.getByText('packing.txt').click();
+        await checkJump(highlight.getByLabel('Preview packing.txt'));
+        await peer.getByLabel('Search conversation',{exact:true}).first().click();
         await search.getByRole('searchbox').fill('offline message');
         await expect(hits).toContainText(note);
-        await search.getByLabel('Close search').click();
+        await hits.getByRole('button').click();
+        await checkJump(highlight.filter({hasText:note}));
         await peer.locator('.thread-identity').click();
         const panel = peer.locator('dialog.chat-info');
         await expect(panel.locator('.library-strip img')).toBeVisible();
