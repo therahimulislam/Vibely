@@ -26,13 +26,14 @@ function mediaGrant(item, seconds = 3600) {
     });
 }
 
-const uploadAvatar = async (filePath) => {
+const uploadAvatar = async (filePath, { profile = false } = {}) => {
     try {
         const result = await cloudinary.uploader.upload(filePath, {
             folder: 'vibely/avatars',
             resource_type: 'image',
             transformation: [
-                { width: 300, height: 300, crop: 'fill', gravity: 'face' },
+                profile ? { width: 512, height: 512, crop: 'limit' }
+                    : { width: 300, height: 300, crop: 'fill', gravity: 'face' },
                 { quality: 'auto', fetch_format: 'auto' },
             ],
         });

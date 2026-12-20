@@ -9,7 +9,7 @@ import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
 import usePrivacy, { keyStatus } from '../../store/usePrivacy';
 import useThemeStore from '../../store/useThemeStore';
-import AvatarCropModal from './AvatarCropModal';
+import ProfilePhotoEditor from './ProfilePhotoEditor';
 import AvatarFallback from '../ui/AvatarFallback';
 import Modal from '../ui/Modal';
 import OfflineStorage from './OfflineStorage';
@@ -242,14 +242,15 @@ export default function UserProfile({ onClose, onInboxAction }) {
             throw err;
         } finally { setPendingTheme(null); }
     });
-    const upload = cropped => run(async () => {
-        setFile(null);
+    const upload = async cropped => {
         const form = new FormData();
         form.append('avatar', cropped);
         const {data} = await api.put('/users/profile', form, {timeout:30000});
         updateUser({avatar:data.user.avatar});
+        setFile(null);
+        setError('');
         setMessage('Photo updated');
-    });
+    };
     const revoke = target => run(async () => {
         if (target === 'all') await useAuthStore.getState().revokeAllOtherSessions();
         else await useAuthStore.getState().revokeSession(target);
@@ -273,7 +274,8 @@ export default function UserProfile({ onClose, onInboxAction }) {
                 <section className="account-identity account-card">
                     <img className="account-cover" src="/profile-lake.svg" alt=""/>
                     <div className="account-photo-row">
-                        <button className="account-photo" aria-label="Change profile photo" disabled={busy} onClick={()=>photoInput.current.click()}>
+                        <button className="account-photo" aria-label="Change profile photo" disabled={busy}
+                            onClick={()=>user.avatar ? setFile(user.avatar) : photoInput.current.click()}>
                             <span>{user.avatar ? <img src={user.avatar} alt=""/> : <AvatarFallback name={user.name}/>}</span>
                             <i><Camera size={16}/></i>
                         </button>
@@ -341,7 +343,6 @@ export default function UserProfile({ onClose, onInboxAction }) {
             {screen === 'devices' && <Devices sessions={sessions} revoke={revoke} busy={busy} retry={()=>loadDevices()}/>}
         </div>
         <SignOutDialog open={logout} onClose={()=>setLogout(false)}/>
-        {file && <AvatarCropModal file={file} portalTarget={dialog.current} onCancel={()=>setFile(null)} onConfirm={upload}
-            title="Adjust profile photo" confirmLabel="Use photo" outputWidth={512} outputHeight={512} outputMimeType="image/png"/>}
+        {file && <ProfilePhotoEditor source={file} onCancel={()=>setFile(null)} onSave={upload}/>}
     </dialog>;
 }

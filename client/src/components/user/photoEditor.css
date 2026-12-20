@@ -1,0 +1,62 @@
+.photo-studio {
+  position: fixed; inset: 0; margin: auto; padding: 0; width: min(448px, 96vw);
+  max-width: 100vw; max-height: 96dvh; overscroll-behavior: contain; scrollbar-width: thin;
+  border: 1px solid var(--line); border-radius: 28px; background: var(--pane); color: var(--ink);
+  box-shadow: 0 28px 84px #061e1d4a;
+}
+.photo-studio::backdrop { background: #0319189c; backdrop-filter: blur(9px); }
+.photo-studio button { display: flex; align-items: center; justify-content: center; gap: 7px; font-weight: 640; min-height: 40px; }
+.photo-studio button svg { width: 18px; height: 18px; flex: none; }
+.photo-studio button:disabled { opacity: .55; cursor: default; }
+.photo-studio header { display: flex; align-items: center; justify-content: space-between; padding: 13px 17px; gap: 5px; }
+.photo-studio header button { background: var(--chip); border-radius: 50%; width: 40px; }
+.photo-studio h2 { font: 760 19px/1.2 var(--font-display); letter-spacing: -.04em; text-align: center; }
+.photo-stage {
+  position: relative; display: grid; justify-items: center; align-content: center; gap: 12px;
+  background: radial-gradient(ellipse at 50% 35%,#25574d,#102b27 68%,#0a201e); color: white;
+  min-height: 185px; padding: 18px 12px 13px;
+}
+.photo-stage small { font-size: 12px; color: #c6ded8; text-align: center; }
+.photo-frame { width: min(100%, 350px, clamp(164px, 100dvh - 410px, 47dvh)); aspect-ratio: 1; position: relative; overflow: hidden; border-radius: 18px; background: #14312d; }
+.photo-frame canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.photo-frame[data-moving=true] canvas { cursor: grabbing; }
+.photo-mask { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 150px #041414a6, inset 0 0 0 1.5px #ffffffd9; overflow: hidden; }
+.photo-frame[data-moving=true] .photo-mask::before,
+.photo-frame[data-moving=true] .photo-mask::after { content: ''; position: absolute; inset: 33.33% 0; border-block: 1px solid #ffffff70; }
+.photo-frame[data-moving=true] .photo-mask::after { transform: rotate(90deg); }
+.photo-controls { padding: 6px 20px max(19px,env(safe-area-inset-bottom)); }
+.photo-tools, .photo-modes { display: grid; grid-template-columns: repeat(3,1fr); }
+.photo-tools { padding: 0 0 7px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.photo-tools button { color: var(--muted); font-size: 13px; min-height: 44px; border-radius: 12px; }
+.photo-tools button[aria-pressed=true] { color: var(--green); }
+.photo-modes { grid-template-columns: repeat(4,1fr); background: var(--chip); padding: 4px; border-radius: 17px; }
+.photo-modes button { flex-direction: column; gap: 4px; border-radius: 13px; font-size: 12px; min-height: 54px; color: var(--muted); }
+.photo-modes button[aria-pressed=true] { background: var(--pane); color: var(--green); box-shadow: 0 2px 7px #041e1921; }
+.photo-slider { display: flex; align-items: center; gap: 14px; padding: 9px 2px; }
+.photo-slider input {
+  flex: 1; min-width: 0; height: 40px; appearance: none; cursor: pointer;
+  background: linear-gradient(to right,var(--green) var(--progress),var(--line) var(--progress)) center / 100% 5px no-repeat;
+}
+.photo-slider input::-webkit-slider-thumb {
+  appearance: none; width: 21px; height: 21px; border-radius: 50%; border: 3px solid var(--pane);
+  background: var(--green); box-shadow: 0 1px 5px #002c274a;
+}
+.photo-slider input::-moz-range-thumb {
+  width: 15px; height: 15px; border-radius: 50%; border: 3px solid var(--pane);
+  background: var(--green); box-shadow: 0 1px 5px #002c274a;
+}
+.photo-slider output { color: var(--green); font-variant-numeric: tabular-nums; min-width: 55px; text-align: center; font-size: 13px; font-weight: 680; }
+.photo-studio .photo-save { width: 100%; min-height: 48px; border-radius: 16px; background: var(--green); color: var(--pane); font-size: 15px; }
+.photo-studio [role=alert] { color: var(--danger); font-size: 13px; margin-bottom: 10px; }
+@media (hover:hover) { .photo-tools button:enabled:hover { background: var(--chip); color: var(--green); } }
+@media (max-width:540px) {
+  .photo-studio { width: 100vw; max-height: 100dvh; margin: auto 0 0; border-radius: 24px 24px 0 0; }
+  .photo-controls { padding-inline: 14px; }
+  .photo-studio header { padding: 11px 13px; }
+}
+@media (max-height:520px) and (min-width:620px) {
+  .photo-studio[open] { width: min(820px,98vw); display: grid; grid-template-columns: 46% 54%; }
+  .photo-studio header { grid-column: 1/-1; padding-block: 6px; }
+  .photo-frame { width: min(100%, 100dvh - 128px); }
+  .photo-controls { align-self: center; }
+}

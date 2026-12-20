@@ -15,7 +15,8 @@ module.exports = async function installMediaFixture(port) {
         if (!file || Number(req.query.until) < Date.now() || !Number.isFinite(Number(req.query.until))) {
             return res.sendStatus(404);
         }
-        res.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        res.set({ 'Access-Control-Allow-Origin': process.env.CLIENT_URL,
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
             'Content-Security-Policy': "default-src 'none'", 'Content-Type': file.mime });
         if (!/^(audio|video|image)\//.test(file.mime)) res.set('Content-Disposition', 'attachment');
         res.sendFile(file.path);

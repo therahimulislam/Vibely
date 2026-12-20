@@ -217,7 +217,7 @@ exports.updateProfile = async (req, res) => {
 
         // Handle avatar upload
         if (req.file) {
-            const result = await uploadAvatar(req.file.path);
+            const result = await uploadAvatar(req.file.path, { profile: true });
             updates.avatar = result.url;
         }
 
