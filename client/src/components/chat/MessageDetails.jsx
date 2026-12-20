@@ -1,25 +1,130 @@
 import { useEffect, useState } from 'react';
-import { Check, CheckCheck, Clock3, Eye, Pin, Pencil, Send } from 'lucide-react';
+import { CheckCheck, Clock3, Eye, Pin, Pencil, Send } from 'lucide-react';
 import useChatStore from '../../store/useChatStore';
 import useAuthStore from '../../store/useAuthStore';
 import {getSocket} from '../../hooks/useSocket';
+import EncryptedBubble from './EncryptedBubble';
+import ImagePreview from './ImagePreview';
+import ChatVideo from './ChatVideo';
+import { SentDocumentCard } from './DocumentPreview';
 import Sheet from '../ui/Sheet';
 import AvatarFallback from '../ui/AvatarFallback';
+import useClock from '../../hooks/useClock';
 
-const stamp=value=>value && new Date(value).toLocaleString([],{
-    day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',
-});
 const same=(a,b)=>String(a?._id||a)===String(b?._id||b);
 
-function Reader({person,when,label,icon}) {
+function ReceiptAvatar({person}) {
+    const [failed, setFailed] = useState(null);
+    const src = person?.avatar;
+    return <span className="v-avatar" aria-hidden="true">
+        {src && failed !== src
+            ? <img src={src} alt="" decoding="async" onError={()=>setFailed(src)}/>
+            : <AvatarFallback name={person?.name || 'Former member'}/>}
+    </span>;
+}
+
+function Reader({person,label,icon}) {
     return <div className="v-person receipt">
-        <span className="v-avatar">{person?.avatar?<img src={person.avatar} alt=""/>:<AvatarFallback name={person?.name||'Account'}/>}</span>
-        <span><b>{person?.name||'Former member'}</b><small>{label}{when?' · '+stamp(when):''}</small></span>
+        <ReceiptAvatar person={person}/>
+        <span><b>{person?.name || 'Former member'}</b><small>{label}</small></span>
         {icon}
     </div>;
 }
 
-export function MessageDetails({message,summary,own,close}) {
+function DetailContent({message, summary}) {
+    const [expanded, setExpanded] = useState(false);
+    if (message.isDeleted) return 'Deleted message';
+    if (message.viewOnce?.enabled) return <span className="inline-flex items-center gap-2"><Eye size={16}/>View once media</span>;
+    if (message.inlineEncrypted) return <EncryptedBubble message={message} />;
+    if (message.type === 'sealed') return 'Private message';
+
+    const {type, fileUrl, imageUrl, videoUrl, fileName, fileSize, text} = message;
+    const src = fileUrl || imageUrl || videoUrl;
+    let attachment;
+    if (type === 'document' || (!type && fileUrl && !imageUrl && !videoUrl)) {
+        attachment = <SentDocumentCard fileUrl={fileUrl} fileName={fileName || 'Document'} fileSizeBytes={fileSize}/>;
+    } else if (type === 'image' || imageUrl) {
+        attachment = <button type="button" aria-label="Open photo" className="message-image" onClick={()=>setExpanded(true)}>
+            <img src={src} alt="Shared photo"/>
+        </button>;
+    } else if (type === 'video' || videoUrl) {
+        attachment = <ChatVideo src={src} name={fileName}/>;
+    } else if (type === 'audio') {
+        attachment = <audio controls src={src}/>;
+    }
+    const caption = attachment ? (text !== fileName && text) : summary;
+    return <>
+        {attachment}
+        {caption && <p dir="auto" className="whitespace-pre-wrap">{caption}</p>}
+        {expanded && <ImagePreview imageUrl={src} fileName={fileName} onClose={()=>setExpanded(false)}/>}
+    </>;
+}
+
+function ReceiptTime({icon, label, when, confirmed}) {
+    const stamp = useClock('full');
+    return <div className="receipt-event" data-confirmed={!!(when || confirmed)}>
+        <dt>{icon}{label}</dt>
+        <dd>{when ? <time dateTime={when}>{stamp(when)}</time> : confirmed ? 'Time unavailable' : '—'}</dd>
+    </div>;
+}
+
+function GroupReceiptSection({label, icon, recipients, times, confirmed}) {
+    const stamp = useClock('full');
+    const [limit,setLimit] = useState(8);
+    const rows = [...recipients].sort(([a],[b]) =>
+        Number(confirmed.has(b)) - Number(confirmed.has(a)) ||
+        (Date.parse(times.get(b)) || 0) - (Date.parse(times.get(a)) || 0));
+    const count = rows.filter(([id])=>confirmed.has(id)).length;
+    return <section className="group-receipt" aria-label={label}>
+        <h3>{icon}{label}<span>{count} of {rows.length}</span></h3>
+        <ul>
+            {rows.slice(0,limit).map(([id,{user}])=>{
+                const when = times.get(id);
+                return <li key={id} className="detail-author">
+                    <ReceiptAvatar person={user}/>
+                    <b>{user?.name || 'Former member'}</b>
+                    {when ? <time dateTime={when}>{stamp(when)}</time> : <span className="muted">{confirmed.has(id) ? 'Time unavailable' : '—'}</span>}
+                </li>;
+            })}
+        </ul>
+        {limit < rows.length && <button type="button" onClick={()=>setLimit(n=>n+50)}>Show more ({rows.length-limit})</button>}
+    </section>;
+}
+
+function DeliveryReceipts({info, isGroup, once}) {
+    const recipients = new Map(info.readBy.map(({user,seenAt},i)=>[user?._id || 'former-'+i,{user,seenAt}]));
+    for (const user of info.pendingReaders) recipients.set(user._id,{user});
+    const opened = new Map([...(info.opened || []), ...(once?.views || [])].map(view=>[view.userId,view.viewedAt]));
+    for (const id of opened.keys()) if (!recipients.has(id)) recipients.set(id,{});
+    const delivered = new Set(info.delivered);
+    if (!recipients.size) return null;
+    if (isGroup) {
+        const seen = new Map([...recipients].filter(([,row])=>row.seenAt).map(([id,row])=>[id,row.seenAt]));
+        return <div className="group-receipts">
+            {once?.enabled && <GroupReceiptSection label="Opened" icon={<Eye/>} recipients={recipients} times={opened} confirmed={opened}/>}
+            <GroupReceiptSection label="Seen" icon={<CheckCheck/>} recipients={recipients} times={seen} confirmed={seen}/>
+            <GroupReceiptSection label="Delivered" icon={<CheckCheck/>} recipients={recipients}
+                times={new Map(Object.entries(info.deliveryTimes || {}))} confirmed={delivered}/>
+        </div>;
+    }
+    return <section className="delivery-receipts">
+        {[...recipients].map(([id,{user,seenAt}])=><article className="receipt" key={id}>
+            <div className="detail-author">
+                <ReceiptAvatar person={user}/>
+                <b>{seenAt ? 'Seen by ' : ''}{user?.name || 'Former member'}</b>
+            </div>
+            <dl>
+                {once?.enabled && <ReceiptTime icon={<Eye/>} label="Opened" when={opened.get(id)}/>}
+                <ReceiptTime icon={<CheckCheck/>} label="Seen" when={seenAt}/>
+                <ReceiptTime icon={<CheckCheck/>} label="Delivered" when={info.deliveryTimes?.[id]} confirmed={delivered.has(id)}/>
+            </dl>
+        </article>)}
+    </section>;
+}
+
+export function MessageDetails({message,summary,isGroup,close}) {
+    const stamp = useClock('full');
+    const sender=useAuthStore(s=>s.user);
     const fetchInfo=useChatStore(s=>s.fetchMessageInfo);
     const [info,setInfo]=useState(null);
     const [error,setError]=useState(false);
@@ -29,6 +134,10 @@ export function MessageDetails({message,summary,own,close}) {
         let active=true;
         const load=async()=>{
             const current=++version;
+            if (navigator.onLine === false) {
+                setError(true);
+                return;
+            }
             setError(false);
             try {
                 const data=await fetchInfo(message._id);
@@ -39,44 +148,36 @@ export function MessageDetails({message,summary,own,close}) {
             if(event.messageId===message._id || event.ids?.includes(message._id))load();
         };
         load();
+        window.addEventListener('online',load);
         const socket=getSocket();
         socket?.on('messagesSeen',refresh);
         socket?.on('messageDelivered',refresh);
         return ()=>{
             active=false;
+            window.removeEventListener('online',load);
             socket?.off('messagesSeen',refresh);
             socket?.off('messageDelivered',refresh);
         };
     },[fetchInfo,message._id,message.updatedAt,retry]);
 
     return <Sheet title="Message details" className="detail-sheet" close={close}>
-        <div className="message-excerpt"><b>{own?'You':message.senderId?.name}</b><p>{summary}</p></div>
-        {error?<p role="alert">Details unavailable. <button onClick={()=>setRetry(n=>n+1)}>Retry</button></p>:
-            !info?<p role="status">Checking delivery…</p>:<>
-                <dl className="message-times">
-                    <dt><Send/>Sent</dt><dd>{stamp(info.createdAt)}</dd>
-                    {info.editedAt && <><dt><Pencil/>Edited</dt><dd>{stamp(info.editedAt)}</dd></>}
-                    {info.pinnedAt && <><dt><Pin/>Pinned</dt><dd>{info.pinnedBy?.name}<br/>{stamp(info.pinnedAt)}</dd></>}
-                    {message.expiresAt && <><dt><Clock3/>Expires</dt><dd>{stamp(message.expiresAt)}</dd></>}
-                </dl>
-                {own && (info.readBy.length+info.pendingReaders.length)>0 && <div className="seen-progress">
-                    <b>Seen by {info.readBy.length} of {info.readBy.length+info.pendingReaders.length}</b>
-                    <progress value={info.readBy.length} max={info.readBy.length+info.pendingReaders.length}/>
-                </div>}
-                <section className="receipts">
-                    {info.readBy.map(({user,seenAt},index)=><Reader key={user?._id||index} person={user} when={seenAt}
-                        label={own?'Seen':'Seen by you'} icon={<CheckCheck size={18}/>}/>)}
-                    {info.pendingReaders.map(user=>{
-                        const delivered=info.delivered?.includes(user._id);
-                        return <Reader key={user._id} person={user} label={delivered?'Delivered · not seen':'Sent · awaiting delivery'}
-                            icon={delivered?<CheckCheck size={18}/>:<Check size={18}/>}/>;
-                    })}
-                    {info.opened?.map(view=>{
-                        const person=[...info.readBy.map(r=>r.user),...info.pendingReaders].find(p=>same(p,view.userId));
-                        return <Reader key={'opened'+view.userId} person={person} label="Opened media" when={view.viewedAt} icon={<Eye size={18}/>}/>;
-                    })}
-                </section>
-            </>}
+        <section className="detail-message" aria-label="Message content">
+            <div className="detail-author">
+                <ReceiptAvatar person={sender}/>
+                <b>You</b>
+            </div>
+            <DetailContent message={message} summary={summary}/>
+        </section>
+        <dl className="message-times">
+            <dt><Send/>Sent</dt><dd>{stamp(info?.createdAt || message.createdAt)}</dd>
+            {info?.editedAt && <><dt><Pencil/>Edited</dt><dd>{stamp(info.editedAt)}</dd></>}
+            {info?.pinnedAt && <><dt><Pin/>Pinned</dt><dd>{info.pinnedBy?.name}<br/>{stamp(info.pinnedAt)}</dd></>}
+            {message.expiresAt && <><dt><Clock3/>Expires</dt><dd>{stamp(message.expiresAt)}</dd></>}
+        </dl>
+        {error?<p role="alert">Delivery details unavailable. <button onClick={()=>setRetry(n=>n+1)}>Retry</button></p>:
+            !info?<p role="status">Checking delivery…</p>:
+            <DeliveryReceipts info={info} isGroup={isGroup} once={message.viewOnce}/>}
+
     </Sheet>;
 }
 
@@ -110,6 +211,7 @@ export function ReactionList({reactions,react}) {
 }
 
 export function PinnedStrip({messages,jump,summary,canPin}) {
+    const stamp = useClock('full');
     const [open,setOpen]=useState(false);
     const toggle=useChatStore(s=>s.togglePinMessage);
     if(!messages.length)return null;

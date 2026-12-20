@@ -339,7 +339,7 @@ async function inlineEnvelope({chatId, _id}, owner, entry) {
     return data;
 }
 
-export async function readChat(message, signal, { previewOnly = false, prefetch = false, forceDownload = false, onThumbnail } = {}) {
+export async function readChat(message, signal, { previewOnly = false, prefetch = false, forceDownload = false, onThumbnail, onClaim } = {}) {
     const once = !!message.viewOnce?.enabled;
     if (previewOnly && (once || !message.inlineEncrypted || message.isDeleted || Date.parse(message.expiresAt) <= Date.now())) return null;
     if (!once) {
@@ -359,6 +359,7 @@ export async function readChat(message, signal, { previewOnly = false, prefetch 
         if (once) {
             key = await device();
             ({ data } = await api.post('/security/letters/' + message._id + '/open', {}, { signal }));
+            if (owner === useAuthStore.getState().user?._id) onClaim?.();
         } else {
             if (owner && offlineOwner() === owner) {
                 key = await device();

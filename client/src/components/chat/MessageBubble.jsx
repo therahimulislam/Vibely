@@ -5,7 +5,7 @@ import EncryptedBubble from './EncryptedBubble';
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import {
-    CalendarDays, Bookmark, Check, CheckCheck, EyeOff,
+    CalendarDays, Bookmark, Check, CheckCheck,
     Forward, Info, Reply, SmilePlus, Star, MoreHorizontal, X, Pin
 } from 'lucide-react';
 import { Lock } from 'lucide-react';
@@ -21,6 +21,7 @@ import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
 import ChatVideo from './ChatVideo';
 import ImagePreview from './ImagePreview';
+import ViewOnceCard from './ViewOnceCard';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import { LocationCard } from './LocationSharing';
 import MessageContextSheet from './MessageContextSheet';
@@ -115,7 +116,6 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
     const planAction = onPlanAction && message.type !== 'sealed' && !message.viewOnce?.enabled && !message.expiresAt && /^[a-f0-9]{24}$/i.test(message._id)
         ? tab => onPlanAction(tab, {source: {id:message._id, selected:selection, poll:message.type === 'poll' ? message.poll : null}}) : null;
     const hasViewedViewOnce = !!message.viewOnce?.hasViewed || (message.viewOnce?.views || []).some(e => sameId(e?.userId?._id || e?.userId, userId));
-    const viewOnceLabel = message.type === 'video' ? 'View once video' : 'View once photo';
     const canEditMessage = canEditOwnMessage(message, isOwn);
 
     useEffect(() => {
@@ -194,12 +194,13 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
             // The store reports expired and already-opened messages.
         } finally { setIsOpeningViewOnce(false); }
     };
-    const handleOpenInfo = () => setShowInfoModal(true);
+    const handleOpenInfo = isOwn ? () => setShowInfoModal(true) : undefined;
+    const Timestamp = isOwn ? 'button' : 'span';
     const selectedReaction=message.reactions?.find(row=>sameId(row.userId?._id || row.userId,userId))?.emoji;
     const pin=canPin && !isViewOnceMedia ? ()=>togglePinMessage(message._id).catch(()=>{}) : null;
 
     const StatusIcon = () => {
-        if (!isOwn) return null;
+        if (!isOwn || message.viewOnce?.enabled) return null;
         if (message.status === 'seen') return <CheckCheck aria-label="Seen" className="w-4 h-4 text-[#a4ffda]" />;
         if (message.status === 'delivered') return <CheckCheck aria-label="Delivered" className="w-4 h-4 opacity-75" />;
         return <Check aria-label="Sent" className="w-4 h-4 opacity-75" />;
@@ -242,7 +243,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                             <ActionBtn icon={<SmilePlus size={16}/>} title="React" onClick={()=>setShowReactions(true)}/>
                             <ActionBtn icon={<Reply size={16}/>} title="Reply" onClick={()=>setReplyingTo(message)}/>
                             {pin && <ActionBtn icon={<Pin size={16}/>} title={isPinnedMessage?'Unpin':'Pin'} onClick={pin}/>}
-                            <ActionBtn icon={<Info size={16}/>} title="Info" onClick={handleOpenInfo}/>
+                            {isOwn && <ActionBtn icon={<Info size={16}/>} title="Info" onClick={handleOpenInfo}/>}
                             {planAction && <ActionBtn icon={<CalendarDays size={16}/>} title="Planning actions" onClick={showActions}/>}
                             <ActionBtn icon={<MoreHorizontal size={16}/>} title="Message options" onClick={showActions}/>
                         </div>
@@ -295,16 +296,8 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                         {/* View-once media */}
                         {isViewOnceMedia && (
-                            <button type="button" onClick={handleOpenViewOnce}
-                                disabled={isOwn || hasViewedViewOnce || isOpeningViewOnce}
-                                className="once-card">
-                                <EyeOff/>
-                                <span><b>{viewOnceLabel}</b>
-                                    <small>{isOwn
-                                        ? (message.viewOnce?.views || []).length > 0 ? 'Opened' : 'Once per recipient · '+(message.viewOnce.durationSeconds||10)+'s'
-                                        : hasViewedViewOnce ? 'Already viewed' : isOpeningViewOnce ? 'Opening…' : 'Tap to open · '+(message.viewOnce.durationSeconds||10)+'s'}</small>
-                                </span>
-                            </button>
+                            <ViewOnceCard isGroup={isGroup} message={message} own={isOwn} opened={hasViewedViewOnce}
+                                pending={isOpeningViewOnce} onOpen={handleOpenViewOnce}/>
                         )}
 
                         {/* Image */}
@@ -353,7 +346,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                         )}
 
                         {message.type === 'location' && <LocationCard message={message} isOwn={isOwn}/>}
-                        {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble key={message._id} message={message} isOwn={isOwn}>
+                        {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble isGroup={isGroup} key={message._id} message={message} isOwn={isOwn}>
                             <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
                                 onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
                                 <Lock size={19}/><span><b className="block text-sm">Encrypted message</b>
@@ -382,7 +375,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                         )}
 
                         {/* Timestamp row */}
-                        <button type="button" title="Message details" onClick={handleOpenInfo}
+                        <Timestamp type={isOwn ? 'button' : undefined} title={isOwn ? 'Message details' : undefined} onClick={handleOpenInfo}
                             className="bubble-time flex items-center gap-1 mt-1 justify-end">
                             {isStarred && <Star className="w-3 h-3 text-amber-300 fill-current" />}
                             {isPinnedMessage && <Pin className="w-3 h-3 text-primary-200/70" />}
@@ -391,7 +384,7 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
                                 {formatTime(message.createdAt)}
                             </span>
                             <StatusIcon />
-                        </button>
+                        </Timestamp>
                     </div>
 
                     {/* Reactions row */}
@@ -501,10 +494,10 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
             {showImage && <ImagePreview imageUrl={message.fileUrl || message.imageUrl} fileName={message.fileName} onClose={() => setShowImage(false)} />}
             {viewOnceViewer && (
-                <ViewOnceMediaViewer mediaUrl={viewOnceViewer.mediaUrl} type={viewOnceViewer.type}
+                <ViewOnceMediaViewer messageId={message._id} mediaUrl={viewOnceViewer.mediaUrl} type={viewOnceViewer.type}
                     durationSeconds={viewOnceViewer.durationSeconds} onClose={() => setViewOnceViewer(null)} />
             )}
-            {showInfoModal && <MessageDetails message={message} own={isOwn} summary={getMessageSnippet(message)}
+            {isOwn && showInfoModal && <MessageDetails message={message} isGroup={isGroup} summary={getMessageSnippet(message)}
                 close={()=>setShowInfoModal(false)}/>}
             {(showContextSheet || showReactions) && (
                 <MessageContextSheet

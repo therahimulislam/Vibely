@@ -44,7 +44,7 @@ const isMuted = (settings) => {
 const getIncomingMessagePreview = (message) => {
     if (!message) return 'New message';
     if (message.viewOnce?.enabled) {
-        return message.type === 'video' ? 'View once video' : 'View once photo';
+        return message.type === 'sealed' ? 'View once media' : message.type === 'video' ? 'View once video' : 'View once photo';
     }
     if (message.type === 'poll') return `Poll: ${message.poll?.question || 'New poll'}`;
     if (message.type === 'audio') return 'Voice message';
@@ -190,6 +190,9 @@ const bindSocketListeners = () => {
     });
     socket.on('messageDelivered', ({ chatId, messageId }) => {
         useChatStore.getState().applyReceipt(chatId, [messageId], 'delivered');
+    });
+    socket.on('viewOnceOpened', ({ chatId, messageId, view }) => {
+        useChatStore.getState().markViewOnceOpened(chatId, messageId, view);
     });
     socket.on('readSync', ({ chatId, through }) => {
         const state = useChatStore.getState();

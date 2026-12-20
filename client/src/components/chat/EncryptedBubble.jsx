@@ -4,6 +4,7 @@ import ChatVideo from './ChatVideo';
 import ImagePreview from './ImagePreview';
 import VoicePlayer from './VoicePlayer';
 import { SentDocumentCard } from './DocumentPreview';
+import ViewOnceCard from './ViewOnceCard';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
 import toast from 'react-hot-toast';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -112,32 +113,29 @@ function Attachment({ file, isOwn, message, onFrame, thumbnail }) {
     );
 }
 
-function EncryptedOnce({ message }) {
+function EncryptedOnce({ message, isGroup }) {
     const uid = useAuthStore(state => state.user?._id);
     const own = (message.senderId?._id || message.senderId) === uid;
     const [viewer, setViewer] = useState(null);
     const [pending, setPending] = useState(false);
-    const [opened, setOpened] = useState(message.viewOnce.hasViewed);
+    const markOpened = () => useChatStore.getState().markViewOnceOpened(message.chatId, message._id);
     useEffect(() => () => { if (viewer) URL.revokeObjectURL(viewer.mediaUrl); }, [viewer]);
     const show = async () => {
         setPending(true);
         try {
-            const { file, text } = await readChat(message);
-            setOpened(true);
+            const { file, text } = await readChat(message, undefined, {onClaim:markOpened});
             const info = resolveAttachmentMime(file);
             if (!['image', 'video'].includes(info.kind)) throw Error('Unsupported format');
             const blob = file.blob.slice(0, file.blob.size, info.mime);
             setViewer({ mediaUrl: URL.createObjectURL(blob), type: info.kind, caption: text });
         } catch (error) {
-            if (error.response?.status === 410) setOpened(true);
+            if (error.response?.data?.error === 'Already viewed.') markOpened();
             toast.error(error.response?.data?.error || 'Could not open the encrypted attachment.');
         } finally { setPending(false); }
     };
     return <>
-        <button className="once-card" disabled={own || pending || opened} onClick={show}>
-            <Lock size={16} />{own ? 'View once · Sent' : opened ? 'Already viewed' : pending ? 'Opening…' : 'View once · 10s'}
-        </button>
-        {viewer && <ViewOnceMediaViewer {...viewer} onClose={() => setViewer(null)} />}
+        <ViewOnceCard isGroup={isGroup} message={message} own={own} pending={pending} onOpen={show}/>
+        {viewer && <ViewOnceMediaViewer messageId={message._id} {...viewer} onClose={() => setViewer(null)} />}
     </>;
 }
 
@@ -231,12 +229,12 @@ function InlineMessage({ message, isOwn }) {
     </>;
 }
 
-export default function EncryptedBubble({ message, isOwn = false, children }) {
+export default function EncryptedBubble({ message, isOwn = false, isGroup, children }) {
     const mode = usePrivacy(state => state.mode);
     const unlocked = usePrivacy(state => !!state.identity);
     const keyId = usePrivacy(state => state.keyId);
     const ready = mode === 'ready' || unlocked;
-    if (message.viewOnce?.enabled) return ready ? <EncryptedOnce message={message}/> :
+    if (message.viewOnce?.enabled) return ready ? <EncryptedOnce message={message} isGroup={isGroup}/> :
         <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11}/>View once</small>;
     if (!message.inlineEncrypted) return children;
     if (ready) return <InlineMessage key={keyId} message={message} isOwn={isOwn}/>;

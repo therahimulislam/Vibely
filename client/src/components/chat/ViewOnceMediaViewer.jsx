@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
+import api from '../../api/axios';
 import useAuthStore from '../../store/useAuthStore';
 import { X, EyeOff, Volume2, VolumeX } from 'lucide-react';
 
-export default function ViewOnceMediaViewer({ mediaUrl, type, caption, durationSeconds = 10, onClose, preview=false }) {
+export default function ViewOnceMediaViewer({ messageId, mediaUrl, type, caption, durationSeconds = 10, onClose, preview=false }) {
     const username=useAuthStore(s=>s.user?.username);
     const dialog = useRef();
     const close = useRef(onClose);
+    const confirmed = useRef(false);
+    const displayed = () => {
+        if (preview || !messageId || confirmed.current || document.hidden) return;
+        confirmed.current = true;
+        api.post('/messages/'+messageId+'/view-once/displayed').catch(()=>{
+            // Do not repeat a claim or reopen media if the receipt cannot be sent.
+            confirmed.current = false;
+        });
+    };
     const [remaining, setRemaining] = useState(durationSeconds);
     const [error, setError] = useState(false);
     const [muted, setMuted] = useState(true);
@@ -56,8 +66,8 @@ export default function ViewOnceMediaViewer({ mediaUrl, type, caption, durationS
             <button onClick={onClose} aria-label="Close view once"><X/></button>
         </header>
         {error ? <p role="alert">This file couldn’t load. Ask the sender to share it again.</p>
-            : type === 'video' ? <video src={mediaUrl} autoPlay playsInline disablePictureInPicture disableRemotePlayback controlsList="nodownload noremoteplayback" muted={muted} onError={()=>setError(true)}/>
-            : <img draggable={false} src={mediaUrl} alt="View once media" onError={()=>setError(true)}/>}
+            : type === 'video' ? <video onLoadedData={displayed} onPlaying={displayed} src={mediaUrl} autoPlay playsInline disablePictureInPicture disableRemotePlayback controlsList="nodownload noremoteplayback" muted={muted} onError={()=>setError(true)}/>
+            : <img onLoad={displayed} draggable={false} src={mediaUrl} alt="View once media" onError={()=>setError(true)}/>}
         {!preview && username && <span aria-hidden="true" className="once-attribution">@{username}</span>}
         <footer>{caption || (preview?'This preview won’t use the recipient’s view.':'@'+username+' · Closes when you leave this window')}</footer>
     </dialog>;

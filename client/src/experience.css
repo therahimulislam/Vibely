@@ -202,8 +202,16 @@
 .attachment-actions button:last-child { margin-left: auto; }
 .once-card { display: flex; align-items: center; text-align: left; gap: 12px; padding: 10px; margin-bottom: 6px;
   border-radius: 16px; background: color-mix(in srgb, currentColor 7%,transparent); width: 100%; }
-.once-card > svg { border-radius: 50%; border: 1px dashed currentColor; width: 39px; height: 39px; padding: 9px; }
+.once-card .once-ring {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%;
+  border: 1.5px dashed currentColor; font: 700 17px var(--font-display);
+}
+.once-card b { display: block; font-size: 14px; }
 .once-card small { display: block; font-size: 12px; opacity: .85; }
+.once-card > svg { margin-left: auto; opacity: .75; }
+.once-card:enabled .once-ring { color: var(--green); background: var(--soft); }
+.once-card[data-seen=true] .once-ring { border-style: solid; opacity: .65; }
+.once-card:disabled { cursor: default; }
 @media (hover:hover) {
   .v-person:hover, .share-menu button:hover, .emoji-grid button:hover, .v-tabs button[aria-pressed=false]:hover { background: var(--chip); box-shadow: inset 0 0 0 1px var(--line); }
   .v-primary:hover, .v-subtle:hover, .history-call:hover { filter: brightness(.94); }

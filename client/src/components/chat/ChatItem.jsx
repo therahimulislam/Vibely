@@ -94,7 +94,7 @@ function InlinePreview({ message, active }) {
 }
 
 const MessageStatusIcon = ({ msg, isOwn }) => {
-    if (!isOwn || !msg) return null;
+    if (!isOwn || !msg || msg.viewOnce?.enabled) return null;
     if (msg.status === 'seen') return <CheckCheck className="w-3 h-3 text-primary-400 flex-shrink-0" />;
     if (msg.status === 'delivered') return <CheckCheck className="w-3 h-3 opacity-40 flex-shrink-0" />;
     return <Check className="w-3 h-3 opacity-40 flex-shrink-0" />;
@@ -166,7 +166,12 @@ export default function ChatItem({
         }
         if (!lastMsg) return emptyChatLabel;
         if (lastMsg.isDeleted) return 'Message deleted';
-        if (lastMsg.viewOnce?.enabled) return lastMsg.type === 'sealed' ? 'View once' : lastMsg.type === 'video' ? 'View once video' : 'View once photo';
+        if (lastMsg.viewOnce?.enabled) {
+            const label = lastMsg.type === 'sealed' ? 'View once' : lastMsg.type === 'video' ? 'View once video' : 'View once photo';
+            if (isOwnLastMsg && chat.isGroup) return label;
+            const opened = isOwnLastMsg ? lastMsg.viewOnce.views?.length : lastMsg.viewOnce.hasViewed;
+            return label + ' · ' + (opened ? (isOwnLastMsg ? 'Opened' : 'Already seen') : 'Unseen');
+        }
         if (lastMsg.inlineEncrypted) return loadingKey ? '…' : 'Locked message';
         if (lastMsg.type === 'sealed') return 'Private message';
         if (lastMsg.type === 'poll') return lastMsg.poll?.question || 'New poll';

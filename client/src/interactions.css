@@ -65,14 +65,46 @@
 .v-person.receipt > span:nth-child(3) { font-size: 23px; flex: none; }
 .receipts .receipt + .receipt { border-top: 1px solid var(--line); border-radius: 0; }
 .receipts:empty { display: none; }
+.detail-message {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; padding: 12px;
+  background: linear-gradient(145deg,var(--soft),var(--chip)); border: 1px solid var(--line);
+  border-radius: 20px; overflow-wrap: anywhere; font-size: 15px; line-height: 1.48;
+}
+.detail-author { display: flex; align-items: center; gap: 9px; color: var(--green); font-size: 14px; }
+.detail-author .v-avatar {
+  width: 36px; height: 36px; flex: none; font-size: 12px;
+  background: var(--chip); box-shadow: 0 0 0 1px var(--line);
+}
+.detail-message > p { padding: 0 3px 2px; }
+.detail-message .message-image img {
+  width: 100%; max-height: min(40dvh,360px); object-fit: contain; border-radius: 14px;
+  background: color-mix(in srgb, var(--pane) 55%, transparent);
+}
+.detail-message > .sent-doc-card, .detail-message audio { width: 100%; max-width: 100%; }
+.detail-sheet .message-times { padding: 2px 4px; row-gap: 14px; }
+.detail-sheet .message-times dt { font-weight: 550; }
+.group-receipts { display: grid; gap: 14px; min-width: 0; }
+.group-receipt { border-radius: 18px; border: 1px solid var(--line); overflow: hidden; }
+.group-receipt h3 { display: flex; align-items: center; gap: 8px; padding: 11px 13px; background: var(--soft); color: var(--green); font-size: 14px; font-weight: 650; }
+.group-receipt h3 svg { width: 17px; height: 17px; }
+.group-receipt h3 span { margin-left: auto; font-size: 12px; font-variant-numeric: tabular-nums; }
+.group-receipt li { color: var(--ink); padding: 10px 12px; font-size: 13px; }
+.group-receipt li + li { border-top: 1px solid var(--line); }
+.group-receipt li b { flex: 1; min-width: 0; }
+.group-receipt li > :last-child { text-align: right; max-width: 48%; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.group-receipt button { width: 100%; padding: 12px; font-size: 13px; font-weight: 650; color: var(--green); border-top: 1px solid var(--line); }
+.delivery-receipts { display: grid; gap: 10px; }
+.delivery-receipts article { border-radius: 18px; padding: 12px 14px 5px; border: 1px solid var(--line); }
+.delivery-receipts .detail-author { color: var(--ink); margin-bottom: 9px; overflow-wrap: anywhere; }
+.receipt-event { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.receipt-event dt { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.receipt-event svg { width: 17px; height: 17px; }
+.receipt-event dd { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+.receipt-event[data-confirmed=false], .receipt-event[data-confirmed=false] svg, .receipt-event:last-child svg { color: var(--muted); }
 .message-times { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: 12px; font-size: 13px; }
 .message-times dt { display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .message-times svg { width: 16px; color: var(--green); }
 .message-times dd { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; overflow-wrap: anywhere; }
-.seen-progress { display: grid; gap: 8px; border-radius: 16px; background: var(--soft); padding: 13px 16px; font-size: 14px; color: var(--green); }
-.seen-progress progress { appearance: none; overflow: hidden; width: 100%; height: 6px; border-radius: 6px; accent-color: var(--green); }
-.seen-progress progress::-webkit-progress-bar { background: var(--pane); }
-.seen-progress progress::-webkit-progress-value { background: var(--green); border-radius: 6px; }
 .pin-mark { width: fit-content !important; font-size: 11px; padding: 3px 7px; margin: 0 4px 4px 0; }
 .pinned-strip, .pin-entry { display: flex; align-items: center; gap: 12px; background: var(--pane); }
 .pinned-strip { padding: 8px clamp(12px,3vw,28px); border-bottom: 1px solid var(--line); }
@@ -111,7 +143,7 @@
 .hover-tools button:active { transform: scale(.92); }
 .hover-tools:focus-within { opacity: 1; pointer-events: auto; transform: none; }
 .bubble-time { min-height: 19px; }
-.bubble-time:hover { text-decoration: underline; }
+button.bubble-time:hover { text-decoration: underline; }
 @media(hover:hover) {
   .message-touch:hover .hover-tools { opacity: 1; pointer-events: auto; transform: none; }
 }

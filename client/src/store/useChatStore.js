@@ -676,6 +676,27 @@ const useChatStore = create((set, get) => ({
         }
     },
 
+    markViewOnceOpened: (chatId, messageId, view) => {
+        const apply = row => {
+            if (row?._id !== messageId || !row.viewOnce?.enabled) return row;
+            const {views = [], hasViewed} = row.viewOnce;
+            if (view) {
+                if (views.some(item => sameId(item.userId, view.userId))) return row;
+                return {...row, viewOnce:{...row.viewOnce, views:[...views, view]}};
+            }
+            return hasViewed ? row : {...row, viewOnce:{...row.viewOnce, hasViewed:true}};
+        };
+        const preview = chat => chat?.lastMessage?._id === messageId
+            ? {...chat, lastMessage:apply(chat.lastMessage)} : chat;
+        revisePages((rows,id) => id === chatId ? rows.map(apply) : rows);
+        inboxVersion++;
+        set(state => ({
+            messages:state.messages.map(apply),
+            chats:state.chats.map(preview),
+            activeChat:preview(state.activeChat),
+        }));
+    },
+
     openViewOnceMessage: async (messageId) => {
         try {
             const { data } = await api.post(`/messages/${messageId}/view-once/open`);
