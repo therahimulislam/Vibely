@@ -1314,40 +1314,78 @@ test('view once photos open for the recipient and stay closed on a second visit'
 });
 
 test('mutual contacts share, view and delete status photos and text across phone and laptop',async({page,browser})=>{
-    const peer=await browser.newPage();
+    const peer=await browser.newPage({colorScheme:'dark'});
     await page.setViewportSize({width:390,height:844});
     try {
         await signIn(page,'riya');
         await signIn(peer,'mira');
         await page.getByTitle('Status updates').click();
         await peer.getByTitle('Status updates').click();
+        await expect(page.getByText('No updates yet')).toBeVisible();
         const add=page.getByRole('button',{name:/Add a status/});
         await add.click();
         await page.getByLabel('Status text').fill('A walk by the lake');
         await page.getByLabel('Dusk').click();
+        await page.getByRole('button',{name:'Editorial'}).click();
+        await expect(page.getByLabel('Status text')).toHaveCSS('font-style','italic');
+        await page.getByLabel('Stickers',{exact:true}).click();
+        await page.getByRole('button',{name:'sparkles'}).click();
+        const sticker=page.getByRole('button',{name:'Move sticker',exact:true});
+        await sticker.press('ArrowRight');
+        await page.getByLabel('Status text').click();
+        await expect(peer.locator('.status-tile')).toHaveCount(0);
+        await capture(page,'status-write');
+        await page.getByRole('button',{name:'Preview'}).click();
+        const preview=page.getByRole('dialog',{name:'Status preview'});
+        await expect(preview).toContainText('A walk by the lake');
+        await expect(preview.getByLabel('Delete status')).toHaveCount(0);
+        await preview.getByRole('button',{name:'Back to editing'}).click();
+        await expect(peer.locator('.status-tile')).toHaveCount(0);
         await page.getByRole('button',{name:'Post status'}).click();
         await add.click();
-        await page.getByLabel('Status file').setInputFiles('docs/screens/sign-in.png');
+        await page.getByLabel('Status file').setInputFiles('client/public/landing/lake.jpg');
         await page.getByLabel('Caption').fill('A new beginning');
         await page.getByRole('button',{name:'Crop',exact:true}).click();
         await page.getByRole('button',{name:'Done',exact:true}).click();
+        await expect(page.getByLabel('Cancel crop')).toHaveCount(0);
         await expect(page.getByAltText('Status preview')).toBeVisible();
+        await page.getByRole('button',{name:'Amber'}).click();
+        await page.getByLabel('Fill frame').click();
+        await expect(page.getByAltText('Status preview')).toHaveCSS('object-fit','cover');
         await capture(page,'status-post');
         await page.getByRole('button',{name:'Post status'}).click();
+        await expect(page.locator('.status-personal')).toContainText('2 updates');
         const tile=peer.locator('.status-tile').filter({hasText:'Riya Sen'});
         await expect(tile.locator('.status-sample small')).toHaveText('2');
+        await expect(tile).toContainText('New');
+        await peer.setViewportSize({width:390,height:844});
+        await tile.locator('.status-sample img').evaluate(img=>img.decode());
+        await capture(peer,'status-contact');
+        await peer.getByRole('button',{name:'Show list'}).click();
+        await expect(tile).toContainText('2 updates');
+        const thumbnail=await tile.locator('.status-sample').boundingBox();
+        const identity=await tile.locator('.status-identity').boundingBox();
+        expect(thumbnail.x).toBeGreaterThanOrEqual(identity.x+identity.width);
+        await capture(peer,'status-list');
+        await peer.setViewportSize({width:1280,height:720});
+        await peer.getByRole('button',{name:'Show cards'}).click();
         await capture(peer,'status-library');
         await tile.click();
         const viewer=peer.getByRole('dialog',{name:'Status viewer'});
         await viewer.getByLabel('Pause status').click();
         await expect(viewer).toContainText('A walk by the lake');
+        await expect(viewer.getByText('A walk by the lake')).toHaveCSS('font-style','italic');
+        await expect(viewer.locator('.status-sticker')).toHaveText('✨');
+        await expect(viewer.locator('.status-sticker')).toHaveAttribute('style',/left: 52%/);
         await peer.keyboard.press('ArrowRight');
         await viewer.getByLabel('Pause status').click();
         await expect(viewer).toContainText('A new beginning');
+        await expect(viewer.getByAltText('Status photo')).toHaveAttribute('data-look','amber');
+        await expect(viewer.getByAltText('Status photo')).toHaveCSS('object-fit','cover');
         await expect.poll(()=>viewer.getByAltText('Status photo').evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
         await peer.keyboard.press('Escape');
         await peer.getByLabel('Refresh statuses').click();
-        await expect(tile).not.toContainText('New ·');
+        await expect(tile).toContainText('Viewed');
         await page.locator('.status-tile').click();
         const own=page.getByRole('dialog',{name:'Status viewer'});
         await own.getByLabel('Pause status').click();
@@ -1366,14 +1404,91 @@ test('mutual contacts share, view and delete status photos and text across phone
     } finally {await peer.close();}
 });
 
-test('status video upload supports mobile playback, pause and resume',async({page})=>{
-    await page.setViewportSize({width:320,height:680});
-    await signIn(page,'tara');
+test('status editor preserves the draft on failed upload and supports dragging and discard',async({page})=>{
+    await page.emulateMedia({colorScheme:'dark'});
+    await signIn(page,'riya');
     await page.getByTitle('Status updates').click();
-    await page.getByRole('button',{name:/Add a status/}).click();
-    // The browser runs with a synthetic camera. No real devices are used.
+    await page.getByLabel('Choose status media').setInputFiles('client/public/landing/friends.jpg');
+    const editor=page.getByRole('dialog',{name:'New status'});
+    await editor.getByLabel('Caption').fill('A weekend well spent');
+    await editor.getByRole('button',{name:'Glow'}).click();
+    await editor.getByRole('button',{name:'heart'}).click();
+    const sticker=editor.getByRole('button',{name:'Move sticker',exact:true});
+    const box=await sticker.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width/2+90,box.y+box.height/2+260,{steps:8});
+    await page.mouse.up();
+    expect((await sticker.boundingBox()).x).toBeGreaterThan(box.x+70);
+    await capture(page,'status-desktop-edit');
+    for(const width of [320,390,753,1280]){
+        await page.setViewportSize({width,height:720});
+        expect(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+        await expect(editor.getByText('Post status')).toBeInViewport();
+    }
+    let release;
+    const hold=new Promise(resolve=>{ release=resolve; });
+    await page.route('**/api/status',async route=>{
+        if(route.request().method()!=='POST') return route.continue();
+        await hold;
+        return route.fulfill({status:503,json:{error:'Please try again.'}});
+    });
+    await editor.getByText('Post status').click();
+    try {
+        await expect(editor.getByRole('status')).toBeVisible();
+        await expect(editor.getByLabel('Close New status')).toBeDisabled();
+    } finally { release(); }
+    await expect(editor.getByRole('alert')).toHaveText('Please try again.');
+    await expect(editor.getByLabel('Caption')).toHaveValue('A weekend well spent');
+    await expect(editor.getByRole('button',{name:'Glow'})).toHaveAttribute('aria-pressed','true');
+    await expect(editor.getByText('Post status')).toBeEnabled();
+    await editor.getByLabel('Close New status').click();
+    await page.getByText('Keep editing').click();
+    await editor.getByRole('button',{name:'Remove sticker'}).click();
+    await expect(sticker).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Discard',exact:true}).click();
+    await expect(editor).toHaveCount(0);
+});
+
+test('status cards keep names and previews inside the inbox at phone and desktop widths', async ({page}) => {
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now()+3600000).toISOString();
+    const statuses = ['Mira Shah','Tara Roy','Ayaan Ali','Kabir Bose'].map((name,i)=>({
+        user:{name,_id:'contact-'+i}, latestAt:createdAt,
+        items:[{
+            _id:'update-'+i,createdAt,expiresAt,isViewed:i>1,
+            type:i===1?'text':'image',text:i===1?'Meet me at sunset ☀️':'',background:'#775191',
+            mediaUrl:['/landing/lake.jpg',null,'/landing/bay.jpg','/landing/friends.jpg'][i],
+        }],
+    }));
+    await page.route('**/api/status',route=>route.fulfill({json:{myStatuses:null,statuses}}));
+    await page.setViewportSize({width:390,height:844});
+    await page.emulateMedia({colorScheme:'dark'});
+    await signIn(page,'riya');
+    await page.getByTitle('Status updates').click();
+    const grid=page.locator('.status-grid');
+    await expect(grid.getByRole('button')).toHaveCount(4);
+    await expect(grid.getByText('Viewed')).toHaveCount(2);
+    await capture(page,'status-cards');
+    for (const width of [320,753,768,1280]) {
+        await page.setViewportSize({width,height:720});
+        expect(await grid.evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+        const columns = await grid.evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length);
+        expect(columns).toBe(width===753 ? 3 : 2);
+        for (const card of await grid.getByRole('button').all()) {
+            const bounds = await card.boundingBox();
+            const label = await card.locator('.status-identity').boundingBox();
+            expect(label.x+label.width).toBeLessThanOrEqual(bounds.x+bounds.width);
+            expect(label.y+label.height).toBeLessThanOrEqual(bounds.y+bounds.height);
+        }
+    }
+});
+
+async function recordStatusVideo(page) {
+    // The browser runs with a synthetic camera and microphone.
     const clip=await page.evaluate(async()=>{
-        const camera=await navigator.mediaDevices.getUserMedia({video:{width:160,height:120}});
+        const camera=await navigator.mediaDevices.getUserMedia({video:{width:160,height:120},audio:true});
         const recorder=new MediaRecorder(camera,{mimeType:'video/webm'});
         const recorded=new Promise(resolve=>{recorder.ondataavailable=async e=>resolve([...new Uint8Array(await e.data.arrayBuffer())]);});
         recorder.start();
@@ -1382,19 +1497,92 @@ test('status video upload supports mobile playback, pause and resume',async({pag
         camera.getTracks().forEach(track=>track.stop());
         return recorded;
     });
-    await page.getByLabel('Status file').setInputFiles({name:'test.webm',mimeType:'video/webm',buffer:Buffer.from(clip)});
+    return {name:'test.webm',mimeType:'video/webm',buffer:Buffer.from(clip)};
+}
+
+test('status video upload supports mobile playback, pause and resume',async({page})=>{
+    await page.setViewportSize({width:320,height:680});
+    await page.emulateMedia({colorScheme:'dark'});
+    await signIn(page,'tara');
+    await page.getByTitle('Status updates').click();
+    const clip = await recordStatusVideo(page);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button',{name:'Add a photo or video'}).click();
+    await (await chooser).setFiles(clip);
+    await expect(page.getByRole('dialog',{name:'New status'}).locator('video')).toBeVisible();
+    await page.getByRole('button',{name:'Play video'}).click();
+    await page.getByRole('button',{name:'Mute preview',exact:true}).click();
+    await expect(page.locator('.status-stage video')).toHaveJSProperty('muted',true);
+    await page.getByRole('button',{name:'Noir'}).click();
+    await expect.poll(()=>page.locator('.status-stage video').evaluate(v=>v.currentTime)).toBeGreaterThan(.45);
+    await capture(page,'status-video');
     await page.getByRole('button',{name:'Post status'}).click();
+    await expect(page.locator('.status-tile video')).toHaveJSProperty('muted',true);
     await page.locator('.status-tile').click();
     const viewer=page.getByRole('dialog',{name:'Status viewer'});
     const video=viewer.locator('video');
+    await expect(video).toHaveAttribute('data-look','noir');
     await expect.poll(()=>video.evaluate(v=>v.currentTime)).toBeGreaterThan(.1);
     await viewer.getByLabel('Pause status').click();
     await expect(video).toHaveJSProperty('paused',true);
+    await expect(video).toHaveJSProperty('muted',false);
+    await viewer.getByRole('button',{name:'Mute',exact:true}).click();
+    await expect(video).toHaveJSProperty('muted',true);
     await viewer.getByLabel('Unmute').click();
     await expect(video).toHaveJSProperty('muted',false);
     await viewer.getByLabel('Play status').click();
     await expect(video).toHaveJSProperty('paused',false);
     await expect(viewer).toHaveCount(0,{timeout:8000});
+});
+
+test('status video with sound blocked waits for a tap and keeps mute across updates', async ({page,browser})=>{
+    const peer = await browser.newPage({viewport:{width:375,height:812},colorScheme:'dark',hasTouch:true});
+    try {
+        await signIn(page,'riya');
+        await signIn(peer,'mira');
+        await page.getByTitle('Status updates').click();
+        await peer.getByTitle('Status updates').tap();
+        const clip = await recordStatusVideo(page);
+        for (let i=0; i<2; i++) {
+            await page.getByLabel('Choose status media').setInputFiles(clip);
+            await page.getByRole('button',{name:'Post status'}).click();
+            await expect(page.getByRole('dialog',{name:'New status'})).toHaveCount(0);
+        }
+        const tile = peer.getByRole('button',{name:/Riya Sen, 2 updates/});
+        await expect(tile).toBeVisible();
+        const receipts = [];
+        peer.on('request', request => {
+            if (request.method()==='PATCH' && request.url().endsWith('/view')) receipts.push(request.url());
+        });
+        await peer.evaluate(()=>{
+            const play = HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play = function () {
+                if (!this.muted && this.closest('.story')) {
+                    HTMLMediaElement.prototype.play = play;
+                    return Promise.reject(new DOMException('Tap required','NotAllowedError'));
+                }
+                return play.call(this);
+            };
+        });
+        await tile.tap();
+        const viewer = peer.getByRole('dialog',{name:'Status viewer'});
+        const start = viewer.getByRole('button',{name:'Play with sound'});
+        await expect(start).toBeVisible();
+        expect(receipts).toHaveLength(0);
+        await start.tap();
+        const video = viewer.locator('video');
+        await expect(video).toHaveJSProperty('muted',false);
+        await expect.poll(()=>receipts.length).toBe(1);
+        await viewer.getByRole('button',{name:'Mute',exact:true}).tap();
+        await viewer.getByLabel('Next status').tap();
+        await expect.poll(()=>receipts.length).toBe(2);
+        await expect(video).toHaveJSProperty('muted',true);
+        await viewer.getByLabel('Close status viewer').tap();
+        await expect(tile).toContainText('Viewed');
+        await tile.tap();
+        await expect(video).toHaveJSProperty('muted',false);
+        await expect.poll(()=>video.evaluate(v=>v.currentTime)).toBeGreaterThan(.1);
+    } finally { await peer.close(); }
 });
 
 test('two new people approve a request, react, inspect seen times and manage pinned messages',async({page,browser})=>{
@@ -3247,4 +3435,108 @@ test('account clock switches chat timestamps and persists after refresh',async({
     await change('24');
     await expect(sent).toHaveText(/\d\d:\d\d/);
     await expect(sent).not.toContainText(/AM|PM/i);
+});
+
+test('mobile browser and install icons use the Vibely mark and work offline', async ({page}) => {
+    test.skip(process.env.VIBELY_TEST_BUILD !== '1', 'Requires the installed production shell');
+    await page.setViewportSize({width:360,height:800});
+    await page.goto('/');
+    await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        if (!navigator.serviceWorker.controller) {
+            await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange',resolve,{once:true}));
+        }
+    });
+    await page.context().setOffline(true);
+    const icons = await page.evaluate(async () => {
+        const manifest = await (await fetch(document.querySelector('link[rel=manifest]').href)).json();
+        const links = [...document.querySelectorAll('link[rel=icon],link[rel=apple-touch-icon]')];
+        const urls = new Set([...links.map(link => link.href), ...manifest.icons.map(icon => new URL(icon.src,location.href).href)]);
+        const result = {};
+        for (const url of urls) {
+            const image = new Image();
+            image.src = url;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 48;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(image,0,0,48,48);
+            const pixels = ctx.getImageData(0,0,48,48).data;
+            const colors = new Set();
+            for (let i=0; i<pixels.length; i+=4) colors.add(pixels.slice(i,i+4).join(','));
+            result[new URL(url).pathname] = {
+                size:image.naturalWidth,
+                brand:colors.has('8,105,84,255') && colors.has('255,153,90,255'),
+            };
+        }
+        return result;
+    });
+    expect(icons['/icons/vibely-touch.png'].size).toBe(180);
+    expect(icons['/icons/vibely-192.png'].size).toBe(192);
+    expect(icons['/icons/vibely-maskable.png'].size).toBe(512);
+    expect(icons['/favicon.ico']).toBeDefined();
+    for (const [path, icon] of Object.entries(icons)) expect(icon.brand,path).toBe(true);
+});
+
+test('profile photo editor preserves edits on upload failure and can reopen a saved photo', async ({page}) => {
+    await signIn(page,'nora',null);
+    await page.getByTitle('Profile and settings').click();
+    const profile = page.getByRole('dialog',{name:'Profile and settings'});
+    const editor = page.getByRole('dialog',{name:'Adjust profile photo'});
+    const button = name => editor.getByRole('button',{name,exact:true});
+    const canvas = editor.locator('canvas');
+    const preview = () => canvas.evaluate(el=>el.toDataURL());
+    const save = button('Use photo');
+    await profile.locator('input[type=file]').setInputFiles('client/public/landing/friends.jpg');
+    await expect(save).toBeEnabled();
+    await capture(page,'profile-photo-editor');
+    const original = await preview();
+    await button('Rotate').click();
+    expect((await preview())!==original).toBe(true);
+    await button('Mirror').click();
+    await expect(button('Mirror')).toHaveAttribute('aria-pressed','true');
+    await button('Reset edits').click();
+    expect((await preview())===original).toBe(true);
+    await page.setViewportSize({width:375,height:740});
+    await capture(page,'profile-photo-editor-mobile');
+    await expect(save).toBeInViewport();
+    const touch = await page.context().newCDPSession(page);
+    const box = await canvas.boundingBox();
+    const fingers = distance=>[-1,1].map((direction,id)=>({
+        id:id+1,x:box.x+box.width/2+direction*distance,y:box.y+box.height/2,
+    }));
+    await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:fingers(40)});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:fingers(70)});
+    await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await expect.poll(()=>editor.getByRole('slider').evaluate(el=>el.valueAsNumber)).toBeGreaterThan(1.4);
+    await touch.detach();
+    await editor.getByRole('slider',{name:'Zoom'}).fill('1.5');
+    const zoomed = await preview();
+    await canvas.press('ArrowLeft');
+    expect((await preview())!==zoomed).toBe(true);
+    await button('Light').click();
+    await editor.getByRole('slider',{name:'Light'}).fill('12');
+    await button('Color').click();
+    await editor.getByRole('slider',{name:'Color'}).fill('-100');
+    const edited = await preview();
+    await page.route('**/users/profile',route=>route.request().method()==='PUT'
+        ? route.fulfill({status:503,json:{error:'Upload unavailable'}}) : route.continue());
+    await save.click();
+    await expect(editor.getByRole('alert')).toBeVisible();
+    expect((await preview())===edited).toBe(true);
+    await page.unroute('**/users/profile');
+    await save.click();
+    await expect(editor).toHaveCount(0);
+    const current = profile.locator('.account-photo img');
+    await expect.poll(()=>current.evaluate(img=>img.naturalWidth)).toBe(512);
+    await profile.getByLabel('Change profile photo').click();
+    await expect(save).toBeEnabled();
+    expect((await preview())===edited).toBe(true);
+    const choose = page.waitForEvent('filechooser');
+    await button('Replace').click();
+    await (await choose).setFiles({name:'bad.jpg',mimeType:'image/jpeg',buffer:Buffer.from('invalid')});
+    await expect(editor.getByRole('alert')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editor).toHaveCount(0);
+    await expect(profile).toBeVisible();
 });
