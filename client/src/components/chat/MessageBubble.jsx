@@ -347,9 +347,9 @@ function MessageBubble({ message, canPin, isOwn, otherUser, isGroup, showAvatar,
 
                         {message.type === 'location' && <LocationCard message={message} isOwn={isOwn}/>}
                         {(message.type === 'sealed' || message.inlineEncrypted) && <EncryptedBubble isGroup={isGroup} key={message._id} message={message} isOwn={isOwn}>
-                            <button className="flex items-center gap-3 py-2 text-left" aria-label="Open encrypted message"
+                            <button className="flex items-center gap-3 py-2 text-left" aria-label="Open private message"
                                 onClick={()=>usePrivacy.getState().open({tab:'letter',chatId:message.chatId,message})}>
-                                <Lock size={19}/><span><b className="block text-sm">Encrypted message</b>
+                                <Lock size={19}/><span><b className="block text-sm">Private message</b>
                                     <span className="text-xs opacity-80">Open privately</span></span>
                             </button></EncryptedBubble>}
                         {/* Text / editing */}

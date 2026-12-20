@@ -1046,12 +1046,12 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         await page.getByLabel('Private message').fill(text);
         await page.getByLabel('Encrypted attachment').setInputFiles({name:'secret.txt',mimeType:'text/plain',buffer:Buffer.from('lamp')});
         await button(page,'Send encrypted').click();
-        await expect(button(page,'Open encrypted message')).toBeVisible();
+        await expect(button(page,'Open private message')).toContainText('Private message');
         expect(outgoing.join(' ')).not.toContain(text);
         expect(outgoing.join(' ')).not.toContain('secret.txt');
         expect(outgoing.join(' ')).not.toContain(password);
         await peer.getByRole('button',{name:/Lina Patel.*Private message/}).click();
-        await button(peer,'Open encrypted message').click();
+        await button(peer,'Open private message').click();
         await trust(peer,a.fingerprint);
         await expect(dialog(peer).getByText(text)).toBeVisible();
         const file = peer.waitForEvent('download');
@@ -1060,7 +1060,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         const restored = await replacement.newPage();
         await signIn(restored,'iris',/Lina Patel/);
         await restored.getByRole('button',{name:/Lina Patel.*Private message/}).click();
-        await button(restored,'Open encrypted message').click();
+        await button(restored,'Open private message').click();
         await restored.getByLabel('Key backup').setInputFiles({name:'backup.vibely', mimeType:'application/octet-stream',buffer:b.backup});
         await restored.getByLabel('Key passphrase').fill(password);
         await button(restored,'Restore key').click();
