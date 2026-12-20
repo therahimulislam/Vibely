@@ -8,6 +8,8 @@ Vibely is a web messenger for direct and group conversations, voice and video ca
 
 ## Messaging, calls and status
 
+Choose **Profile and settings → Appearance → Chat wallpaper** for all chats or open a conversation’s details to customize just that chat. See the [wallpaper guide and artwork exports](docs/WALLPAPERS.md).
+
 [Explore the phone and laptop experience](docs/EXPERIENCE.md). Send a chat request, preview a document, schedule a message, check call history or share a 24-hour update. Hold an inbox row or double-click it for chat options. Tap a message timestamp for seen times. Recently opened conversations display cached messages while refreshing in the background.
 
 ## Phase 3 · Privacy and recovery
