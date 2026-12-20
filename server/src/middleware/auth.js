@@ -28,12 +28,19 @@ const authenticate = async (req, res, next) => {
             }
 
             const isStale = Date.now() - (activeSession.lastActive?.getTime() || 0) > 60_000;
-            const needsIp = !activeSession.ip;
-            if (isStale || needsIp) {
+            const loc = deviceLocation(deviceLocation.resolveClientIp(req));
+            const isLocalOrPrivate = loc.location === 'Local device' || loc.location === 'Private network';
+            const storedIpMissing = !activeSession.ip;
+            const storedIsLocal = storedIpMissing || deviceLocation.isNonPublicIp(activeSession.ip);
+            const shouldUpdateIp = Boolean(
+                loc.ip && (
+                    storedIpMissing
+                    || (!isLocalOrPrivate && (storedIsLocal || loc.ip !== activeSession.ip || activeSession.location !== loc.location))
+                )
+            );
+            if (isStale || shouldUpdateIp) {
                 const updates = { 'sessions.$.lastActive': new Date() };
-                const loc = deviceLocation(req.ip);
-                const isLocalOrPrivate = loc.location === 'Local device' || loc.location === 'Private network';
-                if (loc.ip && (needsIp || (!isLocalOrPrivate && loc.ip !== activeSession.ip))) {
+                if (shouldUpdateIp) {
                     updates['sessions.$.ip'] = loc.ip;
                     updates['sessions.$.location'] = loc.location;
                 }

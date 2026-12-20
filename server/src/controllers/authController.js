@@ -2,6 +2,7 @@
 // Authentication controller - handles HTTP auth requests
 
 const authService = require('../services/authService');
+const deviceLocation = require('../services/deviceLocation');
 const clearPush = async filter => {
     // Delivery also requires a live session if cleanup races a worker.
     await require('../models/Push').Subscription.deleteMany(filter)
@@ -55,7 +56,7 @@ exports.forgotPassword = async (req, res) => {
 exports.verifyOTP = async (req, res) => {
     try {
         const { email, otp, deviceId, deviceInfo } = req.body;
-        const ip = req.ip;
+        const ip = deviceLocation.resolveClientIp(req);
         const userAgent = req.headers['user-agent'];
         const { evictedSessionIds, ...result } = await authService.verifyOTP(email, otp, ip, userAgent, deviceId, deviceInfo);
         await revokeEvicted(req, result.user._id, evictedSessionIds);
@@ -82,7 +83,7 @@ exports.resetPassword = async (req, res) => {
 exports.login = async (req, res) => {
     try {
         const { email, password, deviceId, deviceInfo } = req.body;
-        const ip = req.ip;
+        const ip = deviceLocation.resolveClientIp(req);
         const userAgent = req.headers['user-agent'];
         const { evictedSessionIds, ...result } = await authService.login(email, password, ip, userAgent, deviceId, deviceInfo);
         await revokeEvicted(req, result.user._id, evictedSessionIds);
@@ -98,7 +99,7 @@ exports.login = async (req, res) => {
 exports.googleAuth = async (req, res) => {
     try {
         const { credential, deviceId, deviceInfo } = req.body;
-        const ip = req.ip;
+        const ip = deviceLocation.resolveClientIp(req);
         const userAgent = req.headers['user-agent'];
         const { evictedSessionIds, ...result } = await authService.googleAuth(credential, ip, userAgent, deviceId, deviceInfo, req.body.termsAccepted);
         await revokeEvicted(req, result.user._id, evictedSessionIds);
