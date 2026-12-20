@@ -9,7 +9,7 @@ import { ArrowLeft, ChevronRight, Camera, Mail, Search, Plus, Folder, Archive, P
 import CallHistory from '../call/CallHistory';
 import useCallHistory from '../../hooks/useCallHistory';
 import UserProfile from '../user/UserProfile';
-import StatusPage from '../status/StatusPage';
+import StatusPage, { StatusHeader } from '../status/StatusPage';
 import useAuthStore from '../../store/useAuthStore';
 import useChatStore from '../../store/useChatStore';
 import People from './People';
@@ -31,7 +31,6 @@ export default function Sidebar({
     onProfileClick,
     profileOpen,
     onCloseProfile,
-    onCreateStatus,
     onOpenStatusGroup,
     composeRequest,
     initialInvite,
@@ -455,7 +454,9 @@ export default function Sidebar({
         <aside className="inbox relative w-full h-full min-w-0 flex flex-col overflow-hidden"
             onKeyDown={e => { if (e.key === 'Escape' && !e.target.closest('dialog') && !creating) { if(avatarCrop){setAvatarCrop(null);return;} closeCreationPanels(); setShowFolderManager(false); setShowCollections(false); setShowReminders(false); } }}>
             <header className="inbox-top flex items-center gap-1" inert={creatingChat ? '' : undefined}>
-                <Brand />
+                {chatFilter === 'status'
+                    ? <StatusHeader onBack={() => selectFilter('all')} onRefresh={fetchStatuses} isLoading={loadingStatuses}/>
+                    : <Brand />}
                 {!connected && <p className="inbox-reconnect" role="status">{navigator.onLine ? 'Reconnecting…' : 'Offline'}</p>}
                 <button className="inbox-account" title="Profile and settings" onClick={onProfileClick}
                     aria-label={'Profile and settings for @' + user.username}>
@@ -491,8 +492,7 @@ export default function Sidebar({
                 inert={creatingChat ? '' : undefined}>
                 {chatFilter === 'calls' ? <CallHistory/> : chatFilter === 'status' ?
                     <StatusPage user={user} myStatuses={myStatuses} statuses={statuses} isLoading={loadingStatuses}
-                        onCreate={onCreateStatus} onOpenGroup={onOpenStatusGroup} onRefresh={fetchStatuses}
-                        onBack={() => selectFilter('all')}/> : <>
+                        onOpenGroup={onOpenStatusGroup} onRefresh={fetchStatuses}/> : <>
 
                 {showFolderManager && (
                     <div className="glass-card rounded-[24px] p-4 animate-slide-up">

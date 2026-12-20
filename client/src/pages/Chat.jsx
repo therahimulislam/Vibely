@@ -9,7 +9,6 @@ import useStatusStore from '../store/useStatusStore';
 import LiveLocation from '../components/chat/LiveLocation';
 import Sidebar from '../components/layout/Sidebar';
 import MessageArea from '../components/chat/MessageArea';
-import StatusComposerModal from '../components/status/StatusComposerModal';
 import StatusViewer from '../components/status/StatusViewer';
 import { PenLine } from 'lucide-react';
 import SecurityCenter from '../components/security/SecurityCenter';
@@ -29,7 +28,6 @@ export default function Chat() {
     const lastLocation = useRef(location.key);
     const readingHistory = useRef(false);
     const resumeId = useRef(location.state?.conversation);
-    const [showStatusComposer, setShowStatusComposer] = useState(false);
     const [activeStatusUserId, setActiveStatusUserId] = useState(null);
     const [isOwnStatusGroup, setIsOwnStatusGroup] = useState(false);
     const navigate = useNavigate();
@@ -105,7 +103,6 @@ export default function Chat() {
                         profileOpen={profileOpen}
                         onProfileClick={() => setProfileOpen(true)}
                         onCloseProfile={() => setProfileOpen(false)}
-                        onCreateStatus={() => setShowStatusComposer(true)}
                         onOpenStatusGroup={handleOpenStatusGroup}
                     />
                 </ErrorBoundary>
@@ -135,10 +132,6 @@ export default function Chat() {
             </div>
 
             {privacy && <SecurityCenter view={privacy}/>}
-
-            {showStatusComposer && (
-                <StatusComposerModal onClose={() => setShowStatusComposer(false)} />
-            )}
 
             {activeStatusGroup && (
                 <StatusViewer
