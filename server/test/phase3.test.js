@@ -399,7 +399,10 @@ test('status visibility, duplicate views, styling and expiry are enforced by the
     const owner=await User.create({username:'host',name:'Host',email:'host@example.com',password:'test-pass',isVerified:true});
     const account=await login('host');
     await request('status',account,'POST',{text:'x'.repeat(501)},400);
-    const {status}=await request('status',account,'POST',{text:'hello',background:'url(https://example.org/track)'},201);
+    await request('status',account,'POST',{text:'hello',look:'url(https://example.org/track)'},400);
+    await request('status',account,'POST',{text:'hello',sticker:'heart',x:120,y:45},400);
+    const appearance = {font:'editorial',alignment:'right',sticker:'heart',x:63,y:42};
+    const {status}=await request('status',account,'POST',{text:'hello',background:'url(https://example.org/track)',...appearance},201);
     assert.equal(status.background,'#086954');
     const view='status/'+status._id+'/view';
     await request(view,alice,'PATCH',null,403);
@@ -409,6 +412,7 @@ test('status visibility, duplicate views, styling and expiry are enforced by the
     await Promise.all([request(view,alice,'PATCH'),request(view,alice,'PATCH')]);
     const seen=(await request('status',alice)).statuses.find(g=>g.user._id===owner.id).items[0];
     assert.equal(seen.isViewed,true);
+    assert.deepEqual(seen.appearance,appearance);
     assert.deepEqual(seen.viewers,[]);
     assert.equal((await request('status',account)).myStatuses.items[0].viewers.length,1);
     await request('status/'+status._id,alice,'DELETE',null,404);

@@ -8,6 +8,24 @@ const { sanitizeInput } = require('../utils/helpers');
 const safeBackground = value => typeof value === 'string' &&
     /^(#[a-f0-9]{6}|linear-gradient\(135deg, #[a-f0-9]{6} 0%, #[a-f0-9]{6} 100%\))$/i.test(value) ? value : '#086954';
 const STATUS_LIFETIME_MS = 24 * 60 * 60 * 1000;
+// Only accept known presets and positions, before uploading any media.
+function readAppearance(body) {
+    const appearance = {};
+    for (const field of ['font', 'alignment', 'look', 'frame', 'sticker']) {
+        if (body[field] === undefined) continue;
+        if (!Status.schema.path('appearance.' + field).enumValues.includes(body[field])) return null;
+        appearance[field] = body[field];
+    }
+    if (appearance.sticker) {
+        for (const axis of ['x', 'y']) {
+            const value = body[axis];
+            const { min, max } = Status.schema.path('appearance.' + axis).options;
+            if (!['string','number'].includes(typeof value) || !(Number(value) >= min && Number(value) <= max)) return null;
+            appearance[axis] = Number(value);
+        }
+    }
+    return appearance;
+}
 const cleanupTempFile = (filePath) => {
     if (filePath) {
         fs.unlink(filePath, () => { });
@@ -49,6 +67,7 @@ const buildGroupedStatuses = (statuses, currentUserId) => {
             type: status.type,
             mediaUrl: require('../services/cloudinaryService').mediaGrant(status),
             background: safeBackground(status.background),
+            appearance: status.appearance,
             createdAt: status.createdAt,
             expiresAt: status.expiresAt,
             isViewed,
@@ -128,6 +147,8 @@ exports.createStatus = async (req, res) => {
             return res.status(400).json({ error: 'Choose a photo or video up to 25 MB' });
         }
         const background = safeBackground(req.body.background);
+        const appearance = readAppearance(req.body);
+        if (!appearance) return res.status(400).json({ error: 'Invalid status style' });
         let type = 'text';
         let mediaUrl = '';
         let publicId = '';
@@ -156,6 +177,7 @@ exports.createStatus = async (req, res) => {
             publicId,
             mediaResourceType, mediaFormat, protectedMedia: !!publicId,
             background,
+            appearance,
             expiresAt: new Date(Date.now() + STATUS_LIFETIME_MS),
         });
 
