@@ -133,6 +133,38 @@ export function resolveAttachmentMime(file = {}) {
     };
 }
 
+export function attachmentLabel(type, name) {
+    if (type === 'image') return 'Photo';
+    if (type === 'video') return 'Video';
+    return name || (type === 'audio' ? 'Audio' : type === 'document' ? 'Document' : undefined);
+}
+
+let lastGalleryDay;
+let galleryNumber = 0;
+
+// Only rename outgoing gallery copies. The picker file and document uploads
+// retain their original bytes and names. Choose the extension after encoding.
+export function galleryFile(file, type, now = new Date()) {
+    if (!file || !['image','video'].includes(type)) return file;
+    const pad = n => String(n).padStart(2, '0');
+    const day = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate());
+    const time = pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    if (lastGalleryDay !== day) { lastGalleryDay = day; galleryNumber = 0; }
+    const slot = 'vibely:gallery-counter';
+    try {
+        const saved = JSON.parse(localStorage.getItem(slot));
+        if (saved?.day === day && Number.isSafeInteger(saved.number)) galleryNumber = Math.max(saved.number, galleryNumber);
+    } catch { /* A tab-local counter works when storage is unavailable. */ }
+    galleryNumber++;
+    try { localStorage.setItem(slot, JSON.stringify({day,number:galleryNumber})); } catch { /* Optional. */ }
+    const {mime} = resolveAttachmentMime(file);
+    const ext = Object.keys(EXT_TO_MIME).find(key => EXT_TO_MIME[key] === mime && mime.startsWith(type + '/'))
+        || getExtension(file.name) || 'bin';
+    const name = (type === 'image' ? 'IMG' : 'VID') + '-' + day + '-' + time +
+        '-VB' + String(galleryNumber).padStart(4, '0') + '.' + ext;
+    return new File([file], name, {type:file.type});
+}
+
 export function triggerLinkDownload(href, fileName) {
     const link = document.createElement('a');
     link.href = href;

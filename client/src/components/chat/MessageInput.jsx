@@ -1,4 +1,5 @@
-import { snapshotAttachment } from '../../utils/media';
+import useClock from '../../hooks/useClock';
+import { attachmentLabel, galleryFile, snapshotAttachment } from '../../utils/media';
 import { MAX_FILE_BYTES } from '../../utils/vault';
 import { encryptChat, primeChat, stageSentContent, unstageSentContent } from '../../utils/privateChat';
 import ShareMenu from './ShareMenu';
@@ -30,6 +31,7 @@ export default function MessageInput({
     groupSettings = {},
     disappearingMessages = {},
 }) {
+    const formatScheduledDate = useClock('short');
     const formatDateTimeLocal = (date) => {
         const pad = (value) => `${value}`.padStart(2, '0');
         return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -151,13 +153,6 @@ export default function MessageInput({
         return message.text || 'Message';
     };
 
-    const formatScheduledDate = (value) =>
-        new Date(value).toLocaleString([], {
-            day: '2-digit',
-            month: 'short',
-            hour: 'numeric',
-            minute: '2-digit',
-        });
 
     const unsavedDraft = useRef(null);
     useEffect(() => () => {
@@ -360,9 +355,11 @@ export default function MessageInput({
             file = compressed.current.result;
         }
         const intent = JSON.stringify([text.trim(), replyingTo?._id, viewOnceEnabled]);
-        if (uploadId.current?.intent !== intent || uploadId.current?.file !== file) {
+        if (uploadId.current?.intent !== intent || uploadId.current?.source !== file) {
+            const source = file;
+            file = galleryFile(source, mediaType);
             const envelope = await encryptChat(chatId, text.trim(), file, undefined, {once:viewOnceEnabled, voice, asDocument:mediaType === 'document'});
-            uploadId.current = { intent, file, envelope };
+            uploadId.current = { intent, source, file, envelope };
         }
         return {...uploadId.current.envelope, replyTo:replyingTo?._id || null};
     };
@@ -601,8 +598,8 @@ export default function MessageInput({
             {(showScheduleComposer || editingScheduledMessage) && <SchedulePanel
                 editing={!!editingScheduledMessage} text={editingScheduledMessage ? scheduledEditText : text}
                 changeText={editingScheduledMessage ? setScheduledEditText : setText}
-                file={editingScheduledMessage ? editingScheduledMessage.fileName ||
-                    (['image','video','audio','document'].includes(editingScheduledMessage.type) && editingScheduledMessage.type) : media?.name}
+                file={editingScheduledMessage ? attachmentLabel(editingScheduledMessage.type, editingScheduledMessage.fileName) :
+                    attachmentLabel(mediaType, media?.name)}
                 once={editingScheduledMessage ? editingScheduledMessage.viewOnce?.enabled : viewOnceEnabled}
                 pick={mediaBlocked ? null : pick} remove={clearSelectedMedia} preview={mediaPreview} type={mediaType}
                 compression={compression} cancelCompression={cancelCompression}

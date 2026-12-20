@@ -79,7 +79,7 @@ function Attachment({ file, isOwn, message, onFrame, thumbnail }) {
                 >
                     <img
                         src={url}
-                        alt={file.name || 'Shared photo'}
+                        alt="Shared photo"
                         className="block w-full max-h-[min(44dvh,380px)] object-cover rounded-[14px]"
                         onLoad={onFrame}
                         onError={() => setMediaFailed(true)}

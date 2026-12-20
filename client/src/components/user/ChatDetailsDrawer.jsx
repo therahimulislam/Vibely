@@ -156,6 +156,7 @@ export default function ChatDetailsDrawer({ chat, user, addMembers, onClose, onC
     const online = useChatStore(s => s.onlineUsers.has(user?._id));
     const pins = useChatStore(s => s.pinnedMessages);
     const library = useLibrary(chat._id);
+    useEffect(() => { if (screen === 'home') library.change('media'); }, [screen,library.change]);
     const {profile, failed, retry} = usePublicProfile(user?._id);
     const person = profile || user;
     const group = chat.isGroup ? groupInfo(chat, viewer) : null;
@@ -259,8 +260,12 @@ export default function ChatDetailsDrawer({ chat, user, addMembers, onClose, onC
                         <h3>{groupContact ? chat.groupName : 'Shared in this chat'}</h3>
                         <div className="info-card">
                             <DetailRow icon={ImageIcon} tone="lilac" title="Media, files & links" onClick={()=>go('library')}>
-                                <small>{library.failed && !total ? 'Retry' : library.items || total ? total : '…'}</small>
+                                <small>{total ? total + (library.more || library.pending || library.unavailable ? '+' : '') :
+                                    library.failed ? 'Retry' : library.pending ? '…' : library.locked ? 'Locked' :
+                                    library.more || library.unavailable ? 'Browse' : 0}</small>
                             </DetailRow>
+                            {library.tab === 'media' && library.items.length > 0 &&
+                                <div className="library-strip"><MediaGrid items={library.items.slice(0,4)}/></div>}
                             <DetailRow icon={Pin} tone="peach" title="Pinned messages" onClick={()=>go('pins')}>
                                 <small>{pins.length}</small>
                             </DetailRow>

@@ -161,10 +161,16 @@
 .info-tabs button { display: grid; justify-items: center; padding: 10px 0; gap: 4px; border-radius: 16px; font-size: 12px; font-weight: 650; color: var(--muted); }
 .info-tabs button[aria-pressed=true] { background: var(--soft); color: var(--green); }
 .info-gallery { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
-.info-gallery a { display: grid; place-content: center; justify-items: center; position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 14px; color: var(--green); background: var(--soft); }
+.info-gallery > :is(a,button) { display: grid; place-content: center; justify-items: center; position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 14px; color: var(--green); background: var(--soft); }
 .info-gallery a span { font-size: 12px; width: 80%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.info-gallery :is(img,video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.info-gallery > button :is(img,video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .info-gallery video + svg { position: absolute; bottom: 7px; right: 7px; color: white; fill: white; filter: drop-shadow(0 1px 2px #0008); }
+.library-strip { padding: 0 14px 14px; border-bottom: 1px solid var(--line); }
+.library-strip .info-gallery { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.library-filters { display: flex; gap: 6px; margin-bottom: 14px; }
+.library-filters button, .library-more { color: var(--muted); font-size: 13px; font-weight: 650; padding: 9px 15px; border-radius: 24px; }
+.library-filters button[aria-pressed=true], .library-more { background: var(--soft); color: var(--green); }
+.library-more { width: 100%; margin-top: 12px; min-height: 44px; }
 .info-audio { padding: 14px; }
 .info-audio audio { width: 100%; margin-top: 8px; height: 42px; }
 .info-pin { display: flex; align-items: center; padding-right: 10px; }

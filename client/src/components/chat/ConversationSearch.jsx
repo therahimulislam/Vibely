@@ -1,5 +1,6 @@
+import useClock from '../../hooks/useClock';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronUp, ChevronDown, Search, Image, FileText, Mic, Link2, BarChart3, SlidersHorizontal, X } from 'lucide-react';
+import { Play, ArrowLeft, ChevronUp, ChevronDown, Search, Image, FileText, Mic, Link2, BarChart3, SlidersHorizontal, X } from 'lucide-react';
 import { getSocket } from '../../hooks/useSocket';
 import useChatStore from '../../store/useChatStore';
 import usePrivacy from '../../store/usePrivacy';
@@ -25,14 +26,61 @@ function preview(message) {
         || ({ image: 'Photo', video: 'Video', audio: 'Voice note' })[message.type] || 'Message';
 }
 
+const visual = row => row.type === 'image' || row.type === 'video';
+
+// Only create object URLs for nearby matches. Keep the full attachment out of
+// the search index, and release the browser decoder when a tile scrolls away.
+function VisualMatch({ row }) {
+    const target = useRef(null);
+    const [src, setSrc] = useState('');
+    const video = row.type === 'video';
+    useEffect(() => {
+        let controller, url;
+        function release() {
+            controller?.abort();
+            controller = null;
+            if (url) URL.revokeObjectURL(url);
+            url = null;
+        }
+        async function load() {
+            if (controller) return;
+            controller = new AbortController();
+            const {signal} = controller;
+            if (!row.inlineEncrypted) {
+                setSrc(row.fileUrl || row.imageUrl || row.videoUrl || '');
+                return;
+            }
+            try {
+                const {file} = peekChat(row) || await readChat(row,signal);
+                if (signal.aborted || !file?.blob || file.asDocument) return;
+                const {mime,kind} = resolveAttachmentMime(file);
+                if (kind !== row.type) return;
+                url = URL.createObjectURL(file.blob.slice(0,file.blob.size,mime));
+                setSrc(url);
+            } catch { /* The tile still jumps to the original message. */ }
+        }
+        if (!window.IntersectionObserver) { load(); return release; }
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) load();
+            else { release(); setSrc(''); }
+        }, {rootMargin:'160px'});
+        observer.observe(target.current);
+        return () => { observer.disconnect(); release(); };
+    }, [row]);
+    return <span className="search-visual" ref={target}>
+        {src ? video ? <video src={src + '#t=0.1'} preload="metadata" muted playsInline/> :
+            <img src={src} alt="" loading="lazy"/> : <Image size={22}/>}
+        {video && <span className="search-play"><Play size={15} fill="currentColor"/></span>}
+    </span>;
+}
+
 function Result({ row, query = '' }) {
+    const clock = useClock('short');
     const [before, match, after] = splitMatch(preview(row) || '', query);
     return <>
         <div className="flex items-center gap-2">
             <strong className="truncate">{row.senderId?.name || 'Member'}</strong>
-            <small className="muted ml-auto whitespace-nowrap">{new Date(row.createdAt).toLocaleString([], {
-                day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
-            })}</small>
+            <small className="muted ml-auto whitespace-nowrap">{clock(row.createdAt)}</small>
         </div>
         <p>{before}{match && <mark>{match}</mark>}{after}</p>
     </>;
@@ -89,7 +137,7 @@ function searchFields(message, body) {
     const { text, file } = body;
     const type = message.type === 'poll' ? 'poll' : !file ? 'text'
         : file.asDocument ? 'document' : resolveAttachmentMime(file).kind;
-    return { type, snippet: [file?.name, text].filter(Boolean).join(' · ') };
+    return { type, snippet: [type === 'document' && file?.name, text].filter(Boolean).join(' · ') };
 }
 
 function useSearchRows(messages, enabled) {
@@ -108,7 +156,7 @@ function useSearchRows(messages, enabled) {
         const next = new Map();
         const missing = [];
         for (const message of messages) {
-            if (!message.inlineEncrypted || message.isDeleted || message.viewOnce?.enabled) continue;
+            if (!message.inlineEncrypted || message.isDeleted || message.viewOnce?.enabled || Date.parse(message.expiresAt) <= Date.now()) continue;
             const id = message._id;
             const body = peekChat(message);
             if (body) next.set(id, searchFields(message, body));
@@ -168,6 +216,7 @@ function matches(row, { filter, senderId, from, to, query }) {
 }
 
 export default function ConversationSearch({ chat, title, close, jump, contextId, loadOlder }) {
+    const clock = useClock('full');
     const input = useRef(null);
     const hits = useRef(null);
     const [criteria, setCriteria] = useState(defaults);
@@ -251,9 +300,12 @@ export default function ConversationSearch({ chat, title, close, jump, contextId
                         <button className="icon-button" aria-label="Next match" onClick={() => move(1)}><ChevronDown size={18}/></button>
                     </>}
                 </div>}
-                {!!rows.length && <div className="search-hits" ref={hits}>
-                    {rows.map((row, i) => <button key={row._id} aria-current={i === index} onClick={() => jump(row)}>
-                        <Result row={row} query={query} />
+                {!!rows.length && <div className="search-hits" data-gallery={filter === 'media'} ref={hits}>
+                    {rows.map((row, i) => <button key={row._id} aria-current={i === index} onClick={() => jump(row)}
+                        className={visual(row) ? 'search-tile' : undefined}
+                        aria-label={visual(row) ? [row.type === 'video' ? 'Video' : 'Photo', row.senderId?.name,
+                            clock(row.createdAt)].filter(Boolean).join(' · ') : undefined}>
+                        {visual(row) ? <VisualMatch row={row}/> : <Result row={row} query={query} />}
                     </button>)}
                 </div>}
                 {active && !invalid && hasMore && <button className="search-older" disabled={loadingOlder}

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import AvatarCropModal from '../user/AvatarCropModal';
 import { CalendarClock, Crop, EyeOff, FileText, RotateCcw, X } from 'lucide-react';
+import { attachmentLabel } from '../../utils/media';
 import { fileSize } from '../../utils/conversation';
 import DocumentPreview from './DocumentPreview';
 import ViewOnceMediaViewer from './ViewOnceMediaViewer';
@@ -16,7 +17,7 @@ export default function AttachmentPreview({ file, src, type, voice, pending, pro
         <div className="attachment-tools">
             {type === 'document' && <FileText size={22} />}
             <div className="attachment-name">
-                <strong className="truncate">{voice ? 'Voice note' : type === 'video' ? 'Video' : file.name}</strong>
+                <strong className="truncate">{voice ? 'Voice note' : attachmentLabel(type, file.name)}</strong>
             </div>
             {type !== 'video' && <small>{fileSize(file.size)}</small>}
             <button className="attachment-schedule" disabled={pending} onClick={schedule} aria-label="Schedule attachment" title="Schedule attachment">
