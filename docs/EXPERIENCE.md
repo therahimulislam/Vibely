@@ -93,9 +93,17 @@ History starts when this version is installed. The server stores a separate reco
 
 [Call history in the inbox and conversation](screens/recent-calls.png)
 
-## Recent chats and device location
+## Offline chats and device storage
 
-Reopening a conversation can display the last 30 eligible messages immediately while the server refreshes them. The browser keeps up to 12 recent pages in memory for three minutes. Reloading, signing out or changing accounts clears them. View-once media, disappearing messages, encrypted messages and replies referencing them are excluded. A first visit or an expired entry still requires a network fetch.
+After the first online visit to a production build, the service worker installs the matching app shell, scripts and document viewers. Use HTTPS or localhost. A reload restores the selected conversation in that tab. The signed-in browser can open previously loaded history pages and downloaded attachments without contacting the API. A first download still needs a connection. Browser eviction, an expired session or clearing site data can remove access to local copies.
+
+Vibely keeps a short in-memory history and an encrypted IndexedDB replica. The local key is derived from a non-extractable browser secret and the current login. Each entry uses AES-GCM with a fresh IV and its record identifier as authenticated data. The index contains identifiers, sizes and dates. Automatic devices reuse verified content, including file bytes and locally generated previews. Passphrase devices retain the signed message envelope and require an unlock. View-once items, disappearing messages, private letters, location messages and replies referencing excluded content are skipped.
+
+In **Profile and settings → Offline storage**, change the 256 MB limit, 30-day retention, background loading or large attachment downloads. Cleanup removes expired copies first, then older downloads before the smaller history pages. Data Saver is honored when the browser reports it. Small encrypted envelopes load together, including small files. Background loading considers three frequent or recent chats, fetches up to ten recent inline envelopes per chat and sends no read receipt. Clear copies to reclaim space without deleting messages or the device identity. New downloads can populate the cache again.
+
+The API checks membership and returns the current page order plus changed rows using the optional `X-Vibely-History` header. Deploy the API and allow that header on any additional CORS proxy before rolling out the client. Messages received while disconnected, deletions, access changes and remote revocation require a connection to reconcile. A local copy is accessible in an unlocked session and is not a key backup.
+
+## Device location
 
 Open **Profile and settings → Active devices** to see each session’s sign-in IP and approximate location. The server looks up the address locally using `geoip-lite`. The included data provides country coverage. A compatible city database can add region and city. Local and private addresses get explicit labels. [IP location accuracy varies](https://support.maxmind.com/knowledge-base/articles/maxmind-geolocation-accuracy), especially with VPNs and mobile networks. Vibely does not request GPS permission.
 
@@ -104,3 +112,5 @@ When deploying behind a proxy, configure `TRUST_PROXY` only for your trusted pro
 ## Verification
 
 Run `npm run verify` for the build and automated API and state checks. Stop the demo before running `npm run test:browser`. The browser suite starts its own temporary database, loopback media store and simulated camera and microphone. It includes phone and laptop viewports, multiple accounts, delayed network responses and call controls. Run physical device, relay, media hosting and push delivery checks in staging before release.
+
+Run `VIBELY_TEST_BUILD=1 npm run test:browser -- --grep "offline library"` for the production service-worker test. It uses two accounts to check background loading without read receipts, local encryption, online and offline reloads, media previews, reconnect, download settings and sign-out cleanup.
