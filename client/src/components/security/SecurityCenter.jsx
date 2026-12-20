@@ -173,6 +173,7 @@ function KeyPanel({ settings, setSettings, run, busy, user, identity, mode, acti
             setRestore(false);
             setSecret('');
             if (importing) onRestored?.();
+            if (!navigator.onLine) usePrivacy.getState().close();
         });
     };
     return <form onSubmit={submit} className="safe-form">
@@ -310,6 +311,13 @@ export default function SecurityCenter({view}) {
     useEffect(()=>{
         const node = dialog.current;
         node.showModal();
+        const local = usePrivacy.getState();
+        if (!navigator.onLine && local.mode === 'manual' && local.keyId && !local.identity) {
+            setSettings({keyId:local.keyId});
+            navigate('key');
+            setBusy(false);
+            return () => node.close();
+        }
         run(async()=>{
             const {data} = await api.get('/security',{timeout:10000});
             setSettings({...data,hidePresence:!!useAuthStore.getState().user?.hidePresence});

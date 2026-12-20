@@ -43,6 +43,13 @@ async function protect(uid, bytes) {
     return { wrappingKey, encrypted, iv };
 }
 
+// Offline startup must never generate or enroll a replacement identity.
+export async function localDevice(uid, keyId) {
+    if (localStorage.getItem(keySlot(uid))) return { mode: 'manual', keyId };
+    if (keyId && (await recordFor(uid))?.keyId === keyId) return { mode: 'ready', keyId };
+    return null;
+}
+
 export async function openDeviceIdentity(uid, expected) {
     const record = await recordFor(uid);
     if (!record) throw Error('Restore your key backup on this browser.');

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import api from '../api/axios';
-import { enrollAdditionalDevice, prepareDevice } from '../utils/deviceIdentity';
+import { isOffline, offlineOwner, readLocal, writeLocal } from '../utils/offlineStore';
+import { localDevice, enrollAdditionalDevice, prepareDevice } from '../utils/deviceIdentity';
 import useAuthStore from './useAuthStore';
 
 export const keyStatus = mode => ({
@@ -36,9 +37,19 @@ const usePrivacy = create((set, get) => ({
         const job = { uid };
         enrollment = job;
         const current = () => enrollment === job && useAuthStore.getState().user?._id === uid;
-        set({ mode: 'loading' });
+        if (get().mode !== 'ready') set({ mode: 'loading' });
         job.promise = (async () => {
+            const resume = async () => {
+                if (uid !== offlineOwner()) return false;
+                const device = await localDevice(uid, await readLocal('device')).catch(() => null);
+                if (current() && device) set(device);
+                return !!device;
+            };
             try {
+                // A returning device can render its verified copies while the
+                // server confirms the current device list in the background.
+                const local = await resume();
+                if (!current() || (local && (isOffline() || useAuthStore.getState().restoredOffline))) return;
                 const { data } = await api.get('/security', { timeout: 10000 });
                 if (!current()) return;
                 const result = await prepareDevice(uid, data.keyId, async publicKey => {
@@ -51,6 +62,7 @@ const usePrivacy = create((set, get) => ({
                 if (current() && result) set(result);
             } catch (err) {
                 if (!current()) return;
+                if (!err.response && await resume()) return;
                 // Another browser may have won the first enrollment. Never replace its key.
                 if (err.response?.status === 409) {
                     const latest = await api.get('/security', {timeout:10000}).catch(() => null);
@@ -89,6 +101,13 @@ const usePrivacy = create((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') {
+    usePrivacy.subscribe(({mode, keyId}, previous) => {
+        if (['ready','manual'].includes(mode) && keyId && previous.keyId !== keyId &&
+            useAuthStore.getState().user?._id === offlineOwner()) writeLocal('device', keyId);
+    });
+    useAuthStore.subscribe((state, previous) => {
+        if (previous.restoredOffline && !state.restoredOffline && state.user) usePrivacy.getState().prepare(state.user._id);
+    });
     window.addEventListener('vibely:logout', () => {
         enrollment = null;
         deviceRegistration = null;

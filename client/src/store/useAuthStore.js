@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import api, { clearTokens, endSession, refreshAccess } from '../api/axios';
 import { getDeviceId, getDeviceInfo } from '../utils/deviceUtils';
 
+import { startOfflineSession, forgetSession, offlineOwner, readLocal, writeLocal, isOffline } from '../utils/offlineStore';
 import { seal, readSealed } from '../utils/tabStorage';
 
 
@@ -47,6 +48,7 @@ const useAuthStore = create((set, get) => ({
     user: null,
     isAuthenticated: false,
     isLoading: hasStoredSession(),
+    restoredOffline: false,
     error: null,
 
     // Initialize auth state from localStorage
@@ -57,18 +59,32 @@ const useAuthStore = create((set, get) => ({
             return;
         }
 
+        startOfflineSession();
+        const resume = async () => {
+            const user = await readLocal('session');
+            if (!user || user._id !== offlineOwner()) return false;
+            await recoverDrafts(user);
+            if (user._id !== offlineOwner()) return false;
+            set({ user, isAuthenticated: true, isLoading: false, restoredOffline: true, error: null });
+            return true;
+        };
+        if (isOffline() && await resume()) return;
         try {
             if (!token) await refreshAccess({ restoring: true });
-            const { data } = await api.get('/auth/me', { restoring: true });
+            const { data } = await api.get('/auth/me', { restoring: true, timeout: 10000 });
             const login = localStorage.getItem('refreshToken');
             await recoverDrafts(data.user);
             if (login !== localStorage.getItem('refreshToken')) return;
-            set({ user: data.user, isAuthenticated: true, isLoading: false });
+            set({ user: data.user, isAuthenticated: true, isLoading: false, restoredOffline: false, error: null });
         } catch (error) {
             if (error.code === 'ERR_CANCELED') return;
             // A stale login at startup should resolve the requested public route.
             const expired = [400, 401, 403].includes(error.response?.status);
-            if (expired) clearTokens();
+            if (expired) {
+                if (get().restoredOffline) return endSession();
+                clearTokens();
+                forgetSession();
+            } else if ((!error.response || error.response.status >= 500) && await resume()) return;
             set({
                 user: null, isLoading: false, isAuthenticated: false,
                 error: expired ? null : 'Could not reconnect. Reload to try again.',
@@ -217,7 +233,10 @@ const useAuthStore = create((set, get) => ({
                 sessionStorage.setItem('vibely:signout-unconfirmed', '1');
             }
         } finally {
-            if (login === localStorage.getItem('refreshToken')) endSession();
+            if (login === localStorage.getItem('refreshToken')) {
+                await forgetSession();
+                if (login === localStorage.getItem('refreshToken')) endSession();
+            }
         }
     },
 
@@ -329,6 +348,19 @@ const useAuthStore = create((set, get) => ({
 }));
 
 if (typeof window !== 'undefined') {
+    useAuthStore.subscribe(({user, restoredOffline}, previous) => {
+        if (!user || restoredOffline || previous.user === user) return;
+        startOfflineSession();
+        if (offlineOwner() !== user._id) return;
+        const { _id, name, username, avatar, bio, blockedUsers, hidePresence, preferences } = user;
+        const { chatTheme, chatFolders } = preferences || {};
+        writeLocal('session', { _id, name, username, avatar, bio, blockedUsers, hidePresence,
+            preferences: { chatTheme, chatFolders } });
+    });
+    window.addEventListener('vibely:expired', endSession);
+    window.addEventListener('online', () => {
+        if (useAuthStore.getState().restoredOffline) useAuthStore.getState().initialize();
+    });
     window.addEventListener('vibely:logout', () => {
         unsynced.clear();
         savePending(null);
