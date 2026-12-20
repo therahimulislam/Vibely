@@ -87,6 +87,7 @@
 }
 .info-badge[data-owner=true] { color: var(--gold); background: color-mix(in srgb,#ffa14d 18%,var(--pane)); }
 .info-shortcuts { display: flex; gap: 9px; margin-top: 17px; }
+.info-shortcuts + .info-card { margin-top: 12px; }
 .info-shortcuts button {
     flex: 1; min-width: 0; display: grid; justify-items: center;
     align-content: center; gap: 6px; height: 68px; border-radius: 19px;
