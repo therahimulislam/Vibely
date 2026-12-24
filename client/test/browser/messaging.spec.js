@@ -2031,7 +2031,8 @@ test('the dock follows a touch drag on a narrow phone and accepts the next tap',
 });
 
 test('New chat distinguishes saving a contact from starting a conversation', async ({ browser, baseURL }) => {
-    const page = await browser.newPage({ baseURL, viewport: {width: 709, height: 746}, hasTouch: true, colorScheme: 'dark' });
+    const context = await browser.newContext({ baseURL, viewport: {width: 709, height: 746}, hasTouch: true, colorScheme: 'dark' });
+    const page = await context.newPage();
     try {
         await signIn(page, 'riya');
         await page.getByLabel('New chat', {exact: true}).tap();
@@ -2051,6 +2052,22 @@ test('New chat distinguishes saving a contact from starting a conversation', asy
         await editor.getByRole('button', {name: 'Save', exact: true}).tap();
         const saved = panel.getByRole('button', {name: 'Remove contact Tara at work'});
         await expect(saved).toBeVisible();
+        await page.reload();
+        await page.getByLabel('New chat',{exact:true}).tap();
+        await expect(saved).toBeVisible();
+        const second=await page.context().newPage();
+        await second.goto('/');
+        await second.getByLabel('New chat',{exact:true}).click();
+        const otherSaved=second.getByRole('button',{name:'Remove contact Tara at work'});
+        await expect(otherSaved).toBeVisible();
+        if (process.env.VIBELY_TEST_BUILD==='1') {
+            await page.evaluate(()=>navigator.serviceWorker.ready);
+            await page.context().setOffline(true);
+            await second.reload();
+            await second.getByLabel('New chat',{exact:true}).click();
+            await expect(otherSaved).toBeVisible();
+            await page.context().setOffline(false);
+        }
         await saved.tap();
         const remove = page.getByRole('dialog', {name: 'Remove contact?'});
         await remove.getByText('Cancel').tap();
@@ -2058,11 +2075,13 @@ test('New chat distinguishes saving a contact from starting a conversation', asy
         await saved.tap();
         await remove.getByRole('button', { name: 'Remove',exact: true }).tap();
         await expect(add).toBeVisible();
+        await expect(second.getByRole('button',{name:'Add contact Tara Roy'})).toBeVisible();
+        await second.close();
         await panel.getByLabel('Find people').fill('@tara');
         await expect(panel.getByRole('button', { name: 'Create group' })).toHaveCount(0);
         await panel.locator('.v-person').filter({hasText: '@tara'}).tap();
         await expect(page.locator('.thread-header')).toContainText('Tara Roy');
-    } finally { await page.close(); }
+    } finally { await context.close(); }
 });
 
 test('profile provides the inbox tools without a separate menu', async ({page}) => {

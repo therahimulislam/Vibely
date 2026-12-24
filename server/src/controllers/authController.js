@@ -130,6 +130,7 @@ exports.refreshToken = async (req, res) => {
 exports.getMe = async (req, res) => {
     try {
         await authService.ensureUsername(req.user);
+        res.set('Cache-Control', 'private, no-store');
         res.json({ user: req.user });
     } catch (error) {
         res.status(500).json({ error: 'Server error' });

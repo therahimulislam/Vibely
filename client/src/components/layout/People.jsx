@@ -27,7 +27,7 @@ export default function People({query, inbox=false, selected, choose, busy}) {
             }
         },term?250:0);
         return ()=>{controller.abort();clearTimeout(timer);};
-    },[term,inbox,attempt]);
+    },[term,inbox,attempt,user.contacts]);
     if(inbox && !term)return null;
 
     const loading=result.term!==term;
@@ -71,9 +71,6 @@ export default function People({query, inbox=false, selected, choose, busy}) {
             </div>;
         })}
         {editing && <ContactEditor person={editing} saved={saved(editing._id)}
-            close={()=>setEditing(null)} onSaved={()=>{
-                setEditing(null);
-                if (!term) retry(n=>n+1);
-            }}/>}
+            close={()=>setEditing(null)} onSaved={()=>setEditing(null)}/>}
     </section>;
 }

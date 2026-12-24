@@ -9,6 +9,14 @@ import { seal, readSealed } from '../utils/tabStorage';
 let draftVersion = 0;
 const unsynced = new Map();
 const draftKey = 'vibely:drafts:v1';
+const contactsChanged = 'vibely:contacts-changed';
+let contactRevision = 0;
+
+function publishContactChange() {
+    contactRevision++;
+    // Only a change signal goes into shared storage. Names stay in the encrypted cache.
+    try { localStorage.setItem(contactsChanged, crypto.randomUUID()); } catch { /* Storage unavailable */ }
+}
 
 async function savePending(owner) {
     const version = ++draftVersion;
@@ -260,7 +268,6 @@ const useAuthStore = create((set, get) => ({
             set((state) => ({
                 user: {
                     ...state.user,
-                    ...data.user,
                     preferences: {
                         ...(state.user?.preferences || {}),
                         ...(data.user?.preferences || {}),
@@ -281,7 +288,6 @@ const useAuthStore = create((set, get) => ({
             set((state) => ({
                 user: {
                     ...state.user,
-                    ...data.user,
                     preferences: {
                         ...(state.user?.preferences || {}),
                         ...(data.user?.preferences || {}),
@@ -315,11 +321,11 @@ const useAuthStore = create((set, get) => ({
             set((state) => ({
                 user: {
                     ...state.user,
-                    ...data.user,
                     contacts: data.user?.contacts || Array.from(new Set([...(state.user?.contacts || []), userId])),
                     contactProfiles: data.user?.contactProfiles || state.user?.contactProfiles || [],
                 },
             }));
+            publishContactChange();
             return data.contact;
         } catch (error) {
             throw new Error(error.response?.data?.error || 'Failed to add contact');
@@ -332,8 +338,7 @@ const useAuthStore = create((set, get) => ({
             set((state) => ({
                 user: {
                     ...state.user,
-                    ...data.user,
-                    contacts: (data.user?.contacts || state.user?.contacts || []).filter((id) => `${id}` !== `${userId}`),
+                    contacts: (data.user?.contacts || state.user?.contacts || []).filter((id) => (id._id || id) !== userId),
                     contactProfiles: (data.user?.contactProfiles || state.user?.contactProfiles || []).filter(
                         (entry) => `${entry?.userId?._id || entry?.userId || ''}` !== `${userId}`
                     ),
@@ -342,12 +347,24 @@ const useAuthStore = create((set, get) => ({
         } catch (error) {
             throw new Error(error.response?.data?.error || 'Failed to remove contact');
         }
+        publishContactChange();
     },
 
     clearError: () => set({ error: null }),
 }));
 
 if (typeof window !== 'undefined') {
+    window.addEventListener('storage', async event => {
+        if (event.key !== contactsChanged) return;
+        const revision = ++contactRevision;
+        const owner = useAuthStore.getState().user?._id;
+        if (!owner) return;
+        try {
+            const {data:{user}} = await api.get('/auth/me', {timeout:10000});
+            if (revision !== contactRevision || user._id !== owner || useAuthStore.getState().user?._id !== owner) return;
+            useAuthStore.getState().updateUser({contacts:user.contacts, contactProfiles:user.contactProfiles});
+        } catch { /* Keep the last saved list until the session can refresh. */ }
+    });
     useAuthStore.subscribe(({user, restoredOffline}, previous) => {
         if (!user || restoredOffline || previous.user === user) return;
         startOfflineSession();
@@ -355,6 +372,7 @@ if (typeof window !== 'undefined') {
         const { _id, name, username, avatar, bio, blockedUsers, hidePresence, preferences } = user;
         const { chatTheme, chatFolders, timeFormat } = preferences || {};
         writeLocal('session', { _id, name, username, avatar, bio, blockedUsers, hidePresence,
+            contacts: user.contacts, contactProfiles: user.contactProfiles,
             preferences: { chatTheme, chatFolders, timeFormat } });
     });
     window.addEventListener('vibely:expired', endSession);
