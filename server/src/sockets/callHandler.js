@@ -92,7 +92,7 @@ module.exports = (io,socket) => {
                 const peers = users.map(u=>({...profile(u),id:u.id,socket:u.id===call.host?call.socket:call.answerer}));
                 if (peers.length!==2) return ack(false);
                 const nextRoom = call.room || 'call:'+crypto.randomUUID();
-                call = await Call.findOneAndUpdate({_id:callId,socket:call.socket,answerer:call.answerer,...lease()},
+                call = await Call.findOneAndUpdate({_id:callId,socket:call.socket,answerer:call.answerer,videoRequest:null,...lease()},
                     {$set:{originalChatId:call.chatId,originalRecipient:call.to,chatId:crypto.randomBytes(12).toString('hex'),
                         room:nextRoom,peers,invited:[userId]},$unset:{to:1,answerer:1}}, {new:true});
                 if (!call) return ack(false);

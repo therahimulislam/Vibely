@@ -23,6 +23,7 @@ const getInitialState = () => ({
     callMode: 'direct',
     callId: null,
     callType: 'video',
+    videoRequest: null,
     chatId: null,
     chatName: '',
     chatAvatar: '',

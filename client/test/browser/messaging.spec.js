@@ -620,6 +620,61 @@ test('touch reply ignores vertical scrolling and links back to the source at 320
     await expect(page.getByLabel('Record a voice message')).toBeInViewport();
 });
 
+test('voice upgrade requires acceptance and both cameras, then either participant can return to audio',async({page,browser})=>{
+    test.setTimeout(50000);
+    const peer=await browser.newPage({viewport:{width:360,height:740}});
+    const button=(p,name)=>p.getByRole('button',{name,exact:true});
+    try {
+        await Promise.all([signIn(page,'riya'),signIn(peer,'kabir')]);
+        await page.getByRole('button',{name:/Kabir Bose/}).click();
+        await page.getByTitle('Audio call',{exact:true}).click();
+        await button(page,'Start audio call').click();
+        await button(peer,'Accept').click();
+        for (const p of [page,peer]) {
+            await expect(button(p,'Switch to video')).toBeEnabled();
+            await p.evaluate(()=>{
+                const media=navigator.mediaDevices, open=media.getUserMedia.bind(media);
+                window.cameras=[];
+                media.getUserMedia=async constraints=>{
+                    if (window.denyVideo && constraints.video) throw new DOMException('Denied','NotAllowedError');
+                    const stream=await open(constraints);
+                    window.cameras.push(...stream.getVideoTracks());
+                    return stream;
+                };
+            });
+        }
+        await button(page,'Switch to video').click();
+        await expect(button(peer,'Accept video')).toBeVisible();
+        for (const p of [page,peer]) expect(await p.evaluate(()=>window.cameras.length)).toBe(0);
+        await button(peer,'Decline').click();
+        await expect(button(page,'Switch to video')).toBeEnabled();
+        await button(page,'Switch to video').click();
+        await expect(button(peer,'Accept video')).toBeVisible();
+        await page.getByRole('dialog',{name:'Video request'}).getByText('Cancel').click();
+        await expect(button(peer,'Accept video')).toHaveCount(0);
+        await peer.evaluate(()=>{window.denyVideo=true;});
+        await button(page,'Switch to video').click();
+        await button(peer,'Accept video').click();
+        await expect(button(page,'Switch to video')).toBeEnabled();
+        await peer.evaluate(()=>{window.denyVideo=false;});
+        for (const [a,b] of [[peer,page],[page,peer]]) {
+            await button(a,'Switch to video').click();
+            await button(b,'Accept video').click();
+            for (const p of [page,peer]) {
+                await expect.poll(()=>p.locator('.vc-stage video').evaluateAll(els=>els.filter(v=>v.videoWidth>0).length)).toBe(2);
+            }
+            await button(b,'Switch to audio').click();
+            for (const p of [page,peer]) {
+                await expect(button(p,'Switch to video')).toBeEnabled();
+                await expect(p.locator('.vc-stage video')).toHaveCount(0);
+                expect(await p.evaluate(()=>window.cameras.every(track=>track.readyState==='ended'))).toBe(true);
+                expect(await p.locator('audio').first().evaluate(el=>el.srcObject.getAudioTracks()[0].readyState)).toBe('live');
+            }
+        }
+        await button(page,'End call').click();
+    } finally {await peer.close();}
+});
+
 test('video streams resume after a camera toggle and release after hangup', async ({ page, browser }) => {
     const context = await browser.newContext();
     try {

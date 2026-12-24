@@ -227,6 +227,23 @@ button.vc-page { padding: 10px 16px; }
 .vc-footer { display: grid; justify-items: center; min-width: 0; padding-top: 6px; }
 .vc-note { min-height: 36px; font-size: 12px; color: rgba(142, 240, 201, .9); gap: 6px; }
 .vc-note button { font-size: 12px; border-radius: 999px; padding: 5px 11px; gap: 6px; }
+.vc-note .vc-mode { color: #a4f5d4; background: #173e35; border: 1px solid #9af4d03d; min-height: 34px; font-weight: 650; }
+.vc-mode:disabled { opacity: .55; }
+.vc-request {
+    margin: auto; width: min(348px,92vw); padding: 24px; text-align: center; color: #f3fff9;
+    background: #102b25; border: 1px solid #aeffda35; border-radius: 26px; box-shadow: 0 18px 56px #00110c77;
+}
+.vc-request::backdrop { background: #00141099; backdrop-filter: blur(8px); }
+.vc-request > svg { margin: 0 auto 12px; color: #98efc8; }
+.vc-request h3 { font: 700 21px/1.25 var(--font-display); }
+.vc-request p { margin: 10px 0 20px; color: #c0d8ce; font-size: 14px; overflow-wrap: anywhere; }
+.vc-request div { display: flex; gap: 10px; }
+.vc-request button { flex: 1; background: #ffffff14; border-radius: 22px; padding: 12px 5px; font-size: 14px; font-weight: 650; }
+.vc-request button + button { background: #98efc8; color: #082c21; }
+@media (max-width: 380px), (max-height: 510px) {
+    .vc-note { flex-wrap: wrap; justify-content: center; }
+    .vc-note button { font-size: 10px; padding-inline: 6px; }
+}
 .vc-dock {
     --key: clamp(42px, 11.8vw, 52px);
     display: grid;

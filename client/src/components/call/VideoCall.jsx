@@ -381,6 +381,28 @@ function InvitePeople({call,me,people}) {
     </>;
 }
 
+function VideoRequest({stage,name,respond}) {
+    const dialog=useRef(null);
+    useEffect(()=>{
+        const node=dialog.current;
+        node.showModal();
+        return ()=>node.close();
+    },[]);
+    const incoming=stage==='incoming';
+    const preparing=stage==='preparing';
+    return <dialog className="vc-request" ref={dialog} aria-label="Video request"
+        onCancel={e=>{e.preventDefault();respond('cancel');}}>
+        <ActionIcon name="video" size={30}/>
+        <h3 aria-live="polite">{incoming?'Switch to video?':preparing?'Getting cameras ready…':'Video requested'}</h3>
+        <p>{incoming?name+' would like to switch to video. Accept to turn on your camera.':
+            preparing?'Allow camera access to start video. Audio stays connected.':'Waiting for '+name+' to accept. Your camera is off.'}</p>
+        <div>
+            <button onClick={()=>respond('cancel')}>{incoming?'Decline':'Cancel'}</button>
+            {incoming && <button onClick={()=>respond('accept')}>Accept video</button>}
+        </div>
+    </dialog>;
+}
+
 function CallView({silenced,toggleSound,play}) {
     const call = useCallStore();
     const {isInCall,callType,localStream,remoteParticipants,callStartedAt,isVideoOff,isAudioMuted,
@@ -401,6 +423,11 @@ function CallView({silenced,toggleSound,play}) {
     const peer = peers[0];
     const group = call.callMode==='group';
     const video = callType==='video';
+    const switchMode=action=>{
+        if (action==='cancel') useCallStore.setState({videoRequest:{...call.videoRequest,cancelled:true}});
+        getSocket()?.emit('switchCallMode',{action,callId:call.callId,id:call.videoRequest?.id});
+    };
+    useEffect(()=>{if (call.videoRequest || !video) setPanel('');},[call.videoRequest,video]);
     const title = group ? call.chatName : callerInfo?.name || 'Call';
     const status = securing ? 'Securing call…' : call.mediaReconnecting || peers.some(p=>p.reconnecting) ? 'Reconnecting…' :
         !isInCall ? (call.callState === 'ringing' ? 'Ringing…' : 'Calling…') : (group ? (peers.length+1)+' in call · ' : '')+fmt(seconds);
@@ -510,6 +537,7 @@ function CallView({silenced,toggleSound,play}) {
 
     return <section className="vc-room" data-immersive={immersive} data-quiet={quiet} role="dialog" aria-modal="true" aria-label="Active call">
         {audioPrompt}
+        {call.videoRequest && <VideoRequest name={title} stage={call.videoRequest.stage} respond={switchMode}/>}
         <header className="vc-head" inert={quiet ? '' : undefined}>
             <button type="button" autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
             <div className="vc-title"><strong>{title}</strong><small><i data-live={isInCall && !securing}/>{status}</small></div>
@@ -542,6 +570,10 @@ function CallView({silenced,toggleSound,play}) {
                 {isScreenSharing ? <><MonitorUp size={15}/>Sharing screen
                     {hasDisplayAudio() ? <button onClick={toggleSharedAudio}>{call.sharingAudio?'Mute shared audio':'Share audio'}</button> : ' · No system audio'}</> :
                     <button onClick={()=>open('Security')}><ShieldCheck size={15}/>{securing?'Securing call…':'End-to-end encrypted'}</button>}
+                {!group && isInCall && !isScreenSharing && <button className="vc-mode" disabled={blocked || !!call.videoRequest || (!video && peer?.sharing)}
+                    aria-label={video?'Switch to audio':'Switch to video'} onClick={()=>switchMode(video?'audio':'request')}>
+                    <ActionIcon name={video?'videoOff':'video'} size={16}/>{video?'Audio only':'Switch to video'}
+                </button>}
             </div>
             <div className="vc-dock" role="group" aria-label="Call controls" data-video={video}>
                 <Tool icon={isAudioMuted?'micOff':'mic'} label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio} active={isAudioMuted}/>

@@ -23,6 +23,55 @@ const validCandidate = candidate => typeof candidate?.candidate === 'string' && 
 function bindDirectCalls(io,socket,on,profile) {
     const from = socket.userId;
     const unavailable = () => socket.emit('callError',{error:'Call unavailable'});
+    // Only the two connected devices can negotiate a change. Never route consent to
+    // the account room, which can include other tabs and unanswered devices.
+    on('switchCallMode',async (data={})=>{
+        const {callId,action,id}=data || {};
+        if (typeof callId!=='string' || (action!=='request' && action!=='audio' && typeof id!=='string')) return;
+        const query={_id:callId,to:{$exists:true},answerer:{$type:'string'},expiresAt:{$gt:new Date()},
+            $or:[{host:from,socket:socket.id},{to:from,answerer:socket.id}]};
+        const send=(call,stage,requestId=id)=>{
+            if (call) io.to([call.socket,call.answerer]).emit('callModeChanged',{callId,stage,id:requestId});
+        };
+        const clear={$unset:{videoRequest:1}};
+        if (action==='audio') {
+            const call=await Call.findOneAndUpdate({...query,kind:'video'},{$set:{kind:'audio'}});
+            return send(call,'audio');
+        }
+        query.kind='audio';
+        if (action==='request') {
+            const token=crypto.randomUUID();
+            const until=new Date(Date.now()+45000);
+            const call=await Call.findOneAndUpdate({...query,videoRequest:null},
+                {$set:{videoRequest:{id:token,requester:socket.id,accepted:false,ready:[],until}}});
+            if (!call) return;
+            socket.emit('callModeChanged',{callId,stage:'waiting',id:token});
+            io.to(call.socket===socket.id?call.answerer:call.socket).emit('callModeChanged',{callId,stage:'incoming',id:token});
+            setTimeout(async()=>{
+                try {
+                    const expired=await Call.findOneAndUpdate({_id:callId,'videoRequest.id':token},clear);
+                    send(expired,'expired',token);
+                } catch { /* The call lease removes abandoned sessions. */ }
+            },45000).unref();
+            return;
+        }
+        query['videoRequest.id']=id;
+        if (action==='cancel' || action==='failed') {
+            return send(await Call.findOneAndUpdate(query,clear),action);
+        }
+        query['videoRequest.until']={$gt:new Date()};
+        if (action==='accept') {
+            const call=await Call.findOneAndUpdate({...query,'videoRequest.requester':{$ne:socket.id},
+                'videoRequest.accepted':false},{$set:{'videoRequest.accepted':true}});
+            return send(call,'preparing');
+        }
+        if (action==='ready') {
+            query['videoRequest.accepted']=true;
+            const call=await Call.findOneAndUpdate(query,{$addToSet:{'videoRequest.ready':socket.id}},{new:true});
+            if (call?.videoRequest.ready.length!==2) return;
+            send(await Call.findOneAndUpdate(query,{...clear,$set:{kind:'video'}}),'video');
+        }
+    });
     on('callUser',async ({callId,recipientId:to,offer,callType,managed})=>{
         const sfu = media.managedTurn();
         if (sfu ? managed!==true || offer!=null : managed || !validDescription(offer,'offer')) return unavailable();

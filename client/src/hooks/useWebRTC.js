@@ -107,8 +107,8 @@ async function replace(kind, track) {
         throw Error('Track change failed');
     }
 }
-const controls = createCallMedia(replace,(kind,enabled)=>{
-    if (kind==='video' || (kind==='audio' && !controls.hasDisplayAudio())) serverRoom?.toggle(kind,enabled);
+const controls = createCallMedia(replace,(kind,enabled,replaced=false)=>{
+    if (!replaced && (kind==='video' || (kind==='audio' && !controls.hasDisplayAudio()))) serverRoom?.toggle(kind,enabled);
     notify(kind,enabled);
 });
 
@@ -576,6 +576,39 @@ const useWebRTC = () => {
             resetCall();
         });
         socket.on('restartRequest',forCurrentCall(({senderId})=>restartDirect(senderId)));
+        socket.on('callModeChanged',forCurrentCall(async ({callId,stage,id})=>{
+            const current=useCallStore.getState();
+            if (current.callMode!=='direct') return;
+            const respond=action=>socket.emit('switchCallMode',{callId,id,action});
+            if (stage==='audio') {
+                controls.discardCamera();
+                await controls.switchToAudio();
+                return;
+            }
+            if (stage==='incoming' || stage==='waiting') {
+                if (current.isScreenSharing || current.mediaBusy || !current.isInCall) return respond('failed');
+                useCallStore.setState({videoRequest:{stage,id},isMinimized:false});
+                return;
+            }
+            if (current.videoRequest?.id!==id) return;
+            if (current.videoRequest.cancelled && (stage==='preparing' || stage==='video')) {
+                controls.discardCamera();
+                if (stage==='video') respond('audio');
+                return;
+            }
+            if (stage==='preparing') {
+                useCallStore.setState({videoRequest:{stage,id}});
+                const ready=await controls.prepareVideo(id).catch(()=>false);
+                if (useCallStore.getState().videoRequest?.id===id) respond(ready?'ready':'failed');
+            } else if (stage==='video') {
+                if (!await controls.startVideo() && useCallStore.getState().callId===callId) respond('audio');
+            } else {
+                controls.discardCamera();
+                useCallStore.setState({videoRequest:null});
+                toast(stage==='failed'?'Camera unavailable. Staying on audio.':
+                    stage==='expired'?'Video request timed out.':'Staying on audio.');
+            }
+        }));
         socket.on('restartOffer',forCurrentCall(async ({senderId,callId,description})=>{
             const pc = peerConnections.get(senderId);
             if (!pc || !useCallStore.getState().callerId) return;

@@ -7,14 +7,73 @@ const stop = stream => stream?.getTracks().forEach(t=>t.stop());
 
 export function createCallMedia(replace, notify) {
     let original, output, display, mix, generation = 0;
+    let pendingCamera;
+    function discardCamera() {
+        pendingCamera?.stop();
+        pendingCamera=null;
+    }
 
     function dispose() {
         generation++;
+        discardCamera();
         output?.dispose();
         mix?.dispose();
         stop(original);
         stop(display);
         original = output = display = mix = null;
+    }
+
+    async function prepareVideo(id) {
+        if (state().mediaBusy || state().isScreenSharing || state().securing) return false;
+        const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{...hdVideo,facingMode:'user'}});
+        const camera=stream.getVideoTracks()[0];
+        if (state().videoRequest?.id!==id || state().videoRequest.cancelled || camera?.readyState!=='live') {
+            stop(stream);
+            return false;
+        }
+        pendingCamera=camera;
+        return true;
+    }
+
+    async function startVideo() {
+        const camera=pendingCamera;
+        pendingCamera=null;
+        if (!camera || camera.readyState!=='live') return false;
+        let started=false;
+        await update(async (call,current)=>{
+            await replace('video',camera);
+            if (!current()) return;
+            original=new MediaStream([original.getAudioTracks()[0],camera]);
+            useCallStore.setState({localStream:original,callType:'video',isVideoOff:false,
+                cameraFacing:camera.getSettings().facingMode || 'user',videoRequest:null});
+            notify('video',true,true);
+            started=true;
+        },'Could not start video. Staying on audio.');
+        if (!started) camera.stop();
+        return started;
+    }
+
+    async function switchToAudio() {
+        const version=generation;
+        if (state().mediaBusy) await new Promise(resolve=>{
+            const unsubscribe=useCallStore.subscribe(call=>{
+                if (!call.mediaBusy) { unsubscribe(); resolve(); }
+            });
+        });
+        if (version!==generation) return;
+        if (display) await stopShare();
+        if (version!==generation) return;
+        await update(async ()=>{
+            const mic=original.getAudioTracks()[0];
+            output?.dispose();
+            output=null;
+            original.getVideoTracks().forEach(track=>track.stop());
+            original=new MediaStream([mic]);
+            useCallStore.setState({localStream:original,callType:'audio',cameraEffect:'Natural',
+                isVideoOff:false,videoRequest:null});
+            notify('video',false,true);
+            await replace('video',null);
+        },'Camera stopped. Could not remove the video track.',true);
     }
 
     function toggleAudio() {
@@ -207,7 +266,7 @@ export function createCallMedia(replace, notify) {
         return devices.filter(d=>d.kind==='videoinput' && d.deviceId);
     }
 
-    return {cameras,activeCamera:()=>(original || state().localStream)?.getVideoTracks()[0]?.getSettings().deviceId,
+    return {prepareVideo,startVideo,switchToAudio,discardCamera,cameras,activeCamera:()=>(original || state().localStream)?.getVideoTracks()[0]?.getSettings().deviceId,
         dispose,toggleAudio,toggleVideo,toggleScreenShare,toggleSharedAudio,selectCamera,
         hasDisplayAudio:()=>!!display?.getAudioTracks().length,
         switchCamera:(id=true)=>selectCamera(state().cameraEffect,id)};
