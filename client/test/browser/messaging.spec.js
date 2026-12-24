@@ -704,6 +704,18 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await peer.getByRole('button', { name: 'Accept', exact: true }).click();
         const remote = peer.locator('video').first();
         await expect.poll(() => remote.evaluate(v => v.videoWidth), { timeout: 12000 }).toBeGreaterThan(0);
+        const touch = await page.context().newCDPSession(page);
+        const pinch = (type, xs) => touch.send('Input.dispatchTouchEvent', {
+            type, touchPoints: xs.map((x,id)=>({x,y:340,id}))
+        });
+        await pinch('touchStart',[140,220]);
+        await pinch('touchMove',[100,260]);
+        await pinch('touchEnd',[]);
+        await expect(page.getByLabel('Reset zoom')).toHaveText('200%');
+        await expect(peer.getByLabel('Reset zoom')).toHaveCount(0);
+        await page.getByLabel('Reset zoom').click();
+        await expect(page.locator('.vc-tile video')).toHaveCSS('transform','none');
+        await touch.detach();
         await page.getByLabel('Minimize call').click();
         const mini=page.getByRole('region',{name:'Minimized video call'});
         const picture=mini.locator('video');
@@ -804,6 +816,11 @@ test('video call expands from two to three without interrupting the original str
         expect(first.top).toBe(second.top);
         expect(last.left).toBe(first.left);
         expect(last.right).toBe(second.right);
+        await stage.getByLabel('Focus on Tara Roy').click();
+        await stage.getByLabel('Zoom in').click();
+        await expect(stage.getByLabel('Reset zoom')).toHaveText('150%');
+        await stage.getByText('Show grid').click();
+        await expect(stage.getByLabel('Reset zoom')).toHaveCount(0);
         await page.keyboard.press('Shift');
         await page.getByLabel('Minimize call').click();
         const mini=page.locator('.mini-video');
@@ -2758,6 +2775,24 @@ test('an answering voice caller can present video and mute shared sound independ
         await peer.getByLabel('Share',{exact:true}).click();
         await peer.getByText('Choose screen').click();
         await expect.poll(()=>page.locator('.vc-tile video').evaluateAll(v=>v[0]?.videoWidth || 0)).toBeGreaterThan(0);
+        const screen = page.locator('.vc-tile[data-share=true] video');
+        const surface = page.locator('.vc-zoom-surface');
+        await page.getByLabel('Zoom in').click();
+        await expect(page.getByLabel('Reset zoom')).toHaveText('150%');
+        await surface.hover();
+        await page.mouse.wheel(0,-5000);
+        await expect(page.getByLabel('Reset zoom')).toHaveText('800%');
+        const offset = () => screen.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m41);
+        const before = await offset();
+        await page.mouse.down();
+        await page.mouse.move(420,330,{steps:5});
+        await page.mouse.up();
+        await expect.poll(offset).toBeLessThan(before);
+        await page.getByLabel('Zoom out').click();
+        await expect(page.getByLabel('Reset zoom')).toHaveText('533%');
+        await page.getByLabel('Reset zoom').click();
+        await expect(screen).toHaveCSS('transform','none');
+        await expect(peer.getByLabel('Zoom in')).toHaveCount(0);
         await peer.getByLabel('Mute',{exact:true}).click();
         const sound=()=>peer.evaluate(()=>window.presentation.getAudioTracks()[0].enabled);
         expect(await sound()).toBe(true);

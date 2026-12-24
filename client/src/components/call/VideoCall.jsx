@@ -1,4 +1,5 @@
 import './calling.css';
+import ViewerZoom from './ViewerZoom';
 import ActionIcon from '../ui/ActionIcon';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,Minus,Plus,GripVertical,
@@ -264,6 +265,8 @@ function Tile({person, local, focus, multiple, calling, span, mini}) {
                 <strong>{person.name}</strong>
                 {person.reconnecting && <small>Reconnecting…</small>}
             </div>}
+        {!!show && !local && !multiple && !mini &&
+            <ViewerZoom key={person.userId + ':' + !!person.sharing} video={ref} sharing={!!person.sharing}/>}
         {!mini && <div className="vc-tag">{person.isMuted ? <MicOff size={14}/> : <Mic size={14}/>}
             <span>{show ? person.name : person.isMuted ? 'Muted' : 'Mic on'}</span>
             {person.sharing && <MonitorUp size={14}/>}

@@ -497,3 +497,19 @@ button.vc-page { padding: 10px 16px; }
     .vc-room[data-immersive=true][data-quiet=false] { --base:4px; --side:140px; --top:58px; }
     .vc-room[data-immersive=true] .vc-footer { left:auto; width:140px; top:52px; padding:4px; background:none; }
 }
+
+.vc-zoom-surface { position:absolute; inset:0; touch-action:none; user-select:none; }
+.vc-zoom-surface[data-zoomed=true] { cursor:grab; }
+.vc-zoom-surface[data-zoomed=true]:active { cursor:grabbing; }
+.vc-zoom {
+    position:absolute; top:calc(var(--top, 0px) + 14px); left:max(14px,env(safe-area-inset-left));
+    display:flex; align-items:center; padding:2px; border:var(--edge); border-radius:99px;
+    background:#061412bf; color:#effff9; backdrop-filter:blur(16px);
+    box-shadow:0 3px 12px #0002;
+}
+.vc-zoom button {
+    display:grid; place-items:center; min-width:40px; height:40px; border-radius:99px;
+    font-size:13px; font-weight:600; font-variant-numeric:tabular-nums;
+}
+.vc-zoom button:nth-child(2) { color:var(--mint); padding:0 6px; }
+.vc-room[data-quiet=true] .vc-zoom { opacity:0; pointer-events:none; }
