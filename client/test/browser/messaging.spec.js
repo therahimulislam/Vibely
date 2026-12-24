@@ -633,6 +633,30 @@ test('video streams resume after a camera toggle and release after hangup', asyn
         await peer.getByRole('button', { name: 'Accept', exact: true }).click();
         const remote = peer.locator('video').first();
         await expect.poll(() => remote.evaluate(v => v.videoWidth), { timeout: 12000 }).toBeGreaterThan(0);
+        await page.getByLabel('Minimize call').click();
+        const mini=page.getByRole('region',{name:'Minimized video call'});
+        const picture=mini.locator('video');
+        await expect.poll(()=>picture.evaluate(v=>v.currentTime)).toBeGreaterThan(.1);
+        const original=(await mini.boundingBox()).width;
+        await mini.getByLabel('Enlarge video').click();
+        expect((await mini.boundingBox()).width).toBeGreaterThan(original);
+        await mini.getByLabel('Shrink video').click();
+        await mini.getByLabel('Mute',{exact:true}).click();
+        await mini.getByLabel('Unmute',{exact:true}).click();
+        await mini.getByLabel('Move call with arrow keys').press('ArrowLeft');
+        for (const [width,height] of [[320,680],[667,320],[1280,800]]) {
+            await page.setViewportSize({width,height});
+            await expect(mini).toBeInViewport({ratio:1});
+            await expect.poll(()=>mini.evaluate(el=>{
+                const rect=el.querySelector('video').getBoundingClientRect();
+                return rect.height>0 && [...el.querySelectorAll('button')].every(button=>{
+                    const box=button.getBoundingClientRect();
+                    return box.bottom<=rect.top || box.top>=rect.bottom;
+                });
+            })).toBe(true);
+        }
+        await mini.getByLabel('Restore call').click();
+        await expect.poll(()=>page.locator('.vc-stage video').first().evaluate(v=>v.videoWidth)).toBeGreaterThan(0);
         const dock = page.getByRole('group',{name:'Call controls'});
         await expect(dock.getByRole('button')).toHaveCount(6);
         for (const [width,height] of [[320,680],[667,320],[1280,800],[360,740]]) {
@@ -709,8 +733,20 @@ test('video call expands from two to three without interrupting the original str
         expect(first.top).toBe(second.top);
         expect(last.left).toBe(first.left);
         expect(last.right).toBe(second.right);
+        await page.keyboard.press('Shift');
+        await page.getByLabel('Minimize call').click();
+        const mini=page.locator('.mini-video');
+        await expect.poll(()=>mini.locator('video').evaluate(v=>v.videoWidth)).toBeGreaterThan(0);
+        const grip=await mini.locator('.mini-video-grip').boundingBox();
+        await page.mouse.move(grip.x+20,grip.y+20);
+        await page.mouse.down();
+        await page.mouse.move(grip.x-80,grip.y+90);
+        await page.mouse.up();
+        expect((await mini.boundingBox()).y).toBeGreaterThan(grip.y+50);
         await guest.keyboard.press('Shift');
         await guest.getByLabel('End call',{exact:true}).click();
+        await expect(mini).toContainText('2 in call');
+        await mini.getByLabel('Restore call').click();
         await expect(stage.locator('video')).toHaveCount(2);
         await page.keyboard.press('Shift');
         await page.getByLabel('End call',{exact:true}).click();

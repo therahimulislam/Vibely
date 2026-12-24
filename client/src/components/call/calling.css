@@ -310,6 +310,36 @@ button.vc-page { padding: 10px 16px; }
 .vc-effects i[data-effect=Dusk] { background: linear-gradient(145deg, #492969, #cc6f67); }
 .vc-effects i[data-effect=Lagoon] { background: linear-gradient(145deg, #0c495c, #3eb996); }
 
+.mini-video-bounds {
+    position: fixed; z-index: 50; pointer-events: none;
+    inset: max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right))
+        max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+}
+.mini-video {
+    position: absolute; pointer-events: auto; display: grid; grid-template-rows: 44px minmax(0,1fr) 52px;
+    background: #102925; color: #f0fff9; --mint: #91edc8; padding: 0 5px;
+    border-radius: 21px; box-shadow: inset 0 0 0 1px #bcffdf30, 0 12px 36px #001c1940, 0 2px 6px #001c192b;
+}
+.mini-video .vc-tile { border-radius: 13px; }
+.mini-video .vc-tile video { object-fit: contain; }
+.mini-video-head,.mini-video-grip,.mini-video-tools { display: flex; align-items: center; min-width: 0; }
+.mini-video-grip { flex: 1; cursor: grab; touch-action: none; user-select: none; gap: 3px; height: 100%; }
+.mini-video-grip:active { cursor: grabbing; }
+.mini-video-grip svg { flex: none; color: #93b5a9; }
+.mini-video-grip div { min-width: 0; }
+.mini-video-grip strong,.mini-video-grip small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-video-grip strong { font-size: 13px; }
+.mini-video-grip small { color: var(--mint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mini-video button { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; touch-action: manipulation; }
+.mini-video-tools { justify-content: space-evenly; }
+.mini-video-tools button { background: #ffffff14; }
+.mini-video-tools [aria-pressed=true] { background: var(--mint); color: #103830; }
+.mini-video-tools button:last-child { background: #d92f49; }
+.mini-video button:disabled { opacity: .35; }
+.mini-video button:where(:enabled:not([aria-pressed=true])):hover { background-color: #ffffff26; }
+.mini-video-tools button:last-child:hover { background: #ee3954; }
+.mini-video :focus-visible { outline: 2px solid var(--mint); outline-offset: -2px; }
+
 /* ─── Minimized Floating Pill ─────────────────────────────── */
 .mini-call {
     background: rgba(12, 34, 30, .92) !important;

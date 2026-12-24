@@ -1,7 +1,7 @@
 import './calling.css';
 import ActionIcon from '../ui/ActionIcon';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,
+import { ChevronLeft,ChevronRight,Mic,MicOff,Minimize2,MonitorUp,MonitorOff,Minus,Plus,GripVertical,
     Users,VideoOff,Volume2,X,ShieldCheck,Signal,Maximize2,Check,Lock } from 'lucide-react';
 import useCallStore from '../../store/useCallStore';
 import useChatStore from '../../store/useChatStore';
@@ -248,7 +248,7 @@ function Portrait({person}) {
     </div>;
 }
 
-function Tile({person, local, focus, multiple, calling, span}) {
+function Tile({person, local, focus, multiple, calling, span, mini}) {
     const ref = useRef(null);
     const videoCall = useCallStore(state=>state.callType==='video');
     const show = person.stream?.getVideoTracks().length && (person.sharing || (videoCall && !person.isVideoOff));
@@ -264,11 +264,64 @@ function Tile({person, local, focus, multiple, calling, span}) {
                 <strong>{person.name}</strong>
                 {person.reconnecting && <small>Reconnecting…</small>}
             </div>}
-        <div className="vc-tag">{person.isMuted ? <MicOff size={14}/> : <Mic size={14}/>}
+        {!mini && <div className="vc-tag">{person.isMuted ? <MicOff size={14}/> : <Mic size={14}/>}
             <span>{show ? person.name : person.isMuted ? 'Muted' : 'Mic on'}</span>
             {person.sharing && <MonitorUp size={14}/>}
-        </div>
+        </div>}
         {multiple && <button type="button" className="vc-expand" onClick={focus} aria-label={'Focus on '+person.name}><Maximize2 size={16}/></button>}
+    </div>;
+}
+
+function MiniVideo({person, title, status, restore, play, children}) {
+    const bounds = useRef(null);
+    const drag = useRef(null);
+    const [space,setSpace] = useState({width:window.innerWidth,height:window.innerHeight});
+    const [position,setPosition] = useState({right:0,top:64});
+    const [size,setSize] = useState(window.innerWidth<680 ? 232 : 304);
+    useEffect(()=>{
+        const observer = new ResizeObserver(([entry])=>setSpace(entry.contentRect));
+        observer.observe(bounds.current);
+        return ()=>observer.disconnect();
+    },[]);
+    const max = Math.min(560,space.width);
+    const min = Math.min(200,max);
+    const width = Math.min(max,size);
+    const height = Math.min(space.height,Math.round(width*9/16)+96);
+    const clamp = (value,limit)=>Math.max(0,Math.min(value,limit));
+    const right = clamp(position.right,space.width-width);
+    const top = clamp(position.top,space.height-height);
+    const move = (x,y)=>setPosition({right:clamp(x,space.width-width),top:clamp(y,space.height-height)});
+    return <div className="mini-video-bounds" ref={bounds}>
+        <section className="mini-video" aria-label="Minimized video call" style={{width,height,right,top}}>
+            <div className="mini-video-head">
+                <div className="mini-video-grip" tabIndex={0} role="group" aria-label="Move call with arrow keys"
+                    onKeyDown={e=>{
+                        const delta={ArrowLeft:[16,0],ArrowRight:[-16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[e.key];
+                        if (delta) { e.preventDefault(); move(right+delta[0],top+delta[1]); }
+                    }}
+                    onPointerDown={e=>{
+                        if (!e.isPrimary || e.button!==0) return;
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        drag.current={x:e.clientX+right,y:e.clientY-top};
+                    }}
+                    onPointerMove={e=>{
+                        if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId))
+                            move(drag.current.x-e.clientX,e.clientY-drag.current.y);
+                    }}
+                    onLostPointerCapture={()=>{drag.current=null;}}>
+                    <GripVertical size={16}/>
+                    <div><strong>{title}</strong><small>{status}</small></div>
+                </div>
+                {play && <button aria-label="Tap to hear the call" onClick={play}><Volume2 size={18}/></button>}
+                <button aria-label="Shrink video" disabled={width<=min} onClick={()=>setSize(Math.max(min,width-48))}><Minus size={17}/></button>
+                <button aria-label="Enlarge video" disabled={width>=max} onClick={()=>setSize(Math.min(max,width+48))}><Plus size={17}/></button>
+            </div>
+            <Tile person={person} local={person.userId==='self'} mini/>
+            <div className="mini-video-tools">
+                <button aria-label="Restore call" onClick={restore}><Maximize2 size={18}/></button>
+                {children}
+            </div>
+        </section>
     </div>;
 }
 
@@ -295,9 +348,8 @@ export default function VideoCall() {
     return <>
         <div ref={player} style={{display:"contents"}}>
             {Object.values(remoteParticipants).map(p=><RemoteAudioEl key={p.userId} participant={p} silenced={silenced} blocked={setNeedsTap}/>)}
-            {needsTap && !silenced && <button className="vc-play" onClick={play}><Volume2 size={18}/>Tap to hear the call</button>}
         </div>
-        <CallView silenced={silenced} toggleSound={()=>setSilenced(s=>!s)}/>
+        <CallView silenced={silenced} toggleSound={()=>setSilenced(s=>!s)} play={needsTap && !silenced ? play : null}/>
     </>;
 }
 
@@ -329,7 +381,7 @@ function InvitePeople({call,me,people}) {
     </>;
 }
 
-function CallView({silenced,toggleSound}) {
+function CallView({silenced,toggleSound,play}) {
     const call = useCallStore();
     const {isInCall,callType,localStream,remoteParticipants,callStartedAt,isVideoOff,isAudioMuted,
         isScreenSharing,mediaBusy,mediaServer,securing,callerInfo,isMinimized,setMinimized} = call;
@@ -396,6 +448,11 @@ function CallView({silenced,toggleSound}) {
     },[immersive,panel,isMinimized]);
     const sharing = peers.find(p=>p.sharing)?.userId;
     const main = swapped ? self : peer || {name:title,avatar:callerInfo?.avatar,isMuted:true};
+    // Choose by published camera state, even before LiveKit subscribes to the track.
+    const miniPerson = peers.find(p=>p.sharing) || selected || (swapped && !group ? self :
+        tiles.find(p=>p!==self && !p.isVideoOff) || peers.find(p=>!p.isVideoOff) || peer || self);
+    const miniVideo = isMinimized && (video || sharing);
+    const subscribed = isMinimized ? (miniVideo && miniPerson!==self ? miniPerson.userId : '') : visible;
     const pip = !group && (video || isScreenSharing || (swapped && peer?.sharing));
     useEffect(()=>{
         const resize = ()=>setCompact(window.innerWidth<680);
@@ -409,8 +466,8 @@ function CallView({silenced,toggleSound}) {
         else if (sharing || !video) setSwapped(false);
     },[sharing,group,video,isScreenSharing]);
     useEffect(()=>{
-        if (mediaServer) setVisiblePeers(isMinimized ? [] : visible.split(','));
-    },[visible,mediaServer,isMinimized,securing,remoteParticipants]);
+        if (mediaServer) setVisiblePeers(subscribed ? subscribed.split(',') : []);
+    },[subscribed,mediaServer,securing,remoteParticipants]);
     useEffect(()=>{
         if (preview.current && localStream) preview.current.srcObject = localStream;
     },[localStream,swapped,isMinimized,isVideoOff,pip]);
@@ -430,7 +487,18 @@ function CallView({silenced,toggleSound}) {
         return ()=>clearInterval(timer);
     },[callStartedAt]);
 
-    if (isMinimized) return <div className="mini-call spring-in">
+    if (miniVideo) return <MiniVideo person={miniPerson} play={play} title={miniPerson===self ? title : miniPerson.name || title}
+        status={isScreenSharing?'Sharing · '+status:status} restore={()=>setMinimized(false)}>
+        <button aria-label={isAudioMuted?'Unmute':'Mute'} aria-pressed={isAudioMuted} onClick={toggleAudio}>
+            <ActionIcon name={isAudioMuted?'micOff':'mic'} size={19}/>
+        </button>
+        {isScreenSharing ? <button aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button> :
+            video && <button aria-label={isVideoOff?'Cam on':'Cam off'} aria-pressed={isVideoOff}
+                disabled={mediaBusy||securing} onClick={toggleVideo}><ActionIcon name={isVideoOff?'videoOff':'video'} size={19}/></button>}
+        <button aria-label="End call" onClick={endCall}><ActionIcon name="hangup" size={20}/></button>
+    </MiniVideo>;
+    const audioPrompt = play && <button className="vc-play" onClick={play}><Volume2 size={18}/>Tap to hear the call</button>;
+    if (isMinimized) return <>{audioPrompt}<div className="mini-call spring-in">
         <i className="mini-call-dot" aria-hidden="true" />
         <button type="button" onClick={()=>setMinimized(false)} aria-label="Restore call">
             <span className="truncate">{title}</span><small>{isScreenSharing?'Sharing · ':''}{status}</small>
@@ -438,9 +506,10 @@ function CallView({silenced,toggleSound}) {
         {isScreenSharing && <button type="button" aria-label="Stop sharing" onClick={toggleScreenShare}><MonitorOff size={18}/></button>}
         <button type="button" aria-label={isAudioMuted?'Unmute':'Mute'} onClick={toggleAudio}>{isAudioMuted?<MicOff size={18}/>:<Mic size={18}/>}</button>
         <button type="button" aria-label="End call" onClick={endCall}><ActionIcon name="hangup" size={19}/></button>
-    </div>;
+    </div></>;
 
     return <section className="vc-room" data-immersive={immersive} data-quiet={quiet} role="dialog" aria-modal="true" aria-label="Active call">
+        {audioPrompt}
         <header className="vc-head" inert={quiet ? '' : undefined}>
             <button type="button" autoFocus aria-label="Minimize call" onClick={()=>setMinimized(true)}><Minimize2 size={19}/></button>
             <div className="vc-title"><strong>{title}</strong><small><i data-live={isInCall && !securing}/>{status}</small></div>
