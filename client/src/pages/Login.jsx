@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
 import { AlertCircle, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { showWelcome } from '../components/ui/WelcomeToast';
 import useAuthStore from '../store/useAuthStore';
 import useThemeStore from '../store/useThemeStore';
 
@@ -47,7 +48,7 @@ export default function Login() {
 
         try {
             await login(email, password);
-            toast.success('Welcome back!');
+            showWelcome();
             navigate('/');
         } catch (err) {
             if (err.needsVerification) {
@@ -74,7 +75,7 @@ export default function Login() {
                 setGoogleCredential(response.credential);
                 return;
             }
-            toast.success('Welcome to Vibely!');
+            showWelcome();
             navigate('/');
         } catch (err) {
             setFormError(err.message);

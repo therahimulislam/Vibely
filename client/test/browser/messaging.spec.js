@@ -13,7 +13,7 @@ test.beforeEach(async ({ request }) => {
 
 async function capture(page, name) {
     if (process.env.VIBELY_CAPTURE !== '1') return;
-    await expect(page.getByText('Welcome back!', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.welcome-toast')).toHaveCount(0);
     await page.mouse.move(1, 1);
     await page.screenshot({ path: `docs/screens/${name}.png`, animations: 'disabled' });
 }
@@ -39,12 +39,28 @@ async function signIn(page, username, chat = /Weekend Club/) {
     await expect(page.getByRole('button', { name: 'Profile and settings for @' + username, exact: true })).toBeVisible();
 }
 
+test('mobile sign-in welcomes once and keeps the inbox interactive', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await signIn(page, 'riya');
+    const welcome = page.locator('.welcome-toast');
+    await expect(welcome).toHaveText('Welcome to Vibely');
+    await expect(welcome).toBeInViewport({ ratio: 1 });
+    await expect(welcome).toHaveCSS('pointer-events', 'none');
+    await page.getByRole('button', { name: /Weekend Club/ }).click();
+    await expect(page.getByRole('log')).toBeVisible();
+    await expect(welcome).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole('log')).toContainText('spare camera');
+    await expect(welcome).toHaveCount(0);
+});
+
 test('resizing keeps the active group open, preserves its draft and supports dark mode', async ({ page }) => {
     await signIn(page, 'riya');
     await page.getByRole('button', { name: /Weekend Club/ }).click();
     const history = page.getByRole('log', { name: 'Message history' });
     await expect(history).toContainText('spare camera');
-    await expect(page.getByText('Welcome back!', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.welcome-toast')).toHaveCount(0);
     await capture(page, 'weekend-club');
     await page.getByTitle('Profile and settings').click();
     await page.getByRole('switch', { name: 'Dark mode' }).click();
@@ -3838,7 +3854,7 @@ test('wallpaper studio previews themes, applies favorites and keeps chat overrid
     await signIn(page,'riya');
     await page.locator('.chat-row').filter({hasText:'Weekend Club'}).click();
     await expect(page.getByRole('log')).toContainText('camera');
-    await expect(page.getByText('Welcome back!',{exact:true})).toHaveCount(0);
+    await expect(page.locator('.welcome-toast')).toHaveCount(0);
     await expect(skin).toHaveCSS('background-color','rgb(238, 244, 236)');
     await expect(skin).toHaveCSS('pointer-events','none');
     const node=await skin.elementHandle();

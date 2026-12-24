@@ -3,6 +3,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { showWelcome } from '../components/ui/WelcomeToast';
 import useAuthStore from '../store/useAuthStore';
 
 export default function VerifyOTP() {
@@ -69,7 +70,7 @@ export default function VerifyOTP() {
         setIsLoading(true);
         try {
             await verifyOTP(email, code);
-            toast.success('Email verified! Welcome to Vibely!');
+            showWelcome({ verified: true });
             navigate('/');
         } catch (err) {
             toast.error(err.message);

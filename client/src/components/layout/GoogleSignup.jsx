@@ -1,3 +1,4 @@
+import { showWelcome } from '../ui/WelcomeToast';
 import { useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import AuthLayout from './AuthLayout';
@@ -17,6 +18,7 @@ export default function GoogleSignup({ credential, cancel }) {
         setBusy(true);
         try {
             await googleLogin(credential, accepted);
+            showWelcome();
         } catch (err) {
             setError(err.message);
             setBusy(false);
