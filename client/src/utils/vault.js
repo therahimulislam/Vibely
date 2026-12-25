@@ -152,15 +152,22 @@ export async function seal(identity, chatId, members, text, file, options = {}) 
         signingKeys:identity.key,format:'binary',config:{...config,aeadProtect:true}});
     return {ciphertext:pack(ciphertext),recipients,clientMessageId,authorKeyId:identity.keyId};
 }
+export function recipientIdentity(identity, recipients) {
+    return [identity, identity.history].find(candidate => candidate && candidate.uid === identity.uid &&
+        recipients?.some(([uid, keyId]) => uid === identity.uid && keyId === candidate.keyId));
+}
+
 export async function unseal(identity, envelope, reference, { attachmentBlob = false } = {}) {
     const pgp = await getPgp();
     const {author, ciphertext, recipients} = envelope;
     if (author.id !== (reference.senderId?._id || reference.senderId) || reference.chatId !== envelope.chatId ||
         reference.clientMessageId !== envelope.clientMessageId ||
-        !recipients.some(([uid,keyId]) => uid === identity.uid && keyId === identity.keyId) ||
+        !recipients.some(([uid]) => uid === identity.uid) ||
         !recipients.some(([uid,keyId]) => uid === author.id && keyId === author.keyId)) throw Error('Unexpected participants.');
+    const recipient = recipientIdentity(identity, recipients);
+    if (!recipient) throw Object.assign(Error('Link your chat history.'), {code:'HISTORY_LINK_REQUIRED'});
     const message = await pgp.readMessage({binaryMessage:unpack(ciphertext),config});
-    const {data, signatures} = await pgp.decrypt({message, decryptionKeys:identity.key, expectSigned:true,
+    const {data, signatures} = await pgp.decrypt({message, decryptionKeys:recipient.key, expectSigned:true,
         verificationKeys:await readPublic(author), format:'binary', config});
     await signatures[0].verified;
     const body = parse(data);
@@ -181,4 +188,30 @@ export async function unseal(identity, envelope, reference, { attachmentBlob = f
         }
     }
     return body;
+}
+
+// Bind the transfer to this account, this receiving device and one short-lived request.
+// A distinct payload format prevents a normal chat message being used as a transfer.
+export async function shareHistoryKey(source, target) {
+    const pgp = await getPgp();
+    const payload = encode({purpose:'vibely-history-v1',uid:source.uid,request:target.id,
+        device:target.keyId,privateKey:pack(source.key.write())});
+    const message = await pgp.createMessage({binary:payload});
+    const reply = await pgp.encrypt({message, encryptionKeys:await readPublic(target),
+        signingKeys:source.key,format:'binary',config:{aeadProtect:true}});
+    return pack(reply);
+}
+
+export async function receiveHistoryKey(identity, primary, transfer) {
+    const pgp = await getPgp();
+    const message = await pgp.readMessage({binaryMessage:unpack(transfer.reply)});
+    const {data,signatures} = await pgp.decrypt({message, decryptionKeys:identity.key, expectSigned:true,
+        verificationKeys:await readPublic(primary), format:'binary',config:{maxDecompressedMessageSize:16000}});
+    await signatures[0].verified;
+    const body = parse(data);
+    if (body.purpose !== 'vibely-history-v1' || body.uid !== identity.uid ||
+        body.request !== transfer.id || body.device !== identity.keyId) throw Error('Unexpected device transfer.');
+    const history = await identityFromBytes(identity.uid, unpack(body.privateKey));
+    if (history.keyId !== primary.keyId) throw Error('Unexpected history key.');
+    return history;
 }

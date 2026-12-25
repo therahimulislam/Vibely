@@ -11,11 +11,11 @@ Run `npm run demo` from the repository root. Open [Vibely](http://127.0.0.1:5180
 3. In an accepted chat, open **Conversation options → Encrypted message**. Compare every character of each fingerprint with its owner's key screen in person or over a separate trusted channel. Stop on a mismatch. Confirm each match, then select **Trust verified keys**.
 4. Send up to 16,000 characters and one optional file up to 25 MiB. The composer also works in groups with up to 11,000 members when everyone has a key and group permissions allow attachments. Closing it discards the unsent draft.
 5. In the other profile, choose **Open encrypted message**. Verify the sender. The client checks the signature and message context before displaying the contents. Download attachments only from trusted senders.
-6. Test recovery in a fresh profile with the same account. Open **Privacy & recovery → Encryption & recovery**, select the backup and supply its passphrase. Verify peers again on the new device and reopen the message.
+6. Test recovery in a fresh profile with the same account. Approve the new sign-in from a browser with the original key. For file recovery, select **Sync earlier messages → Use a backup instead** and supply the backup and passphrase. Verify peers again on the new device and reopen the message.
 
 ![Privacy and recovery settings in the Vibely inbox](screens/privacy.png)
 
-**Back up before clearing browser storage.** If you lose this browser’s key, recovery requires a saved file and its passphrase. Account password resets cannot recover private keys. On another browser, Vibely offers restoration when the account already has a key. It never automatically replaces a registered identity.
+**Back up before clearing browser storage.** If you lose every linked browser, recovery requires a saved file and its passphrase. Account password resets cannot recover private keys. On another browser, Vibely offers restoration when the account already has a key. It never automatically replaces a registered identity.
 
 ## Profile and devices
 
@@ -50,7 +50,7 @@ The encrypted composer uses [OpenPGP.js](https://github.com/openpgpjs/openpgpjs)
 
 Passphrase-protected keys and exported files use AES-256-GCM with the account ID bound to the encrypted data. Key derivation uses PBKDF2-HMAC-SHA-256 with 600,000 iterations and a fresh 16-byte salt, following the [OWASP work factor guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Use a long, unpredictable passphrase because a stolen file permits offline guessing.
 
-This pilot uses one key per account. It lacks forward secrecy, key rotation and per-device encryption keys. Session revocation stops future service access but cannot revoke a copied private key or recall saved content. A stolen login before first enrollment, compromised browser, malicious app update, same-origin script or dishonest recipient can undermine protection. The design has not received independent review.
+Each additional browser registers its own key for new messages. A signed-in browser holding the original account key can approve a five-minute request to send a signed copy of that key encrypted for the requesting browser. Approval shares signing capability as well as access to history. Only approve your own trusted browsers. This pilot lacks forward secrecy and key rotation. Session revocation stops future service access but cannot revoke a copied private key or recall saved content. A stolen login before first enrollment, compromised browser, malicious app update, same-origin script or dishonest recipient can undermine protection. The design has not received independent review.
 
 ## Deploy to an isolated staging environment
 

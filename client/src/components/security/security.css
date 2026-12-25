@@ -61,3 +61,14 @@
     background: color-mix(in srgb, var(--green) 9%, transparent);
     border: 1px solid color-mix(in srgb, var(--green) 15%, transparent);
 }
+.history-approval { position:fixed; z-index:100; top:max(14px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); width:min(400px,94vw); display:grid; gap:10px; background:var(--pane); color:var(--ink); border:1px solid var(--line); box-shadow:0 12px 45px #06110e45; border-radius:22px; padding:18px; overflow-wrap:anywhere; }
+.history-approval p { font-size:14px; color:var(--green); }
+.history-approval small { color:var(--muted); }
+.history-sync { display:none; }
+@supports selector(:has(*)) {
+    .thread-history [data-history-row]:has(.history-pending) { display:none; }
+    .thread-history:has(.history-pending) .history-sync {
+        display:block; margin:12px auto; padding:12px 18px; border-radius:24px; background:var(--pane);
+        color:var(--green); font-size:14px; font-weight:650; box-shadow:var(--card-shadow);
+    }
+}

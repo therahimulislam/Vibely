@@ -191,7 +191,7 @@ useAuthStore.subscribe((next, prev) => {
     if (next.user?._id !== prev.user?._id) clearPrivateCaches();
 });
 usePrivacy.subscribe((next, prev) => {
-    if (next.keyId !== prev.keyId || (prev.mode === 'ready' && next.mode !== 'ready') ||
+    if (next.keyId !== prev.keyId || next.historyVersion !== prev.historyVersion || (prev.mode === 'ready' && next.mode !== 'ready') ||
         (next.mode === 'manual' && !next.identity && prev.identity)) clearPrivateCaches();
 });
 if (typeof window !== 'undefined') {
@@ -355,7 +355,8 @@ export async function readChat(message, signal, { previewOnly = false, prefetch 
         let key, data;
         if (once) {
             key = await device();
-            ({ data } = await api.post('/security/letters/' + message._id + '/open', {}, { signal }));
+            const keyIds = [key.keyId, key.history?.keyId].filter(Boolean);
+            ({ data } = await api.post('/security/letters/' + message._id + '/open', {keyIds}, { signal }));
             if (owner === useAuthStore.getState().user?._id) onClaim?.();
         } else {
             if (owner && offlineOwner() === owner) {

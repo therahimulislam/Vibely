@@ -1235,6 +1235,7 @@ test('automatic keys survive a lost enrollment response, verify both fingerprint
         await signIn(restored,'iris',/Lina Patel/);
         await restored.getByRole('button',{name:/Lina Patel.*Private message/}).click();
         await button(restored,'Open private message').click();
+        await button(restored,'Use a backup instead').click();
         await restored.getByLabel('Key backup').setInputFiles({name:'backup.vibely', mimeType:'application/octet-stream',buffer:b.backup});
         await restored.getByLabel('Key passphrase').fill(password);
         await button(restored,'Restore key').click();
@@ -3008,13 +3009,33 @@ test('encrypted text and photos recover from interrupted reads without a placeho
             await Promise.all([registered(fresh),signIn(fresh,'noel',/Sana Ray/)]);
             await fresh.getByRole('button',{name:/Sana Ray/}).first().click();
             const history = fresh.getByRole('log');
-            const locked = history.getByRole('button',{name:'Open encrypted message'});
-            await expect(locked).toHaveCount(3);
+            const locked = history.getByRole('button',{name:'Sync earlier messages'});
+            await expect(locked).toHaveCount(1);
             await expect(history).not.toContainText('Earlier message');
             await expect(history).not.toContainText(note);
             await expect(history.getByLabel('Open photo')).toHaveCount(0);
             await locked.first().click();
-            await expect(fresh.getByRole('dialog',{name:'Encrypted message'})).toContainText('Restore your key');
+            await expect(fresh.getByRole('dialog',{name:'Link this device'})).toBeVisible();
+            await expect(fresh.getByLabel('Key backup')).toHaveCount(0);
+            await peer.getByRole('button',{name:'Decline',exact:true}).click();
+            await expect(fresh.getByRole('button',{name:'Request approval'})).toBeVisible();
+            await expect(history).not.toContainText(note);
+            await fresh.getByRole('button',{name:'Request approval'}).click();
+            await peer.getByRole('button',{name:'Approve device'}).click();
+            await expect(history).toContainText(note);
+            await expect(history.getByLabel('Open photo')).toBeVisible();
+            await fresh.reload();
+            await fresh.getByRole('button',{name:/Sana Ray/}).first().click();
+            await expect(history).toContainText(note);
+            await expect(locked).toHaveCount(0);
+            const tablet = await browser.newPage({viewport:{width:800,height:920}});
+            try {
+                await Promise.all([registered(tablet),signIn(tablet,'noel',/Sana Ray/)]);
+                await tablet.getByRole('button',{name:/Sana Ray/}).first().click();
+                await fresh.getByRole('button',{name:'Approve device'}).click();
+                await expect(tablet.getByRole('log')).toContainText(note);
+                await expect(tablet.getByRole('log').getByLabel('Open photo')).toBeVisible();
+            } finally { await tablet.close(); }
         } finally { await fresh.close(); }
     } finally { await peer.close(); }
 });

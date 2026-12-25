@@ -136,7 +136,7 @@ export default function ChatItem({
         } else onClick();
     };
     const lastMsg = chat.lastMessage;
-    const previewKey = usePrivacy(state => (state.mode === 'ready' || state.identity) ? state.keyId : null);
+    const previewKey = usePrivacy(state => (state.mode === 'ready' || state.identity) && state.keyId ? state.keyId + ':' + state.historyVersion : null);
     const loadingKey = usePrivacy(state => state.mode === 'idle' || state.mode === 'loading');
     const showCall = latestCall && chat.requestStatus !== 'pending' &&
         (!lastMsg || Date.parse(latestCall.startedAt) > Date.parse(lastMsg.createdAt));

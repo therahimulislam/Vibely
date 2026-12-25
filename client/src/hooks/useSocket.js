@@ -145,6 +145,7 @@ const bindSocketListeners = () => {
     socket.on('connect', async () => {
         useOutbox.getState().connect(socket);
         if (connectedBefore) {
+            window.dispatchEvent(new Event('vibely:history-links'));
             const chatId = useChatStore.getState().activeChat?._id;
             await useChatStore.getState().fetchChats();
             if (socket !== socketInstance) return;
@@ -179,6 +180,7 @@ const bindSocketListeners = () => {
         useChatStore.getState().clearCachedHistory();
         useChatStore.getState().fetchChats();
     });
+    socket.on('historyLinksChanged', () => window.dispatchEvent(new Event('vibely:history-links')));
     socket.on('privacyChanged', data => useAuthStore.getState().updateUser(data));
     socket.on('blocksChanged', data => useAuthStore.getState().updateUser(data));
     socket.on('receiveMessage', ({ message, chatId }) => {

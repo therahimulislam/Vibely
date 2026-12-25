@@ -7,14 +7,14 @@ import useAuthStore from './useAuthStore';
 export const keyStatus = mode => ({
     ready: 'Active on this device',
     manual: 'Passphrase-protected',
-    restore: 'Active on this device',
+    restore: 'Device setup needed',
     error: 'Encryption paused · Retry',
 })[mode] || 'Active on this device';
 
 let timer;
 let enrollment;
 let deviceRegistration;
-const initial = { identity: null, view: null, mode: 'idle', keyId: null };
+const initial = { identity: null, view: null, mode: 'idle', keyId: null, historyVersion: 0, waitingForHistory: false };
 const usePrivacy = create((set, get) => ({
     ...initial,
     open: view => set({ view }),
@@ -65,11 +65,8 @@ const usePrivacy = create((set, get) => ({
                 if (!err.response && await resume()) return;
                 // Another browser may have won the first enrollment. Never replace its key.
                 if (err.response?.status === 409) {
-                    const latest = await api.get('/security', {timeout:10000}).catch(() => null);
-                    if (current() && latest?.data.keyId) {
-                        set({ mode:'restore', keyId:latest.data.keyId });
-                        return;
-                    }
+                    const registered = await get().enrollDevice(uid).catch(() => null);
+                    if (registered) return;
                 }
                 if (current()) set({ mode: 'error' });
             } finally {

@@ -11,6 +11,7 @@ import Sidebar from '../components/layout/Sidebar';
 import MessageArea from '../components/chat/MessageArea';
 import StatusViewer from '../components/status/StatusViewer';
 import { PenLine } from 'lucide-react';
+import HistoryLink from '../components/security/HistoryLink';
 import SecurityCenter from '../components/security/SecurityCenter';
 import usePrivacy from '../store/usePrivacy';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -131,6 +132,7 @@ export default function Chat() {
                 )}
             </div>
 
+            <HistoryLink key={user?._id} uid={user?._id} />
             {privacy && <SecurityCenter view={privacy}/>}
 
             {activeStatusGroup && (

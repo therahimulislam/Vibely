@@ -50,8 +50,7 @@ export async function localDevice(uid, keyId) {
     return null;
 }
 
-export async function openDeviceIdentity(uid, expected) {
-    const record = await recordFor(uid);
+async function openRecord(uid, record, expected) {
     if (!record) throw Error('Restore your key backup on this browser.');
     const bytes = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: record.iv, additionalData: associatedData(uid) },
@@ -60,6 +59,26 @@ export async function openDeviceIdentity(uid, expected) {
     const identity = await identityFromBytes(uid, new Uint8Array(bytes));
     if (expected && identity.keyId !== expected) throw Error('This device has a different key.');
     return { ...identity, automatic: true };
+}
+
+// Keep this browser's signing key separate from the key used for history and linking.
+export async function saveHistoryKey(history) {
+    const slot = history.uid + ':history';
+    const candidate = await protect(slot, history.key.write());
+    candidate.keyId = history.keyId;
+    const saved = await recordFor(slot, candidate);
+    await openRecord(slot, saved, history.keyId);
+}
+
+export async function openDeviceIdentity(uid, expected) {
+    const identity = await openRecord(uid, await recordFor(uid), expected);
+    const slot = uid + ':history';
+    const record = await recordFor(slot);
+    if (record) {
+        const history = await openRecord(slot, record, record.keyId).catch(() => null);
+        if (history) identity.history = { ...history, uid };
+    }
+    return identity;
 }
 
 export async function enrollAdditionalDevice(uid, publishDevice, current) {

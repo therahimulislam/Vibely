@@ -667,6 +667,7 @@ export default function MessageArea({ onBack, onProfileClick }) {
                         ) : (
                             <Fragment key={message._id}>
                                 <div
+                                    data-history-row=""
                                     ref={(node) => {
                                         if (node) {
                                             messageRefs.current[message._id] = node;
@@ -699,6 +700,9 @@ export default function MessageArea({ onBack, onProfileClick }) {
                     </div>
                 ))}
 
+                <button className="history-sync" onClick={() => usePrivacy.getState().open({tab:'history'})}>
+                    Sync earlier messages
+                </button>
                 {isTyping && <TypingIndicator />}
             </div>
 

@@ -196,6 +196,7 @@ function InlineMessage({ message, isOwn }) {
                 // echo was still loading. Prefer the confirmed local copy.
                 const sent = peekChat(reference);
                 if (sent) setContent(sent);
+                else if (err.code === 'HISTORY_LINK_REQUIRED') setFailure('link');
                 else if (err.code === 'DOWNLOAD_REQUIRED') setFailure('download');
                 else setFailure(isTemporaryReadError(err) ? 'retry' : 'locked');
             });
@@ -219,6 +220,9 @@ function InlineMessage({ message, isOwn }) {
     </button>;
     if (!content && failure === 'retry' && isOffline()) return <>{preview}<small>Available when online</small></>;
     if (!content && !failure && preview) return preview;
+    if (!content && failure === 'link') return <button type="button" className="history-pending inline-flex gap-2 items-center text-sm py-2"
+        onClick={() => usePrivacy.getState().open({tab:'history'})}>
+        <RotateCw size={16}/>Sync earlier messages</button>;
     if (!content && failure) return <MessageRecovery message={message} retry={failure === 'retry' ? retry : null}/>;
     if (!content) return <span className="msg-decrypt-skeleton" aria-hidden="true" />;
     if (message.type === 'poll') return <EncryptedPoll message={message} content={content} />;
@@ -233,11 +237,12 @@ export default function EncryptedBubble({ message, isOwn = false, isGroup, child
     const mode = usePrivacy(state => state.mode);
     const unlocked = usePrivacy(state => !!state.identity);
     const keyId = usePrivacy(state => state.keyId);
+    const historyVersion = usePrivacy(state => state.historyVersion);
     const ready = mode === 'ready' || unlocked;
     if (message.viewOnce?.enabled) return ready ? <EncryptedOnce message={message} isGroup={isGroup}/> :
         <small className="inline-flex items-center gap-1 opacity-75 py-0.5"><Lock size={11}/>View once</small>;
     if (!message.inlineEncrypted) return children;
-    if (ready) return <InlineMessage key={keyId} message={message} isOwn={isOwn}/>;
+    if (ready) return <InlineMessage key={keyId + ':' + historyVersion} message={message} isOwn={isOwn}/>;
     if (mode === 'idle' || mode === 'loading') return <span className="msg-decrypt-skeleton" aria-hidden="true"/>;
     return <MessageRecovery message={message}/>;
 }

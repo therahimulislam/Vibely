@@ -9,7 +9,8 @@ import useCallStore from '../../store/useCallStore';
 import useChatStore from '../../store/useChatStore';
 import usePrivacy, { keyStatus } from '../../store/usePrivacy';
 import { openDeviceIdentity } from '../../utils/deviceIdentity';
-import { keySlot, resumeEnrollment, seal, unlockIdentity, unseal, unpack, pack, wrap } from '../../utils/vault';
+import { keySlot, recipientIdentity, resumeEnrollment, seal, unlockIdentity, unseal, unpack, pack, wrap } from '../../utils/vault';
+import { SyncHistory } from './HistoryLink';
 import { setPush, supportsPush } from '../../utils/push';
 import './security.css';
 
@@ -84,7 +85,7 @@ function KeyBackup({ identity, user, run, busy }) {
         event.preventDefault();
         run(async () => {
             if (secret !== confirm) throw Error('Passphrases must match.');
-            const file = await wrap(identity.uid, secret, { privateKey: pack(identity.key.write()) });
+            const file = await wrap(identity.uid, secret, { privateKey: pack((identity.history || identity).key.write()) });
             if (usePrivacy.getState().identity !== identity) return;
             save(file);
             setSecret('');
@@ -107,7 +108,7 @@ function KeyBackup({ identity, user, run, busy }) {
     return <>
         <div className="safe-stamp"><ShieldCheck size={30}/>
             <b>{identity.automatic ? 'Key ready on this browser' : 'Key unlocked'}</b>
-            <small>{identity.automatic ? 'Created automatically. Only your public key is shared.' : 'This tab locks again in 10 minutes.'}</small>
+            <small>{identity.automatic ? 'Protected by this browser.' : 'This tab locks again in 10 minutes.'}</small>
         </div>
         <h3>Your fingerprint</h3>
         <code className="safe-fingerprint">{format(identity.keyId)}</code>
@@ -123,17 +124,14 @@ function KeyBackup({ identity, user, run, busy }) {
 function KeyPanel({ settings, setSettings, run, busy, user, identity, mode, activeKeyId, forceRestore = false, onRestored }) {
     const [secret,setSecret] = useState('');
     const [file,setFile] = useState(null);
-    const [restore,setRestore] = useState(forceRestore);
-    useEffect(() => {
-        if (forceRestore) setRestore(true);
-    }, [forceRestore]);
+    const [restore,setRestore] = useState(false);
     const slot = keySlot(user._id);
     const local = localStorage.getItem(slot);
     const pending = !settings.keyId && !!local;
     const importing = !!settings.keyId && (forceRestore || restore || !local);
     const retry = () => usePrivacy.getState().prepare(user._id);
     useEffect(() => {
-        if (forceRestore || mode !== 'ready' || identity || !activeKeyId) return;
+        if (mode !== 'ready' || identity || !activeKeyId) return;
         let active = true;
         run(async () => {
             try {
@@ -146,8 +144,13 @@ function KeyPanel({ settings, setSettings, run, busy, user, identity, mode, acti
         return () => { active = false; };
     }, [forceRestore, mode, identity, activeKeyId, user._id, run]);
 
-    if (identity && !forceRestore) return <KeyBackup {...{identity, user, run, busy}}/>;
-    if (!forceRestore && ['idle','loading','ready'].includes(mode)) return <div className="safe-stamp" role="status">
+    if (identity && !restore) {
+        if (identity.automatic && identity.keyId !== settings.keyId && !identity.history) {
+            return <SyncHistory backup={()=>setRestore(true)}/>;
+        }
+        return <KeyBackup {...{identity, user, run, busy}}/>;
+    }
+    if (!restore && ['idle','loading','ready'].includes(mode)) return <div className="safe-stamp" role="status">
         <KeyRound size={29}/><b>Preparing your key…</b><small>Your private key stays on this device.</small></div>;
     if (!forceRestore && (mode === 'error' || (!settings.keyId && !local))) return <>
         <p>Automatic key setup couldn’t finish. Check your connection and allow browser storage, then try again.</p>
@@ -246,7 +249,7 @@ function Letter({view,identity,run,busy,close,onNeedBackup}) {
             const path = reading ? '/security/letters/'+view.message._id : '/security/keys/'+view.chatId;
             const {data:response} = await api.get(path,{signal:controller.signal});
             if (controller.signal.aborted) return;
-            if (reading && !response.recipients?.some(([uid,kid]) => uid === identity.uid && kid === identity.keyId)) {
+            if (reading && !recipientIdentity(identity, response.recipients)) {
                 onNeedBackup?.();
                 return;
             }
@@ -353,7 +356,7 @@ export default function SecurityCenter({view}) {
     const unlocked = identity && identity.uid===user?._id && validKeyIds.includes(identity.keyId) ? identity:null;
     const activeKeyId = keyId && validKeyIds.includes(keyId) ? keyId : current?.keyId;
     const props = {settings:current,setSettings,run,busy,navigate,user,mode,identity:unlocked,activeKeyId};
-    const title = tab==='verify'?'Verify encryption keys':tab==='privacy'?'Privacy & recovery':tab==='key'?'Encryption key':'Encrypted message';
+    const title = tab==='history' || needBackup ? 'Link this device' : tab==='verify'?'Verify encryption keys':tab==='privacy'?'Privacy & recovery':tab==='key'?'Encryption key':'Encrypted message';
     return <dialog className="safe-dialog" ref={dialog} aria-label={title} onCancel={close} onClick={e=>{if(e.target===dialog.current)close();}}>
         <section>
             <header>
@@ -363,9 +366,9 @@ export default function SecurityCenter({view}) {
             {error && <p role="alert" className="safe-alert">{error}</p>}
             {!settings && !busy && <button className="safe-secondary" onClick={()=>usePrivacy.getState().open({...view})}>Retry</button>}
             {busy && <div className="safe-progress" role="status" aria-label="Working"/>}
-            {settings && (tab==='privacy' ? <Privacy {...props}/> : tab==='key' || !unlocked || needBackup ?
+            {settings && (tab==='privacy' ? <Privacy {...props}/> : tab==='key' || tab==='history' || !unlocked || needBackup ?
                 <KeyPanel {...props} forceRestore={needBackup && !localStorage.getItem(keySlot(user._id)) && identity?.automatic}
-                    onRestored={()=>setNeedBackup(false)}/> :
+                    onRestored={()=>{ if (tab==='history') close(); else setNeedBackup(false); }}/> :
                 <Letter view={view} identity={unlocked} run={run} busy={busy} close={close} onNeedBackup={onNeedBackup}/>)}
         </section>
     </dialog>;

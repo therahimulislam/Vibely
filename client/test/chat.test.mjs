@@ -320,6 +320,35 @@ test('reconfirmation compares with the version each attendee answered', async ()
     assert.equal(previousDetails(plan,'a',[]),null);
 });
 
+test('linked browsers read earlier attachments and retain their own keys for new messages', async () => {
+    const {createKeyPair,identityFromBytes,pack,seal,unseal,shareHistoryKey,receiveHistoryKey} =
+        await vite.ssrLoadModule('/src/utils/vault.js');
+    const generate = async uid => identityFromBytes(uid,(await createKeyPair()).privateKey);
+    const profile = device => ({id:device.uid,keyId:device.keyId,publicKey:pack(device.key.toPublic().write())});
+    const [phone,laptop,tablet,sender] = await Promise.all(['alice','alice','alice','bob'].map(generate));
+    const author = profile(sender), primary = profile(phone);
+    const send = async member => ({chatId:'chat',author,...await seal(sender,'chat',[author,member],
+        'Photo',new File(['photo bytes'],'test.png',{type:'image/png'}))});
+    const read = (device,message) => unseal(device,message,{...message,senderId:author.id},{attachmentBlob:true});
+    const old = await send(primary);
+    await assert.rejects(read(laptop,old),{code:'HISTORY_LINK_REQUIRED'});
+    const recent = await send({...primary,deviceKeys:[profile(laptop)]});
+    assert.equal((await read(laptop,recent)).text,'Photo');
+    const link = async (source,target) => {
+        const id = crypto.randomUUID();
+        const reply = await shareHistoryKey(source,{...profile(target),id});
+        await assert.rejects(receiveHistoryKey(target,primary,{id:'different',reply}));
+        await assert.rejects(receiveHistoryKey({...target,uid:'bob'},primary,{id,reply}));
+        await assert.rejects(receiveHistoryKey(sender,primary,{id,reply}));
+        await assert.rejects(receiveHistoryKey(target,author,{id,reply}));
+        target.history = await receiveHistoryKey(target,primary,{id,reply});
+        assert.equal(await (await read(target,old)).file.blob.text(),'photo bytes');
+    };
+    await link(phone,laptop);
+    await link(laptop.history,tablet);
+    assert.equal((await read(tablet,recent)).text,'Photo');
+});
+
 test('key backups are bound to one account, passphrase and authenticated file', async () => {
     const {wrap, unwrap}=await vite.ssrLoadModule('/src/utils/vault.js');
     const data={privateKey:'fictional private key bytes'};
