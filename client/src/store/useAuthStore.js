@@ -196,7 +196,7 @@ const useAuthStore = create((set, get) => ({
             const { data } = await api.post('/auth/reset-password', { email, otp, newPassword });
             return data;
         } catch (error) {
-            throw new Error(error.response?.data?.error || 'Failed to reset password');
+            throw new Error(error.response?.data?.error || error.response?.data?.errors?.[0] || 'Failed to reset password');
         }
     },
 

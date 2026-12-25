@@ -437,7 +437,7 @@ test('expired reset codes cannot change the password', async () => {
     const otp = app.codes.get(email);
     assert.match(otp,/^\d{6}$/);
     await User.updateOne({email}, {$set:{resetOtpExpiry:new Date(0)}});
-    await request('auth/reset-password', null, {email, otp, newPassword:'new-password'}, 'POST', 400);
+    await request('auth/reset-password', null, {email, otp, newPassword:'new-password1'}, 'POST', 400);
     assert.equal(a.connected,true);
 });
 
@@ -451,7 +451,7 @@ test('password recovery is generic, single-use, and ends all sessions',async () 
     assert.match(otp,/^\d{6}$/);
     assert.notEqual((await User.findOne({email}).select('+resetOtp')).resetOtp, otp);
     const disconnected=wait(b,'disconnect');
-    const payload={email,otp,newPassword:'new-password'};
+    const payload={email,otp,newPassword:'new-password1'};
     await request('auth/reset-password',null,payload);
     await disconnected;
     await request('auth/reset-password',null,payload,'POST',400);
@@ -543,8 +543,22 @@ test('accounts keep at most 5 active devices and evict the oldest inactive sessi
     await request('auth/sessions', sixth.accessToken, undefined, 'GET', 200);
 });
 
+test('signup and password reset require eight characters and a number', async () => {
+    const email = 'password-check@example.com';
+    for (const [password, reason] of [['short12', /8 characters/], ['abcdefgh', /number/]]) {
+        const signup = await request('auth/signup', null,
+            { name: 'Sam Lee', email, password, termsAccepted: true }, 'POST', 400);
+        assert.match(signup.errors[0], reason);
+        const reset = await request('auth/reset-password', null,
+            { email, otp: '123456', newPassword: password }, 'POST', 400);
+        assert.match(reset.errors[0], reason);
+    }
+    assert.equal(await User.exists({ email }), null);
+    assert.equal(app.codes.has(email), false);
+});
+
 test('signup requires explicit agreement before creating a user or sending a code', async () => {
-    const body = { name: 'Sam Lee', email: 'sam@example.com', password: 'test-pass' };
+    const body = { name: 'Sam Lee', email: 'sam@example.com', password: 'fixture1' };
     for (const termsAccepted of [undefined, false, 'true']) {
         const response = await request('auth/signup', null, { ...body, termsAccepted }, 'POST', 400);
         assert.match(response.error, /Terms and Conditions/);

@@ -13,10 +13,15 @@ const handleValidation = (req, res, next) => {
 };
 
 // Validation rules
+const newPassword = field => body(field)
+    .isString().withMessage('Password is required').bail()
+    .isLength({ min: 8 }).withMessage('Password must be at least 8 characters').bail()
+    .matches(/[0-9]/).withMessage('Password must include at least one number');
+
 const validateSignup = [
     body('name').trim().notEmpty().withMessage('Name is required').isLength({ min: 2, max: 50 }).withMessage('Name must be 2-50 characters'),
     body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
-    body('password').isString().isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    newPassword('password'),
     handleValidation,
 ];
 
@@ -35,7 +40,7 @@ const validateOTP = [
 const validateResetPassword = [
     body('email').isString().trim().isEmail().withMessage('Valid email is required').normalizeEmail(),
     body('otp').isString().matches(/^\d{6}$/).withMessage('OTP must be 6 digits'),
-    body('newPassword').isString().isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    newPassword('newPassword'),
     handleValidation,
 ];
 

@@ -2602,7 +2602,8 @@ test('mobile landing navigation, feature preview and required signup consent', a
     const submit = page.getByRole('button', { name: 'Create Account', exact: true });
     await page.getByLabel('Full name').fill('Sam Lee');
     await page.getByLabel('Email address').fill(randomUUID() + '@example.com');
-    await page.getByLabel('Password', { exact: true }).fill('fixture-pass');
+    const password = page.getByLabel('Password', { exact: true });
+    await password.fill('fixture1');
     await expect(agreement).not.toBeChecked();
     await expect(submit).toBeDisabled();
     await page.getByRole('button', { name: 'Terms and Conditions' }).click();
@@ -2611,6 +2612,14 @@ test('mobile landing navigation, feature preview and required signup consent', a
     await expect(agreement).not.toBeChecked();
     await expect(page.getByLabel('Full name')).toHaveValue('Sam Lee');
     await agreement.check();
+    for (const invalid of ['short12', 'abcdefgh']) {
+        await password.fill(invalid);
+        await submit.click();
+        await expect(password).toBeFocused();
+        expect(await password.evaluate(input => input.validity.valid)).toBe(false);
+    }
+    await password.fill('fixture1');
+    expect(await password.evaluate(input => input.validity.valid)).toBe(true);
     await submit.click();
     await expect(page.getByRole('heading', { name: 'Verify Your Email' })).toBeVisible();
 });

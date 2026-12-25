@@ -1,10 +1,11 @@
 import { TermsAgreement } from '../components/ui/Terms';
+import NewPasswordField from '../components/ui/NewPasswordField';
 import GoogleSignup from '../components/layout/GoogleSignup';
 import AuthLayout from '../components/layout/AuthLayout';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { GoogleLogin } from '@react-oauth/google';
-import { User, Mail, Lock, Eye, EyeOff } from 'lucide-react';
+import { User, Mail } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { showWelcome } from '../components/ui/WelcomeToast';
 import useAuthStore from '../store/useAuthStore';
@@ -15,7 +16,6 @@ export default function Signup() {
     const [name, setName] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [showPassword, setShowPassword] = useState(false);
     const [googleCredential, setGoogleCredential] = useState(null);
     const [isLoading, setIsLoading] = useState(false);
     const navigate = useNavigate();
@@ -93,28 +93,7 @@ export default function Signup() {
                     />
                 </div>
 
-                {/* Password */}
-                <label htmlFor="signup-password">Password</label>
-                <div className="relative">
-                    <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 opacity-40" />
-                    <input
-                        id="signup-password" autoComplete="new-password"
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Password (min 6 characters)"
-                        required
-                        minLength={6}
-                        className="input-glass pl-11 pr-11"
-                    />
-                    <button
-                        type="button"
-                        aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 opacity-40 hover:opacity-70 transition-opacity"
-                    >
-                        {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
-                </div>
+                <NewPasswordField id="signup-password" label="Password" value={password} onChange={setPassword} />
 
                 <TermsAgreement checked={termsAccepted} onChange={setTermsAccepted} />
                 <button
@@ -138,13 +117,13 @@ export default function Signup() {
             {import.meta.env.VITE_GOOGLE_CLIENT_ID && (
                 <div className="flex justify-center border-t mt-6 pt-6">
                     <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    onError={() => toast.error('Google signup failed')}
-                    theme={theme === 'dark' ? 'filled_black' : 'outline'}
-                    shape="pill"
-                    size="large"
-                    text="signup_with"
-                />
+                        onSuccess={handleGoogleSuccess}
+                        onError={() => toast.error('Google signup failed')}
+                        theme={theme === 'dark' ? 'filled_black' : 'outline'}
+                        shape="pill"
+                        size="large"
+                        text="signup_with"
+                    />
                 </div>
             )}
 

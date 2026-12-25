@@ -1,6 +1,7 @@
 import AuthLayout from '../components/layout/AuthLayout';
+import NewPasswordField from '../components/ui/NewPasswordField';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Lock, Mail } from 'lucide-react';
+import { ArrowLeft, Mail } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import useAuthStore from '../store/useAuthStore';
@@ -79,11 +80,6 @@ export default function ForgotPassword() {
 
         if (code.length !== 6) {
             toast.error('Enter the 6-digit OTP');
-            return;
-        }
-
-        if (newPassword.length < 6) {
-            toast.error('Password must be at least 6 characters');
             return;
         }
 
@@ -180,18 +176,7 @@ export default function ForgotPassword() {
                         </div>
                     </div>
 
-                    <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 opacity-40" />
-                        <input
-                            type="password"
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            placeholder="New password"
-                            className="input-glass pl-11"
-                            minLength={6}
-                            required
-                        />
-                    </div>
+                    <NewPasswordField id="reset-password" label="New password" value={newPassword} onChange={setNewPassword} />
 
                     <button
                         type="submit"
