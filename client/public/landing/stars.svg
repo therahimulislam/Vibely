@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="580" height="334" viewBox="0 0 580 334">
+  <defs><path id="s" d="M0-6Q.4-.4 5 0 .4.4 0 6-.4.4-5 0-.4-.4 0-6Z"/></defs>
+  <g fill="#fffae1"><use href="#s" x="31" y="202"/><use href="#s" x="371" y="55"/><use href="#s" x="245" y="294"/></g>
+  <path stroke="#e9fff7" stroke-width="2" stroke-linecap="round" d="M96 21h.1m35 37h.1m80 14h.1m60 90h.1m47 57h.1m222 65h.1M84 260h.1m90-60h.1m247-19h.1m-29-51h.1M466 66h.1m52 33h.1m-81 213h.1M11 23h.1"/>
+  <path stroke="#c0faef" stroke-linecap="round" opacity=".7" d="M18 99h.1m12 11h.1m39 24h.1m4 74h.1m31 115h.1m83-11h.1m-27-61h.1m61-47h.1m46-102h.1m45-55h.1m55 23h.1m55 133h.1m34-65h.1m32 36h.1m32-100h.1m52 58h.1M510 217h.1m-47 27h.1m-62 42h.1m-6-23h.1m-51 25h.1M226 16h.1M161 91h.1M562 5h.1"/>
+</svg>

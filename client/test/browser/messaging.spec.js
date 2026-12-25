@@ -30,6 +30,42 @@ test('cold start shows the landing page and opens login without an incoming call
     await expect(page.getByLabel('Email address')).toBeFocused();
 });
 
+test('sign-in and signup follow the lake without changing the saved chat theme', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    await page.evaluate(() => localStorage.setItem('theme', 'light'));
+    const night = page.getByRole('button', { name: 'Night view' });
+    const checkAppearance = async theme => {
+        await expect(page.locator('.auth-page')).toHaveCSS('color-scheme', theme);
+        const illustration = page.locator('.auth-landscape:visible');
+        const mahal = new URL(theme === 'dark' ? '/grove-night.svg' : '/grove.svg', page.url());
+        await expect(illustration).toHaveCSS('background-image', `url("${mahal}")`, { pseudo: 'before' });
+        await expect(page.getByRole('button', { name: /Switch to .* mode/ })).toHaveCount(0);
+        expect(await page.evaluate(() => localStorage.getItem('theme'))).toBe('light');
+    };
+    await night.click();
+    await page.locator('header').getByRole('link', { name: 'Log in' }).click();
+    await checkAppearance('dark');
+    await page.getByRole('link', { name: 'Create one' }).click();
+    await expect(page.locator('#signup-password')).toBeVisible();
+    await checkAppearance('dark');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await checkAppearance('dark');
+    await page.getByRole('link', { name: 'Vibely home' }).click();
+    await expect(night).toHaveAttribute('aria-pressed', 'true');
+    await night.click();
+    await page.getByRole('link', { name: 'Start chatting' }).click();
+    await checkAppearance('light');
+    await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('#login-password')).toBeVisible();
+    await checkAppearance('light');
+    await page.getByRole('link', { name: 'Vibely home' }).click();
+    await night.click();
+    await signIn(page, 'riya');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
+
 async function signIn(page, username, chat = /Weekend Club/) {
     await page.goto('/login');
     await page.getByLabel('Email address').fill(username + '@example.com');

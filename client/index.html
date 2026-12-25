@@ -19,7 +19,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <script>
     (() => {
-      const savedTheme = localStorage.getItem('theme');
+      // Match the account form before the app loads, including on a refresh.
+      const accountPage = /^\/(login|signup|verify-otp|forgot-password)\/*$/i.test(location.pathname);
+      const savedTheme = accountPage
+        ? sessionStorage.getItem('vibely:landing-theme') || 'light'
+        : localStorage.getItem('theme');
       const theme = savedTheme === 'light' || savedTheme === 'dark'
         ? savedTheme
         : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');

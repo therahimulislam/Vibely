@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 const STORAGE_KEY = 'theme';
+const LANDING_KEY = 'vibely:landing-theme';
 const DARK_THEME_COLOR = '#0f201e';
 const LIGHT_THEME_COLOR = '#f6f6f0';
 
@@ -15,7 +16,7 @@ const getPreferredTheme = () => {
     return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
 };
 
-const applyThemeToDocument = (theme) => {
+export const applyThemeToDocument = (theme) => {
     if (typeof document === 'undefined') return;
 
     const isDark = theme === 'dark';
@@ -45,10 +46,12 @@ const applyThemeToDocument = (theme) => {
 const useThemeStore = create((set, get) => ({
     theme: getPreferredTheme(),
 
-    initializeTheme: () => {
-        const theme = getPreferredTheme();
-        applyThemeToDocument(theme);
-        set({ theme });
+    // The lake and account forms share a tab preference independent of the inbox.
+    landingTheme: typeof window !== 'undefined' && window.sessionStorage.getItem(LANDING_KEY) === 'dark' ? 'dark' : 'light',
+    toggleLandingTheme: () => {
+        const landingTheme = get().landingTheme === 'dark' ? 'light' : 'dark';
+        set({ landingTheme });
+        window.sessionStorage.setItem(LANDING_KEY, landingTheme);
     },
 
     setTheme: (theme) => {
@@ -56,7 +59,6 @@ const useThemeStore = create((set, get) => ({
         if (typeof window !== 'undefined') {
             window.localStorage.setItem(STORAGE_KEY, nextTheme);
         }
-        applyThemeToDocument(nextTheme);
         set({ theme: nextTheme });
     },
 

@@ -20,7 +20,7 @@ export default function Signup() {
     const [isLoading, setIsLoading] = useState(false);
     const navigate = useNavigate();
     const { signup, googleLogin, clearError } = useAuthStore();
-    const theme = useThemeStore((state) => state.theme);
+    const theme = useThemeStore(state => state.landingTheme);
 
     const handleSubmit = async (e) => {
         e.preventDefault();

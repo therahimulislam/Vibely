@@ -14,7 +14,7 @@ export default function Login() {
     const location = useLocation();
     const navigate = useNavigate();
     const { login, googleLogin, clearError } = useAuthStore();
-    const theme = useThemeStore((state) => state.theme);
+    const theme = useThemeStore(state => state.landingTheme);
 
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');

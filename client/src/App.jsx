@@ -1,13 +1,13 @@
 // client/src/App.jsx
 // Main application with routing, auth initialization, and theme management
 
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { GoogleOAuthProvider } from '@react-oauth/google';
 import { Toaster } from 'react-hot-toast';
 import useAuthStore, { hasStoredSession } from './store/useAuthStore';
 import usePrivacy from './store/usePrivacy';
-import useThemeStore from './store/useThemeStore';
+import useThemeStore, { applyThemeToDocument } from './store/useThemeStore';
 import {useWallpaperSession} from './wallpapers/store';
 import useSocket from './hooks/useSocket';
 import { applyChatThemePreset, DEFAULT_CHAT_THEME } from './utils/themePresets';
@@ -73,8 +73,9 @@ const AuthRoute = ({ children }) => {
     return isAuthenticated ? <Navigate to="/" replace /> : children;
 };
 
+const AUTH_PATHS = new Set(['/login', '/signup', '/verify-otp', '/forgot-password']);
 const PUBLIC_PATHS = new Set([
-    '/login', '/signup', '/verify-otp', '/forgot-password',
+    ...AUTH_PATHS,
     '/about', '/help', '/contact', '/privacy', '/terms',
     '/cookies', '/copyright', '/safety', '/privacy-policy', '/terms-and-conditions',
 ]);
@@ -97,7 +98,10 @@ function Home() {
 function AppContent() {
     const signedIn = useAuthStore(state => state.isAuthenticated);
     useSocket(); // Initialize socket connection
-    const theme = useThemeStore((state) => state.theme);
+    const { pathname } = useLocation();
+    const accountPage = AUTH_PATHS.has(pathname.toLowerCase().replace(/\/+$/, ''));
+    const theme = useThemeStore(state => accountPage ? state.landingTheme : state.theme);
+    useLayoutEffect(() => applyThemeToDocument(theme), [theme]);
 
     return (
         <>
@@ -141,15 +145,13 @@ export default function App() {
     const { initialize, user } = useAuthStore();
     useWallpaperSession(user?._id);
     const theme = useThemeStore((state) => state.theme);
-    const initializeTheme = useThemeStore((state) => state.initializeTheme);
     const toggleTheme = useThemeStore((state) => state.toggleTheme);
     const [chatTheme, setChatTheme] = useState(() => localStorage.getItem('chatThemePreset') || DEFAULT_CHAT_THEME);
 
     // Initialize auth
     useEffect(() => {
         initialize();
-        initializeTheme();
-    }, [initialize, initializeTheme]);
+    }, [initialize]);
 
     // Covers password, Google, verified signup and restored sessions without delaying the inbox.
     useEffect(() => {

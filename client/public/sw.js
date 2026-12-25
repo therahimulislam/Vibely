@@ -1,7 +1,7 @@
 // Restrict storage to same-origin build assets and the public app shell.
 const CACHE_NAME = 'vibely-shell-dev';
 const SHELL = [
-    '/', '/manifest.webmanifest', '/grove.svg', '/profile-lake.svg',
+    '/', '/manifest.webmanifest', '/grove.svg', '/grove-night.svg', '/landing/stars.svg', '/profile-lake.svg',
     '/favicon.ico', '/icons/vibely.svg', '/icons/vibely-48.png', '/icons/vibely-touch.png',
     '/icons/vibely-192.png', '/icons/icon-512.png', '/icons/vibely-maskable.png',
     /* build assets */
