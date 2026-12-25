@@ -31,6 +31,58 @@ const settings = user => ({
 const id = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
 
 router.use(authenticate);
+const HistoryLink = require('../models/HistoryLink');
+
+const notifyLinks = req => req.app.get('io')?.to('user:'+req.userId).emit('historyLinksChanged');
+const linkUser = req => User.findById(req.userId).select('+encryptionKey +deviceKeys').lean();
+router.post('/history-link', route(async (req,res) => {
+    const {keyId} = req.body;
+    const user = await linkUser(req);
+    check(typeof keyId === 'string' && user.deviceKeys?.some(k=>k.keyId === keyId),400,'Unknown device.');
+    const filter = {...owner(req), keyId, expiresAt:{$gt:new Date()}};
+    if (!await HistoryLink.exists(filter)) {
+        await HistoryLink.deleteOne({...owner(req),expiresAt:{$lte:new Date()}});
+        await HistoryLink.create({...owner(req),keyId,expiresAt:new Date(Date.now()+300000)});
+    }
+    notifyLinks(req);
+    res.sendStatus(204);
+}));
+router.get('/history-link', route(async (req,res) => {
+    const user = await linkUser(req);
+    const pending = [];
+    let mine = null;
+    const rows = await HistoryLink.find({user:req.userId,expiresAt:{$gt:new Date()}}).lean();
+    for (const row of rows) {
+        const session = req.user.sessions.id(row.session);
+        const target = user.deviceKeys?.find(key=>key.keyId === row.keyId);
+        if (!session || !target) continue;
+        if (String(row.session) === String(req.sessionId)) {
+            mine = {id:row._id,keyId:row.keyId,reply:row.reply,expiresAt:row.expiresAt};
+        } else if (!row.reply) {
+            pending.push({id:row._id,keyId:row.keyId,publicKey:target.publicKey,
+                browser:session.browser,os:session.os,location:session.location,expiresAt:row.expiresAt});
+        }
+    }
+    res.set('Cache-Control','private, no-store').json({pending,mine,primary:user.encryptionKey});
+}));
+router.post('/history-link/:requestId', route(async (req,res) => {
+    const {requestId} = req.params;
+    check(id(requestId),400,'Invalid request.');
+    const filter = {user:req.userId,_id:requestId,expiresAt:{$gt:new Date()}};
+    if (req.body.dismiss === true) {
+        await HistoryLink.deleteOne({...filter,$or:[{session:req.sessionId},{reply:{$exists:false}}]});
+    } else {
+        const {reply,keyId} = req.body;
+        check(typeof reply === 'string' && reply.length >= 200 && reply.length <= 24000 &&
+            /^[A-Za-z0-9+/]+={0,2}$/.test(reply) && typeof keyId === 'string',400,'Invalid transfer.');
+        const sessions = req.user.sessions.filter(s=>String(s._id)!==String(req.sessionId)).map(s=>s._id);
+        const result = await HistoryLink.updateOne({...filter,session:{$in:sessions},keyId,reply:{$exists:false}},
+            {$set:{reply}});
+        check(result.modifiedCount,409,'This request has expired or was already handled.');
+    }
+    notifyLinks(req);
+    res.sendStatus(204);
+}));
 const history = require('../services/callHistory');
 router.get('/calls', history.list);
 router.delete('/calls/:id', history.remove);
@@ -87,10 +139,12 @@ router.post('/key', route(async (req,res) => {
     check(bytes[0] === 0xc6 && bytes.length >= 200 && bytes.toString('base64') === publicKey,400,'Invalid public key.');
     const keyId = createHash('sha256').update(bytes).digest('hex');
     if (addDevice === true) {
-        const current = await User.findById(req.userId).select('+encryptionKey +deviceKeys').lean();
+        let current = await linkUser(req);
         if (!current?.encryptionKey?.keyId) {
-            await User.updateOne({_id:req.userId, encryptionKey:{$exists:false}}, {$set:{encryptionKey:{keyId,publicKey}}});
-            return res.json({keyId});
+            const saved = await User.updateOne({_id:req.userId, encryptionKey:{$exists:false}}, {$set:{encryptionKey:{keyId,publicKey}}});
+            if (saved.matchedCount) return res.json({keyId});
+            current = await linkUser(req);
+            check(current?.encryptionKey?.keyId,409,'Device setup interrupted. Try again.');
         }
         const existing = memberKeys(current);
         if (existing.some(k => k.keyId === keyId)) return res.json({keyId});
@@ -208,6 +262,12 @@ const readLetter = route(async (req,res) => {
     if (row.viewOnce?.enabled) {
         await assertDirectAccess(chat);
         check(req.method === 'POST' && String(row.senderId) !== String(req.userId),403,'Open once as a recipient.');
+        // Don't spend the recipient's only view while a new browser is waiting for history.
+        if (Array.isArray(req.body?.keyIds)) {
+            const keys = req.body.keyIds.slice(0, 2);
+            check(envelope.recipients.some(([uid,kid]) => uid === String(req.userId) && keys.includes(kid)),
+                409,'Approve this browser on your other device before opening.');
+        }
     }
     else check(req.method === 'GET',400,'Invalid message.');
     envelope.ciphertext = await require('../services/cipherParts').load(row.chatId,envelope.ciphertext);
