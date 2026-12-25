@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2172" height="724" viewBox="0 0 2172 724" preserveAspectRatio="none">
+  <!-- Keep the painted mountain ridge and feather the treetops into the sky. -->
+  <defs>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <linearGradient id="fade">
+      <stop stop-color="white"/><stop offset=".3" stop-color="white" stop-opacity="0"/>
+      <stop offset=".56" stop-color="white" stop-opacity="0"/><stop offset=".85" stop-color="white"/>
+    </linearGradient>
+    <linearGradient id="ridge">
+      <stop offset=".13" stop-color="white" stop-opacity="0"/><stop offset=".29" stop-color="white"/>
+      <stop offset=".57" stop-color="white"/><stop offset=".76" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="sides"><path fill="url(#fade)" d="M0 0h2172v724H0z"/></mask>
+  </defs>
+  <g mask="url(#sides)">
+    <path fill="url(#edge)" d="M0 0h2172v396H0z"/>
+    <path fill="white" d="M0 395h2172v329H0z"/>
+  </g>
+  <path fill="url(#ridge)" d="M0 365 241 321 375 357 438 343 575 382 610 377 704 396 769 385 792 394 837 400 890 411 940 396 993 408 1044 383 1106 367 1140 355 1191 363 1258 342 1320 327 1390 291 1490 311 1576 306 1823 269 2172 237V724H0Z"/>
+</svg>

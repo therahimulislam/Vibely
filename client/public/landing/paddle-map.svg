@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440" fill="none" font-family="system-ui,sans-serif">
+  <defs>
+    <linearGradient id="lake" x2=".4" y2="1">
+      <stop stop-color="#55c6ba"/><stop offset="1" stop-color="#168da0"/>
+    </linearGradient>
+    <pattern id="ripples" width="94" height="60" patternUnits="userSpaceOnUse">
+      <path d="M8 11h13m2 3h6m17 22h21m-12 5h5M5 51h4m72-32h9" stroke="#cefff7" opacity=".54" stroke-width="1.6" stroke-linecap="round"/>
+    </pattern>
+    <pattern id="brush" width="26" height="21" patternUnits="userSpaceOnUse">
+      <path d="m7 8-1-2m3 2 1-3m10 13v-3" stroke="#6fb582" stroke-linecap="round" opacity=".43"/>
+    </pattern>
+    <path id="water" d="M-20 100C64 85 57 132 125 140S182 212 248 210Q272 211 309 197Q329 190 351 214C378 245 389 243 414 249Q445 256 455 276C470 306 514 292 540 325S628 346 648 367L740 390V460H-20Z"/>
+    <g id="fir">
+      <ellipse fill="#256854" opacity=".23" cx="3" cy="0" rx="8" ry="2"/>
+      <path stroke="#705336" stroke-width="2" d="M0 0v-12"/>
+      <path fill="#35845d" d="m0-28-6 12h3l-5 9h3l-3 4H8L5-7h3l-5-9h3Z"/>
+      <path fill="#185c4a" d="m0-28 6 12H3l5 9H5l3 4H0Z"/>
+    </g>
+    <g id="grove">
+      <use href="#fir" x="23" y="-7"/><use href="#fir" transform="translate(38 4) scale(.79)"/>
+      <use href="#fir" transform="translate(6 4) scale(.8)"/><use href="#fir" transform="translate(17 14) scale(1.2)"/>
+    </g>
+    <g id="lodge" stroke-linejoin="round">
+      <path fill="#596537" d="m-3 0 10 4h30l-8-8Z" opacity=".25"/>
+      <path fill="#fff1cc" d="M0 0v-13l9-9 9 9V0Z"/><path fill="#ffcd83" d="M18-13H32V0H18Z"/>
+      <path fill="#a04d33" d="M-3-12 8-25h4L1-12Zm11-13 9 13h4l-9-13Z"/>
+      <path fill="#ec7751" d="M11-25h13l11 13H21Z"/>
+      <path fill="#3b5751" d="M6 0v-9h6v9Zm17-9h5v5h-5Z"/>
+    </g>
+    <g id="boat">
+      <ellipse fill="#196f74" rx="15" ry="3" cy="2"/>
+      <path fill="#ff995d" d="M-14-4H15L9 1H-9Z"/>
+      <path fill="#fff9e5" d="M-1-26-11-6h10Zm2 5v15h11Z"/>
+    </g>
+  </defs>
+  <path fill="#e3edc5" d="M0 0h720v440H0z"/>
+  <path fill="#b9dfad" d="M0 0h264q-38 57-97 46T50 57L0 48ZM359 0Q373 100 511 89T642 113Q662 174 720 180V0ZM473 194Q507 123 600 144T720 218V440L494 335Q427 284 473 194Z"/>
+  <path fill="url(#brush)" d="M0 0h720v440H0z"/>
+  <g stroke="#87b888" opacity=".46">
+    <path d="M409-5Q438 34 524 33T670 79L725 124M392-4Q425 50 502 49T661 88L727 145M379-2Q403 69 495 65T656 101L732 172"/>
+    <path d="M470 239Q490 160 571 188T697 309L748 324M481 266Q503 180 578 211T699 332L748 341M501 273Q522 214 572 229T677 347L742 363"/>
+  </g>
+  <path d="M190-4Q220 42 318 61T439 130C466 170 516 149 566 91S677 2 740 23" stroke="#8cc69e" stroke-width="16"/>
+  <path d="M190-4Q220 42 318 61T439 130C466 170 516 149 566 91S677 2 740 23" stroke="#8edcd1" stroke-width="12"/>
+  <use href="#water" stroke="#faf4ce" stroke-width="22" fill="url(#lake)"/>
+  <use href="#water" stroke="#b5ede0" stroke-width="8" fill="url(#ripples)"/>
+  <path id="road" d="M-5 70C99 59 104 109 145 107Q195 105 218 140C249 185 295 149 343 161S383 213 441 209Q482 206 545 151Q592 107 732 199" stroke="#c8be97" stroke-width="14"/>
+  <path d="M-5 70C99 59 104 109 145 107Q195 105 218 140C249 185 295 149 343 161S383 213 441 209Q482 206 545 151Q592 107 732 199" stroke="#fffdf1" stroke-width="10"/>
+  <path d="M344 162q19-42 48-49t2-57q-9-10-1-28l21-35m26 217c9 28 74 25 99 68s104 18 187 69" stroke="#fffbee" stroke-width="6"/>
+  <path d="M344 162q19-42 48-49t2-57q-9-10-1-28l21-35m26 217c9 28 74 25 99 68s104 18 187 69" stroke="#d29752" stroke-dasharray="4 6" stroke-width="2"/>
+  <use href="#grove" x="117" y="67"/><use href="#fir" x="175" y="78"/><use href="#grove" x="199" y="40"/>
+  <use href="#grove" x="264" y="128"/><use href="#fir" x="232" y="100"/>
+  <use href="#lodge" x="171" y="92"/><use href="#grove" x="486" y="76"/>
+  <use href="#grove" x="572" y="115"/><use href="#grove" x="483" y="216"/>
+  <use href="#grove" x="410" y="179"/><use href="#fir" x="470" y="146"/>
+  <use href="#lodge" x="371" y="159"/><use href="#fir" x="405" y="163"/>
+  <use href="#grove" x="584" y="252"/><use href="#grove" x="647" y="298"/>
+  <use href="#fir" x="312" y="188"/><use href="#fir" x="422" y="233"/>
+  <path d="m363 221-16 22m-6-5 14 10" stroke="#8c5f43" stroke-width="7"/>
+  <path d="m363 221-16 22m-6-5 14 10" stroke="#e4a663" stroke-width="5" stroke-dasharray="2 .5"/>
+  <path d="M555 266Q488 247 443 224T363 222" stroke="#fff7de" stroke-width="6" stroke-linecap="round"/>
+  <path d="M555 266Q488 247 443 224T363 222" stroke="#ed713e" stroke-width="3" stroke-linecap="round" stroke-dasharray="3 6"/>
+  <circle cx="555" cy="266" r="6" fill="#f58346" stroke="white" stroke-width="3"/>
+  <ellipse cx="362" cy="224" rx="12" ry="3" fill="#143e2f" opacity=".24"/>
+  <path d="M362 224c-3-4-16-15-16-26a16 16 0 1 1 32 0c0 11-13 22-16 26Z" fill="#e7623a" stroke="#fff" stroke-width="2"/>
+  <circle cx="362" cy="198" r="6" fill="#fffdf4"/>
+  <use href="#boat" x="229" y="288"/><use href="#boat" transform="translate(396 359) scale(.65)"/>
+  <g fill="#204f44" font-weight="600" text-anchor="middle">
+    <text x="283" y="88" font-size="12" letter-spacing="1">PINE TRAIL</text>
+    <text x="430" y="196" font-size="10">Boat house</text>
+    <text x="560" y="289" font-size="12">Trailhead</text>
+    <text x="337" y="266" fill="white" font-size="14" font-weight="700">Lake pier</text>
+    <text x="337" y="281" fill="white" font-size="9">Meet at 10 am</text>
+    <text x="137" y="223" fill="#ebfff9" font-family="Georgia,serif" font-size="21" font-style="italic" letter-spacing="2">Willow Lake</text>
+  </g>
+  <g transform="translate(65 336)">
+    <circle r="28" fill="#f9fff4" opacity=".92"/><circle r="25" stroke="#24746c"/>
+    <path fill="#d46943" d="M0-15-6 0H6Z"/><path fill="#234940" d="M0 15-6 0H6Z"/>
+    <text x="-3" y="-17" fill="#234940" font-size="9">N</text>
+  </g>
+</svg>

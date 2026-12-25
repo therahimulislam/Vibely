@@ -221,7 +221,7 @@
     .policy-body section { scroll-margin-top: 75px; }
     .policy-body section + section { margin-top: 32px; }
     .policy-body { line-height: 1.68; }
-    .about-bay { width: 100%; border-radius: 0; aspect-ratio: 2.34; }
+    .about-bay { width: 100%; border-radius: 0; }
     .about-story, .about-principles > div, .contact-layout { grid-template-columns: minmax(0, 1fr); gap: 27px; }
     .about-principles h2 { margin: 12px 0 6px; }
     .about-principles p, .about-story p { font-size: 16px; }

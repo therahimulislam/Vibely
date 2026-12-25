@@ -88,3 +88,74 @@ test('signup opens independent policies without losing the form or accepting on 
     await expect(page.getByLabel('Full name')).toHaveValue('Tara Roy');
     await expect(page.getByRole('checkbox')).not.toBeChecked();
 });
+
+test('day and night transition both ways and keep the moon above the lake landscape', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/');
+    const toggle = page.getByRole('button', { name: 'Night view' });
+    const sky = page.locator('.home-night');
+    const moon = page.locator('.tour-moon');
+    await expect(moon).toHaveCSS('opacity', '0');
+    await toggle.click();
+    await expect(sky).toHaveCSS('opacity', '1');
+    await expect(moon).toHaveCSS('opacity', '1');
+    for (const width of [320, 390, 740, 790, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 800 });
+        const disk = await moon.boundingBox();
+        const lake = await page.locator('img.home-panorama').boundingBox();
+        expect(Math.abs(disk.width - disk.height)).toBeLessThan(1);
+        expect(disk.y + disk.height).toBeLessThan(lake.y + lake.height * .3);
+    }
+    await toggle.click();
+    await expect(sky).toHaveCSS('opacity', '0');
+    await expect(moon).toHaveCSS('opacity', '0');
+});
+
+test('a visitor can explore the weekend, reconfirm plans and try the map and wallpapers', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const night = page.getByRole('button', { name: 'Night view' });
+    await night.click();
+    await expect(night).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.tour-moon')).toHaveCSS('transition-duration', '0s');
+    await expect(page.locator('.tour-moon')).toHaveCSS('opacity', '1');
+    await page.getByRole('link', { name: 'See how it works' }).click();
+    await page.getByRole('button', { name: 'Group plans' }).click();
+    const preview = page.getByRole('group', { name: 'Feature preview' });
+    const going = preview.getByRole('button', { name: 'Going', exact: true });
+    await going.click();
+    await preview.getByRole('button', { name: 'Try a time change' }).click();
+    await expect(preview).toContainText('Sunday at 11 am');
+    await expect(going).toHaveAttribute('aria-pressed', 'false');
+    await expect(preview.getByRole('status')).toContainText('Can you still go?');
+    await preview.getByRole('button', { name: 'Maybe' }).click();
+    await expect(preview.getByRole('status')).toContainText('Maybe');
+
+    const tour = page.getByRole('navigation', { name: 'Explore Vibely' });
+    await tour.getByRole('link', { name: 'Calls' }).click();
+    await expect(tour.getByRole('link', { name: 'Calls' })).toHaveAttribute('aria-current', 'location');
+    const map = page.getByAltText(/Willow Lake trail map/);
+    await expect.poll(() => map.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole('button', { name: '8×' }).click();
+    await expect(map).toHaveCSS('transform', 'matrix(8, 0, 0, 8, 0, 0)');
+    await page.getByRole('button', { name: '1×' }).click();
+    await expect(map).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+
+    await tour.getByRole('link', { name: 'Style' }).click();
+    const sample = page.getByRole('button', { name: 'Cosmic Dreams' });
+    await sample.click();
+    await expect(sample).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Dark wallpaper preview' }).click();
+    await expect(page.locator('.tour-chat')).toHaveCSS('background-color', 'rgb(224, 237, 245)');
+    for (const width of [320, 390, 768, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        expect(await page.locator('.home-page').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    const panorama = page.locator('.tour-invite img');
+    await panorama.scrollIntoViewIfNeeded();
+    await expect(panorama).toHaveAttribute('src', '/landing/bay-anime.webp');
+    await expect.poll(() => panorama.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole('link', { name: 'Get started with Vibely' }).click();
+    await expect(page).toHaveURL(/\/signup$/);
+});

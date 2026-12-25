@@ -69,7 +69,17 @@ export default function ChatPreview() {
                 </div>
             </div>
         </div>
-        <span className="preview-love"><span>❤️</span></span>
+        <span className="preview-love">
+            <svg width="66%" viewBox="0 0 64 60">
+                <defs>
+                    <linearGradient id="love" x1=".24" y1="0" x2=".7" y2="1">
+                        <stop stopColor="#ff9170"/><stop offset=".45" stopColor="#ff5851"/><stop offset="1" stopColor="#df3547"/>
+                    </linearGradient>
+                </defs>
+                <path fill="url(#love)" d="M32 56C25 51 3 36 3 19 3 2 24-2 32 12 41-2 61 2 61 19 61 35 41 50 32 56Z"/>
+                <path fill="none" stroke="#ffceae" strokeWidth="4" strokeLinecap="round" d="M10 19q1-8 9-9"/>
+            </svg>
+        </span>
         <VoiceNote />
     </div>;
 }

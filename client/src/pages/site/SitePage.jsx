@@ -18,7 +18,7 @@ function About() {
             <h1 className="site-title">A shared moment, <em>miles apart.</em></h1>
             <p className="site-intro">Vibely is a web messenger for the people you want to keep close, whether you share a street or wake up in different time zones.</p>
         </div>
-        <img className="about-bay home-width" src="/landing/bay.jpg" width="1800" height="600"
+        <img className="about-bay home-width" src="/landing/bay-anime.webp" width="2172" height="724"
             alt="Two friends sharing a moment on their phones across a coastal bay" />
         <section className="about-story home-width">
             <h2>Why we built Vibely</h2>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2172" height="724" viewBox="0 0 2172 724" preserveAspectRatio="none">
+  <defs>
+    <radialGradient id="path">
+      <stop stop-color="#fff9d6" stop-opacity=".64"/><stop offset=".36" stop-color="#bafff7" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#9cefff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lantern">
+      <stop stop-color="#ffdd79" stop-opacity=".85"/><stop offset="1" stop-color="#ff9b4c" stop-opacity="0"/>
+    </radialGradient>
+    <path id="glint" d="M0-8 1-1 9 0 1 1 0 8-1 1-9 0-1-1Z" fill="#fffcd9"/>
+  </defs>
+  <ellipse cx="313" cy="483" rx="76" ry="56" fill="url(#lantern)"/>
+  <path d="M299 475h6v12h-6zm16-22h7v11h-7zm13 22h7v12h-7zm-62 0h5v11h-5zm12 0h5v11h-5z" fill="#ffdf89"/>
+  <ellipse cx="311" cy="564" rx="46" ry="41" fill="url(#lantern)" opacity=".55"/>
+  <path stroke="#ffce84" stroke-linecap="round" stroke-width="3" d="M296 541h36m-43 9h18m8 0h10m-31 11h43m-29 9h17m-16 13h7"/>
+  <ellipse cx="1025" cy="595" rx="222" ry="118" fill="url(#path)" opacity=".48"/>
+  <g stroke="#c5fdff" stroke-linecap="round" stroke-width="3">
+    <path d="M1037 498h61m-80 8h54m-37 4h46m-26 8h55m-114 8h39m21 2h17m-60 10h44m-14 14h54m-118 3h34m-18 20h66m10 9h54m-92 11h43m-95 6h27m-5 12h65m-53 18h46m-50 22h19m-61 25h54m32 18h68" opacity=".68"/>
+    <path d="M845 515h64m-53 10h19m-36 13h55m34 20h30m-99 10h45m0 16h54m-128 6h60m-13 21h52m-80 10h71m-30 12h47m-25 29h78m167-67h63m-26 46h70m-1 24h55" opacity=".35"/>
+  </g>
+  <use href="#glint" x="1018" y="525"/><use href="#glint" x="1077" y="551"/>
+  <use href="#glint" x="993" y="612"/><use href="#glint" x="952" y="661"/>
+</svg>

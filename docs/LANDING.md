@@ -2,7 +2,13 @@
 
 ## What visitors see
 
-Open [the local demo](http://127.0.0.1:5180/) after starting `npm run demo`. In a new browser profile, the home page shows the illustrated introduction, a sample chat, interactive feature previews and common questions. Try **Group plans** and select **Going**. This preview only changes state in the page. It never joins a group or sends a message.
+Open [the local demo](http://127.0.0.1:5180/) after starting `npm run demo`. In a new browser profile, the home page follows Weekend Club on a trip to Willow Lake. The tour uses fictional examples and local state. It never joins a call, requests location access, changes account preferences or sends a message.
+
+- Switch between day and night in the lake scene. Sign-in, signup, email verification and password reset follow this choice for the current tab, even after a refresh. The inbox keeps its own appearance setting. Select **See how it works** to open the tour.
+- Open **Group plans**, select **Going**, then **Try a time change** to see how reconfirmation works.
+- Choose **Calls** and zoom in on the map to read the meeting time at the pier. The preview shows fixed zoom levels. During a call you can also pan.
+- Explore scheduled messages, location sharing, shared files and status updates under **Sharing**. **Style** uses five patterns and light and dark colors from the [chat wallpaper catalog](../client/src/wallpapers/catalog.js).
+- The **Privacy** and **FAQ** sections link to the complete privacy policy and help center.
 
 Use **Log in** to enter the demo as `riya@example.com` with `local-fixture`. Opening `/` again in the same browser profile goes straight to the inbox. **Sign out** still clears the session and takes all signed-in tabs to the login page. The Vibely logo on the login page returns to the public home page.
 
@@ -39,6 +45,8 @@ The client verifies a saved session before choosing which home view to render. I
 
 ## Creating an account
 
+Email signup and password reset require at least eight characters and one digit (0–9). The form shows each requirement as the visitor types. The API enforces both rules. Existing users can still sign in with their current password.
+
 **Get started** and **Start chatting** open signup. People can read the terms without losing their form entries. Closing the terms leaves the checkbox unchanged. Email signup and first-time Google registration require the JSON boolean `termsAccepted: true`. An existing Google account can still sign in without repeating registration.
 
 The server records the acceptance time and version in `User.termsConsent` and excludes this field from the account response. Review the draft [Terms and Conditions](../client/src/pages/site/terms.jsx) before launch. When publishing a new version, update both the displayed version and the version in [recordAgreement](../server/src/services/authService.js).
@@ -51,7 +59,7 @@ Stop the demo before running `npm run test:browser`. It starts a dedicated test 
 
 ## Illustration credits
 
-The built-in image generation tool created the three fictional scenes. The page renders the phone, conversation, decorative paper plane and interactive examples separately.
+The built-in image generation tool created the three original JPEG scenes and the [anime panorama](../client/public/landing/bay-anime.webp) based on the original bay scene. The panorama appears on the landing and About pages. The page renders the phone, conversation, decorative paper plane and interactive examples separately. The [tour artwork](../client/public/landing/) includes hand-coded SVGs for the map, sunset, stars, moonlight and speech bubbles.
 
 <details>
 <summary>Original prompts and website assets</summary>
@@ -64,7 +72,7 @@ The built-in image generation tool created the three fictional scenes. The page 
 
 > A candid landscape-format 16:9 smartphone group selfie of three close adult friends on a bright hike in the mountains. Three expressive happy faces up close, smiling naturally at camera, faces clearly separated, arranged in an even horizontal row. On the left a young adult South Asian woman with long wavy dark hair wearing a cream pullover, in the center a young adult man with short curly brown hair and stubble in a forest green shirt, on the right a young adult East Asian woman with a bob and a mustard yellow beanie and orange sweater. Realistic warm sunlit skin and loose hair, joy, casual lifestyle photo. Turquoise alpine lake and pine trees in the background. No text, borders, watermarks, graphic elements or visible phones.
 
-[About page illustration](../client/public/landing/bay.jpg)
+[Original bay illustration](../client/public/landing/bay.jpg)
 
 > Create a premium, original panoramic editorial illustration, ultra-wide 3:1 landscape, edge-to-edge artwork only. Two adult friends living far apart, sharing a quiet moment by messaging on their phones across a stylized coastal city and a green bay. Contemporary travel poster, finely textured gouache on ivory paper, exquisitely designed layered graphic shapes with painterly brush grain. Left foreground at the 16% position, waist-up relaxed young adult South Asian woman with dark wavy hair in a breezy mustard yellow shirt smiling down at her small phone, by balcony greenery, tall warm old-town buildings behind her. Right foreground at 84%, relaxed young adult man with brown skin and short dark curly hair, green shirt, seated with a phone, soft forest hills and rooftops behind him. The artwork flows as one continuous panoramic scene. Keep the faces away from edges. Between them across the wide center, luminous mint and turquoise blue-green sea, a tiny sailboat, distant teal hills, a long elegant low arched bridge, soft peach sun, swallows and stretched cream clouds in a pale apricot sky. Add a single small white paper airplane with a subtle looping dashed flight path across the center sky, a playful visual connection. Soft rich emerald leaves with a few tangerine blossoms frame the bottom corners. Candid affectionate human mood, elegant editorial quality. The two phones are realistically held, very small in hands. Medium shot, landscape dominant. No outlines, no text anywhere, no logos, no symbols, no interface, no speech bubbles, no watermark, no borders.
 
